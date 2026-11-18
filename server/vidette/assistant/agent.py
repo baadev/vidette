@@ -59,7 +59,8 @@ SYSTEM = (
 # understood whatever the bot's language.
 _OTHER_CAMERAS = re.compile(
     r"друг\w*\s+камер|со?\s+всех\s+камер|все\s+камеры|остальн\w*\s+камер"
-    r"|other\s+cameras|all\s+(the\s+)?cameras|every\s+camera"
+    r"|(больше|ещё|еще)\s+(видео|роликов|записей)|other\s+cameras|all\s+(the\s+)?cameras"
+    r"|every\s+camera|more\s+(videos?|clips?|footage)"
 )
 _WHERE_ELSE = re.compile(
     r"где\s+(ещё|еще)|(ещё|еще)\s+(встреча|был|приход|появля)|раньше\s+(был|видел|приход)"
@@ -88,16 +89,23 @@ _ASKS = re.compile(r"\?|почему|что\s+|где\s+|когда|как\s+|н
 TOOL_RESULT_CHARS = 700  # a shared server's slot holds about 2000 tokens in all
 # What a model sometimes writes instead of an answer: its tool call or a tool's result
 # copied as text (17.11: «[tool_result]\n{"id": …}\n[/tool_result]» reached the chat).
+# 18.11: a bare «[tool: send_clips]» (a call written as a one-line marker) did too.
 _TRANSCRIPT = re.compile(
     r"\[(tool_result|tool_call|tool_response|function_call|function_result|tool)\]"
     r".*?(\[/\1\]|$)"
     r"|<(tool_call|tool_response|tool_result|function_call|function_result)>.*?(</\3>|$)"
-    r"|<\|[a-z_]{1,40}\|>",
+    r"|<\|[a-z_]{1,40}\|>"
+    r"|\[\s*(?:tool|function|call|tool_call|tool_result|function_call)\s*[:=][^\]\n]*\]?"
+    r"|(?m:^\s*(?:tool|function|tool_call|function_call)\s*[:=]\s*[a-z_]+\b[^\n]*$)",
     re.S | re.I,
 )
 _FENCED_JSON = re.compile(r"```(?:json)?\s*[\[{].*?```", re.S)
 _ECHOED_CALL = re.compile(
     r"(?:<tool_call>|\[tool_call\])\s*(\{.*?\})\s*(?:</tool_call>|\[/tool_call\]|$)", re.S
+)
+# the one-line marker: «[tool: send_clips]», «[tool: event_detail {"event_id": "current"}]»
+_MARKED_CALL = re.compile(
+    r"\[\s*(?:tool|function|call|tool_call)\s*[:=]\s*([a-z_]{2,40})\s*(\{.*?\})?\s*\]", re.S | re.I
 )
 NUDGE = (
     "Answer my question now in one to three plain sentences, from what the tools returned. "
@@ -129,7 +137,14 @@ def echoed_call(text: str) -> tuple[str, dict[str, Any]] | None:
     instead of calling it: run it like a real one."""
     match = _ECHOED_CALL.search(text)
     if match is None:
-        return None
+        marked = _MARKED_CALL.search(text)
+        if marked is None:
+            return None
+        try:
+            args = json.loads(marked.group(2)) if marked.group(2) else {}
+        except ValueError:
+            args = {}
+        return marked.group(1).lower(), args if isinstance(args, dict) else {}
     try:
         call = json.loads(match.group(1))
     except ValueError:

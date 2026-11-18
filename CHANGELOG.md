@@ -403,6 +403,9 @@ released; no images published from it; the last release is v0.1.3.
   dropped by age, and when the judge has not finished it within 2 minutes (busy, slow,
   unreachable, off) it is attached as it is with "the judge did not check the whole clip";
   a later verdict still edits the alert. Each release is logged with its reason.
+- **Bot answers: a tool marker is never sent.** A model that wrote its call as text
+  («[tool: send_clips]») had that sent as the answer. Such markers are run as the call
+  they name and removed from any answer; "send more video" is answered without the model.
 - **Telegram: an alert's text no longer waits for its frames and clip.** The text with
   the buttons goes to every recipient at once, first; the best frame, then the other frames
   with the clip follow as replies. A slow upload had held the text back 430 s for the
