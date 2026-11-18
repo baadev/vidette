@@ -29,6 +29,11 @@ Guards, in the spirit of the prime directives:
   Frigate replay or a clip-folder backfill never turns into a burst of old alerts;
 - an event that is no longer `observed` is never judged again, except the whole clip of
   an event an early window confirmed;
+- that whole clip (the alert already promised it, "the whole clip comes in this
+  message") goes first of all, before any other clip, and is never lost: when the judge
+  does not finish it within `alert_clip_wait_s` (2 min), is switched off, finds it too
+  old or fails, it is released as it is (`event.updated` with `intent.final.why`), the
+  bot attaches it, and a verdict that comes later still edits the alert;
 - `sensitivity` sets how sure the model must be before an alert counts: relaxed 0.75,
   balanced 0.5, paranoid any; below it the policy counts as silent;
 - nothing here can crash the loop: failures become rate-limited `verdict.failed` events.
@@ -104,6 +109,8 @@ JudgeFactory = Callable[[VlmBackend], Judge]
 SlotIdle = Callable[[VlmBackend], bool]
 WAIT_FOR_SLOT_S = 2.0  # a later clip checks the slot again after this long
 WARM_LOOKBACK_S = 86400.0  # the usual movement is rebuilt from this much history
+ALERT_CLIP_WAIT_S = 120.0  # an early alert's whole clip waits no longer for its verdict
+RANK_ALERT_CLIP = -1  # that clip comes before every pre-filter rank (triage.rules.rank)
 BUSY_WINDOWS = 3  # with other clips waiting, a long clip's windows stop after this many
 
 
@@ -136,6 +143,7 @@ class WorkerStatus:
     dismissed: int = 0
     undecided: int = 0  # every policy abstained: stays observed
     skipped_old: int = 0
+    released: int = 0  # early alerts' whole clips sent without their own verdict
     later_judged: int = 0  # judged while the slot was idle (pre-filter class `later`)
     later_expired: int = 0  # waited `later_max_age` without an idle slot
     failed: int = 0
@@ -180,8 +188,13 @@ class VerdictWorker:
         triage: Triager | None = None,
         slot_idle: SlotIdle | None = None,
         incidents: IncidentHint | None = None,
+        alert_clip_wait_s: float = ALERT_CLIP_WAIT_S,
     ) -> None:
         self._triage = triage
+        self._alert_clip_wait_s = alert_clip_wait_s
+        # the whole clips of alerts sent from their first seconds, not delivered yet
+        self._alert_clips: dict[str, Incident] = {}
+        self._watchers: set[asyncio.Task[None]] = set()
         self._incidents = incidents
         self._slot_idle = slot_idle
         self._later_max_age_s = (
@@ -244,6 +257,8 @@ class VerdictWorker:
             await self._intake_loop(subscription)
         finally:
             judge.cancel()
+            for watcher in list(self._watchers):
+                watcher.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await judge
 
@@ -285,7 +300,14 @@ class VerdictWorker:
                     await self._failed(f"pre-filter: {type(exc).__name__}: {exc}")
                     klass = TriageClass.now
             order = self._decided.pop(incident.key, None)
-            if klass is not None and klass is not TriageClass.skip:
+            if not incident.partial and await self._sent_early(incident):
+                # the alert promised this clip: first of all, and never left behind
+                self._watch_alert_clip(incident)
+                if klass is None or klass is TriageClass.skip:
+                    await self._release(incident, "the pre-filter left it out")
+                else:
+                    self._enqueue(incident, RANK_ALERT_CLIP)
+            elif klass is not None and klass is not TriageClass.skip:
                 self._enqueue(incident, rank(klass, None) if order is None else order)
             self._count()
 
@@ -323,10 +345,15 @@ class VerdictWorker:
                 row = await self.handle(incident)
                 if row is not None and taken is not None and taken >= RANK_LATER:
                     self.status.later_judged += 1
+                if incident.key in self._alert_clips:
+                    await self._release(incident, "the judge gave it no verdict")
             except Exception as exc:  # the loop survives anything
                 where = incident.source_id if incident is not None else "the queue"
                 logger.exception("verdict worker failed on %s", where)
                 await self._failed(f"{type(exc).__name__}: {exc}")
+                if incident is not None and incident.key in self._alert_clips:
+                    with contextlib.suppress(Exception):
+                        await self._release(incident, f"the judge failed: {exc}")
                 if incident is None:
                     await asyncio.sleep(WAIT_FOR_SLOT_S)
             finally:
@@ -367,6 +394,8 @@ class VerdictWorker:
         others `max_age_s`."""
         now = self._clock()
         for key, incident in list(pending.items()):
+            if key in self._alert_clips:
+                continue  # first in line anyway; `alert_clip_wait_s` guards how long
             later = self._ranks.get(key, 0) >= RANK_LATER
             limit = self._later_max_age_s if later else self._max_age_s
             if now - (incident.ended_at or incident.started_at) > limit:
@@ -457,6 +486,70 @@ class VerdictWorker:
             klass.value, record["why"], observation.seconds,
         )  # fmt: skip
         return klass
+
+    async def _sent_early(self, incident: Incident) -> bool:
+        """Whether this whole clip belongs to an alert already sent from its first
+        seconds (the event is confirmed with an early verdict)."""
+        if incident.key in self._alert_clips:
+            return True
+        try:
+            row = await self._db.get_event_by_source(incident.source, incident.source_id)
+        except Exception:  # a hint, never in the way
+            logger.exception("could not look up %s", incident.source_id)
+            return False
+        return (
+            row is not None
+            and row.state == EventState.confirmed.value
+            and (row.intent or {}).get("phase") == "early"
+        )
+
+    def _watch_alert_clip(self, incident: Incident) -> None:
+        """Release the whole clip as it is when the judge has not delivered it within
+        `alert_clip_wait_s` (busy with other clips, or slow)."""
+        self._alert_clips[incident.key] = incident
+        task = asyncio.create_task(self._deadline(incident), name="verdicts:alert-clip")
+        self._watchers.add(task)
+        task.add_done_callback(self._watchers.discard)
+
+    async def _deadline(self, incident: Incident) -> None:
+        await asyncio.sleep(self._alert_clip_wait_s)
+        if incident.key not in self._alert_clips:
+            return
+        waited = "still waiting" if incident.key in self._pending else "still being judged"
+        try:
+            await self._release(
+                incident, f"no verdict within {self._alert_clip_wait_s:.0f} s ({waited})"
+            )
+        except Exception:  # never lost silently: the log says why
+            logger.exception("whole clip of %s not released", incident.source_id)
+
+    async def _release(self, incident: Incident, why: str) -> None:
+        """Hand an early alert's whole clip to the bot without a verdict for it: the early
+        verdict stands, `intent.final.why` says why, `event.updated` makes the bot attach
+        the clip. A verdict that comes later (the judge still busy with it) edits the
+        alert again. Nothing for an event that is no longer an early alert."""
+        if self._alert_clips.pop(incident.key, None) is None:
+            return
+        if self._pending.pop(incident.key, None) is not None:
+            self._ranks.pop(incident.key, None)
+            self._count()
+        row = await self._row(incident)
+        if row is None:
+            logger.warning("whole clip of %s: its event is gone", incident.source_id)
+            return
+        intent = dict(row.intent or {})
+        if row.state != EventState.confirmed.value or intent.get("phase") != "early":
+            return  # the judge has delivered it meanwhile
+        logger.warning(
+            "alert %s %s: the whole clip goes without its own verdict: %s",
+            row.id, row.camera, why,
+        )  # fmt: skip
+        intent["phase"] = "final"
+        intent["final"] = {"verdicts": [], "why": why[:200]}
+        self.status.released += 1
+        await self._settle(
+            row.id, EventState.confirmed, row.summary, intent, row.policy, "event.updated"
+        )
 
     def _others_waiting(self) -> bool:
         """Clips judged now (people, moving vehicles) wait behind this one."""

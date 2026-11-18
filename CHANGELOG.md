@@ -396,6 +396,13 @@ released; no images published from it; the last release is v0.1.3.
   Setup pages. Dependencies `numpy` and `onnxruntime`.
 
 ### Fixed
+- **The whole clip an early alert promised always arrives.** "The whole clip comes in this
+  message" could wait 9 minutes: in incident mode every camera's clips queued as people
+  clips, the newest first, so the promised clip was passed over (and could have been
+  dropped as too old without a word). It now goes before every other clip, is never
+  dropped by age, and when the judge has not finished it within 2 minutes (busy, slow,
+  unreachable, off) it is attached as it is with "the judge did not check the whole clip";
+  a later verdict still edits the alert. Each release is logged with its reason.
 - **Telegram: an alert's text no longer waits for its frames and clip.** The text with
   the buttons goes to every recipient at once, first; the best frame, then the other frames
   with the clip follow as replies. A slow upload had held the text back 430 s for the

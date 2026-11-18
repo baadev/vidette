@@ -224,6 +224,10 @@ source picks that up within a second:
      ("⬆️ Level raised: critical"), the only second buzz for an event;
    - not an alert after all: the text says "not an alert"; the event is dismissed;
    - no verdict for the whole clip: the early verdict stands.
+   - the alert promised the whole clip, so it never waits behind other clips: it is judged
+     first of all, and when the judge has not finished it within 2 minutes (busy, slow,
+     unreachable, switched off) it is attached as it is, "the judge did not check the whole
+     clip"; a verdict that comes later still edits the alert. The log says why.
 
 How early the alert can be: the window (8 s) plus the judge's time plus a second or two.
 On a shared judge that takes a minute per call it is still a minute; with a model of its
