@@ -13,6 +13,7 @@ all mean "not known", which wakes (the fail-toward-alerting rule of ADR-0012).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any, Literal
 
@@ -57,6 +58,36 @@ def level_rank(policy: PolicyConfig | None, level: str | None) -> int:
         return 99
     names = list(policy.levels)
     return names.index(level) if level in names else 99
+
+
+# How the VLM judge writes an "unsure" verdict (vidette.verdicts.vlm): a fixed prefix, an
+# internal note when it named a scenario without a frame, then the model's own words, or
+# an English stand-in when it gave none. Only the model's own words may be shown.
+_UNSURE = re.compile(
+    r"^unsure: (?:named \S+ but pointed at no frame that shows it(?:; |$))?(?P<words>.*)$", re.S
+)
+_NO_WORDS = "the frames do not show enough"
+
+
+def said(verdict: Mapping[str, Any] | None) -> str | None:
+    """What the judge said about the event, fit to show a person; None for no verdict or
+    one that abstained. An abstaining verdict's rationale is a reason for the log (an
+    unreachable model, a timeout, no frames: «network: cannot reach …»), never text for
+    an alert, a digest or a reply: those say it plainly (`unjudged_reason`)."""
+    if not verdict or verdict.get("abstained"):
+        return None
+    text = verdict.get("rationale")
+    return text.strip() or None if isinstance(text, str) else None
+
+
+def unsure_words(verdict: Mapping[str, Any] | None) -> str | None:
+    """The model's own words when it was not sure ("unsure: <words>"), without the
+    judge's internal note; None for any other abstention or when it wrote none."""
+    if not verdict or not verdict.get("abstained"):
+        return None
+    match = _UNSURE.match(str(verdict.get("rationale") or ""))
+    words = match.group("words").strip() if match else ""
+    return words if words and words != _NO_WORDS else None
 
 
 def alerting_verdict(intent: Mapping[str, Any] | None, policy: str | None) -> dict[str, Any]:

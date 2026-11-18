@@ -406,6 +406,21 @@ released; no images published from it; the last release is v0.1.3.
 - **Bot answers: a tool marker is never sent.** A model that wrote its call as text
   («[tool: send_clips]») had that sent as the answer. Such markers are run as the call
   they name and removed from any answer; "send more video" is answered without the model.
+- **Telegram: no internal error reaches an alert.** A linked camera's event the judge could
+  not judge put its raw error («network: cannot reach …») into the alert's `🔗` line. An
+  undecided linked event is now its camera and time only, and no alert, digest, status
+  line or bot answer shows why a verdict abstained (that stays in the log); a mosaic that
+  could not be stitched says so without the error.
+- **Telegram: an answer to an early alert becomes a label.** The answer was refused
+  because the early alert's clip lives in `.early/`; it now labels the whole clip
+  (`clips/<id>.mp4`), and an answer given while that is still recording is written when
+  the clip is attached. A clip outside any dataset keeps the rating on the event and the
+  alert says so in plain words, without the technical reason.
+- **Telegram: no link to this machine.** Clips over `max_video_mb` were linked from
+  `server.base_url` even when that was `127.0.0.1`, which no phone can open. Links are now
+  built only from an address a phone can reach (`clip_url`, else `server.base_url`; never
+  loopback, `localhost`, a home network address or `*.local`); without one the clip is
+  sent as a file up to Telegram's 50 MB.
 - **Telegram: an alert's text no longer waits for its frames and clip.** The text with
   the buttons goes to every recipient at once, first; the best frame, then the other frames
   with the clip follow as replies. A slow upload had held the text back 430 s for the

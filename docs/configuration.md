@@ -337,7 +337,7 @@ notifications:
     late_alerts_for: 2h           # alerts Telegram could not take go late for this long; 0: never
     labels: true                  # answers become reviewed labels in the clip's dataset
     camera_names: {}              # camera → name in messages
-    clip_url: null                # default server.base_url
+    clip_url: null                # default server.base_url; never a local or home-network address
     api_url: https://api.telegram.org
 ```
 

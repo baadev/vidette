@@ -859,7 +859,9 @@ class TelegramConfig(StrictModel):
     late_alerts_for: str = "2h"
     labels: bool = True  # answers become reviewed labels in the clip's dataset
     camera_names: dict[str, str] = Field(default_factory=dict)  # camera → name in messages
-    clip_url: str | None = None  # base URL for clips too big to send; default server.base_url
+    # base URL a phone can open for clips too big to send (default server.base_url); a
+    # local or home-network address is never linked: such clips go as files up to 49 MB
+    clip_url: str | None = None
     api_url: str = "https://api.telegram.org"
 
     @model_validator(mode="before")

@@ -27,7 +27,7 @@ from typing import Any, Literal
 from vidette.core.config import VidetteConfig
 from vidette.db import EventRow
 from vidette.incident.look import Look, similarity
-from vidette.telegram.routing import alerting_verdict
+from vidette.telegram.routing import alerting_verdict, said
 from vidette.triage.track import Sighting, stored_sightings
 
 Evidence = Literal["face", "look", "time"]
@@ -180,7 +180,7 @@ async def find_links(
                 event_id=row.id, camera=row.camera, started_at=row.started_at, moment=when,
                 gap_s=when - moment(alert), evidence=evidence, score=score, state=row.state,
                 label=verdict.get("label"), level=verdict.get("level"),
-                rationale=verdict.get("rationale") or row.summary,
+                rationale=said(verdict),  # never an error or abstain reason
                 approximate=config.cross_camera.lag_s(row.camera) > 0,
             )
         )  # fmt: skip

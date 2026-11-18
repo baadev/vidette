@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from html import escape
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import ValidationError
 
@@ -60,7 +60,14 @@ from vidette.core.config import (
 from vidette.core.events import EventState, InProcessEventBus, Subscription
 from vidette.db import Database, EventRow, TelegramMessageRow
 from vidette.ffmpeg import MediaToolError
-from vidette.label.feedback import FeedbackError, LiveVerdict, Recorded, record, restore
+from vidette.label.feedback import (
+    ClipNotReadyError,
+    FeedbackError,
+    LiveVerdict,
+    Recorded,
+    record,
+    restore,
+)
 from vidette.linked import describe, find_linked, mosaic
 from vidette.people import decisions
 from vidette.people.decisions import FaceContext, IdentityChoice
@@ -73,7 +80,15 @@ from vidette.telegram import i18n, reasons
 from vidette.telegram import text as say
 from vidette.telegram.api import TelegramApi, TelegramError, Upload
 from vidette.telegram.i18n import t
-from vidette.telegram.routing import alerting_verdict, decide, known_only, level_rank
+from vidette.telegram.links import public_base
+from vidette.telegram.routing import (
+    alerting_verdict,
+    decide,
+    known_only,
+    level_rank,
+    said,
+    unsure_words,
+)
 from vidette.verdicts.frames import spread
 from vidette.vlm.budget import MetaLedger
 from vidette.vlm.endpoint import VlmEndpoint
@@ -94,6 +109,7 @@ RESEND_RETRY_S = (30.0, 300.0)  # the same for alerts waiting in the queue
 _REDO_RANK = {"edit": 0, "refresh": 1, "send": 2}  # what waits in the queue: more covers less
 COMMAND_MAX_AGE_S = 600.0  # commands sent while the bot was down longer ago are ignored
 ALERT_TOPIC = "event.confirmed"
+UPLOAD_MAX_MB = 49.0  # Telegram takes a bot's video up to 50 MB: the cap without a link
 INCIDENT_WAIT_S = 8.0  # the alert waits this long for its links to other cameras, no more
 LINKED_MEDIA = 2  # the same person's other clips sent under an alert, at most
 REFRESH_TOPICS = frozenset({"event.updated", "event.dismissed"})  # the whole clip, judged
@@ -410,6 +426,7 @@ class TelegramService:
                 await self._attach_clip(target, row, data)
             data["updated_at"] = self._clock()
             await self.db.update_telegram_message(target.id, data=data)
+            await self._label_pending(target, row)  # an answer to the early alert, if any
             await self._render(target.id, keyboard="main")
         upgraded = row.state == EventState.confirmed.value and rank < int(data.get("rank", 99))
         if upgraded:
@@ -441,9 +458,8 @@ class TelegramService:
         if data.get("media") == "pending":
             return
         size_mb = clip.stat().st_size / 1_000_000
-        if size_mb > self.tg.max_video_mb:
-            base = self.tg.clip_url or self.config.server.base_url
-            link = f"{base.rstrip('/')}/api/v1/events/{row.id}/clip.mp4" if base else None
+        link = self._clip_link(row.id)
+        if size_mb > self._video_cap(link):
             data["video_note"] = t("video.too_big_whole", mb=f"{size_mb:.0f}") + (
                 f'<a href="{link}">{t("video.watch_home")}</a>' if link else t("video.watch_app")
             )
@@ -460,6 +476,17 @@ class TelegramService:
                 thread_id=message.thread_id,
             )  # fmt: skip
         data["clip_attached"] = True
+
+    def _clip_link(self, event_id: str) -> str | None:
+        """The clip's address for a phone, only from a base URL a phone can open (never
+        the bind address or a home network one: `links.public_base`); None otherwise."""
+        base = public_base(self.tg.clip_url, self.config.server.base_url)
+        return f"{base}/api/v1/events/{event_id}/clip.mp4" if base else None
+
+    def _video_cap(self, link: str | None) -> float:
+        """The biggest clip sent as a file: `max_video_mb` when a bigger one can be
+        linked, else as big as Telegram takes (a link nobody can open is no help)."""
+        return self.tg.max_video_mb if link else max(self.tg.max_video_mb, UPLOAD_MAX_MB)
 
     async def notify_event(self, row: EventRow, *, test: bool = False) -> list[TelegramMessageRow]:
         """Alert every recipient the routing says to wake. With `test`, every recipient
@@ -558,12 +585,12 @@ class TelegramService:
         data = data or {}
         people = (row.intent or {}).get("people")
         persons = verdict.get("persons") if isinstance(verdict.get("persons"), int) else None
-        description = verdict.get("rationale") or row.summary
+        description = said(verdict)  # the judge's words; never an error or abstain reason
         if verdict.get("abstained") or not verdict:
             description = t("alert.no_verdict", why=unjudged_reason(row.summary))
-            rationale = str(verdict.get("rationale") or "")
-            if rationale.startswith("unsure: "):
-                description = t("alert.judge_unsure", why=rationale.removeprefix("unsure: "))
+            words = unsure_words(verdict)
+            if words:
+                description = t("alert.judge_unsure", why=words)
         return say.AlertFacts(
             camera=self.camera_name(row.camera),
             started_at=row.started_at,
@@ -582,11 +609,7 @@ class TelegramService:
             note=data.get("note"),
             extra=tuple(data.get("extra") or ()),
             mark=data.get("mark")
-            or (
-                f"<i>{t('alert.label_failed', problem=escape(str(data['problem'])))}</i>"
-                if data.get("problem")
-                else None
-            ),
+            or (f"<i>{t('alert.label_failed')}</i>" if data.get("problem") else None),
             video_note=data.get("video_note"),
             stream_note=say.stream_note((row.intent or {}).get("stream")),
             late=float(data["late"]) if isinstance(data.get("late"), int | float) else None,
@@ -756,7 +779,8 @@ class TelegramService:
                 media.append({"type": "photo", "media": f"attach://{key}"})
             if clip is not None:
                 size_mb = clip.stat().st_size / 1_000_000
-                if size_mb <= self.tg.max_video_mb:
+                link = self._clip_link(event.id)
+                if size_mb <= self._video_cap(link):
                     files["clip"] = (clip.name, await asyncio.to_thread(clip.read_bytes),
                                      "video/mp4")  # fmt: skip
                     media.append(
@@ -764,8 +788,6 @@ class TelegramService:
                     )
                     sent_clip = clip
                 else:
-                    base = self.tg.clip_url or self.config.server.base_url
-                    link = f"{base.rstrip('/')}/api/v1/events/{event.id}/clip.mp4" if base else None
                     video_note = t("video.too_big", mb=f"{size_mb:.0f}") + (
                         f'<a href="{link}">{t("video.watch_home")}</a>'
                         if link
@@ -903,7 +925,7 @@ class TelegramService:
         except ValueError:
             return None
         data = dict(last.data)
-        line = say.extra_line(row.started_at, verdict.get("rationale"), now=self._clock())
+        line = say.extra_line(row.started_at, said(verdict), now=self._clock())
         data["extra"] = [*(data.get("extra") or []), line]
         await self.db.update_telegram_message(last.id, data=data)
         self.status.collapsed += 1
@@ -1288,7 +1310,7 @@ class TelegramService:
         except (MediaToolError, OSError, ValueError) as exc:
             logger.warning("mosaic for %s failed: %s", event.id, exc)
             made = None
-            lines.append(t("mosaic.failed", error=str(exc)[:120]))
+            lines.append(t("mosaic.failed"))  # the reason is in the log only
         if made is None:
             text = say.no_mosaic_text(linked.window.moment, lines)
             await self.api.send_message(
@@ -1450,14 +1472,17 @@ class TelegramService:
         intent["review"] = review
         await self.db.update_event(event.id, intent=intent)
         data.pop("problem", None)
+        data.pop("label_pending", None)
         if self.tg.labels and event.clip_path:
             found = reasons.BY_CODE.get(reason or "")
             recorded = await self._label(
                 event, verdict, policy, answer, reason=reason,
                 truth=found.truth if found else (), note=note,
             )  # fmt: skip
-            if isinstance(recorded, str):
-                data["problem"] = recorded
+            if recorded == "pending":  # an early alert: labelled when its clip is attached
+                data["label_pending"] = True
+            elif recorded == "failed":
+                data["problem"] = True
             elif not same:
                 data["label_prev"] = recorded.previous
         data.update(answer=answer, reason=reason, reason_note=note)
@@ -1481,7 +1506,9 @@ class TelegramService:
             intent = dict(event.intent or {})
             if intent.pop("review", None) is not None:
                 await self.db.update_event(event.id, intent=intent)
-        for key in ("answer", "reason", "reason_note", "label_prev", "problem", "mark"):
+        for key in (
+            "answer", "reason", "reason_note", "label_prev", "problem", "label_pending", "mark"
+        ):
             data.pop(key, None)
         await self.db.update_telegram_message(message.id, data=data)
         await self._render(message.id, keyboard="main")
@@ -1506,8 +1533,10 @@ class TelegramService:
         reason: str | None = None,
         truth: tuple[str, ...] = (),
         note: str | None = None,
-    ) -> Recorded | str:
-        """The answer as a reviewed label in the clip's dataset; a string says why not."""
+    ) -> Recorded | Literal["pending", "failed"]:
+        """The answer as a reviewed label in the clip's dataset; "pending" while an early
+        alert's whole clip is still being recorded, "failed" when it cannot be a label
+        (the reason goes to the log only: a person hears that the rating was kept)."""
         assert event.clip_path is not None
         scenarios = (
             {sid: s.description for sid, s in policy.scenario_configs().items()}
@@ -1528,8 +1557,39 @@ class TelegramService:
                 record, Path(event.clip_path), live, answer, scenarios=scenarios,
                 reason=reason, truth=truth, note=note,
             )  # fmt: skip
+        except ClipNotReadyError as exc:
+            logger.info("label of %s waits for the whole clip: %s", event.id, exc)
+            return "pending"
         except FeedbackError as exc:
-            return str(exc)
+            logger.warning("label of %s not written: %s", event.id, exc)
+            return "failed"
+
+    async def _label_pending(self, message: TelegramMessageRow, row: EventRow) -> None:
+        """An answer given while only the early window existed becomes a label now that
+        the whole clip is there (`refresh_event`)."""
+        data = dict((await self.db.get_telegram_message(message.id) or message).data)
+        answer = data.get("answer")
+        if not data.get("label_pending") or answer not in ("right", "wrong", "unsure", "ours"):
+            return
+        if not self.tg.labels or not row.clip_path:
+            return
+        verdict = alerting_verdict(row.intent, row.policy)
+        policy = self._policy(row.policy or verdict.get("policy"))
+        reason = data.get("reason") if isinstance(data.get("reason"), str) else None
+        note = data.get("reason_note") if isinstance(data.get("reason_note"), str) else None
+        found = reasons.BY_CODE.get(reason or "")
+        recorded = await self._label(
+            row, verdict, policy, answer, reason=reason,
+            truth=found.truth if found else (), note=note,
+        )  # fmt: skip
+        if recorded == "pending":
+            return
+        data.pop("label_pending", None)
+        if recorded == "failed":
+            data["problem"] = True
+        else:
+            data["label_prev"] = recorded.previous
+        await self.db.update_telegram_message(message.id, data=data)
 
     # --- decisions about one face (ADR-0016) -----------------------------------------------
 
@@ -1625,9 +1685,9 @@ class TelegramService:
         wakes_anyone = policy is not None and policy.wake_for(verdict.get("label")) is Wake.always
         if self.tg.labels and event.clip_path and not wakes_anyone and str(face) not in labels:
             recorded = await self._label(event, verdict, policy, "ours")
-            if isinstance(recorded, str):
-                data["problem"] = recorded
-            else:
+            if recorded == "failed":
+                data["problem"] = True
+            elif recorded != "pending":
                 labels[str(face)] = recorded.previous
         data["faces"], data["face_labels"] = faces, labels
         data.pop("mark", None)
@@ -1996,7 +2056,7 @@ class TelegramService:
             return None
         policy = self._policy(verdict.get("policy"))
         title = self._level_title(policy, verdict.get("level")) + t("digest.second_look")
-        description = deep.get("description") or verdict.get("rationale")
+        description = deep.get("description") or said(verdict)
         return say.DigestItem(
             self.camera_name(row.camera), row.started_at, title,
             str(description) if description else None,
@@ -2065,7 +2125,7 @@ class TelegramService:
                 if say.calibrated(row.intent) is not None:
                     title += t("digest.calibrated")
                 # the deep look's words when there are some: more frames, plainer prose
-                description = deep.get("description") or verdict.get("rationale")
+                description = deep.get("description") or said(verdict)
                 day.notable.append(
                     say.DigestItem(
                         self.camera_name(row.camera), row.started_at, title,
@@ -2121,7 +2181,7 @@ class TelegramService:
                 verdict = alerting_verdict(event.intent, event.policy)
                 policy = self._policy(event.policy or verdict.get("policy"))
                 level = self._level_title(policy, verdict.get("level"))
-                phrase = verdict.get("rationale") or ""
+                phrase = said(verdict) or ""
                 last_text = (
                     f"{say.clock(event.started_at, now=now)}, {self.camera_name(event.camera)}, "
                     f"{level}: {phrase}"

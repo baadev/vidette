@@ -50,6 +50,7 @@ from vidette.deep.compare import REVIEW, compare, live_side, worst
 from vidette.deep.compare import Side as VerdictSide
 from vidette.label.feedback import FeedbackError, LiveVerdict, propose
 from vidette.people.report import PeopleReport
+from vidette.telegram.routing import said
 from vidette.verdicts.base import Case, policy_text
 from vidette.verdicts.worker import policies_for, verdict_record
 from vidette.vlm.endpoint import VlmEndpoint
@@ -472,7 +473,7 @@ class DeepWorker:
             "persons": result.persons,
             "vehicles": result.vehicles,
             "verdicts": verdicts,
-            "description": lead.get("rationale"),
+            "description": said(lead),  # shown in the digest: never an error
             "agreement": overall,
             "why": next((p["why"] for p in per_policy if p["agreement"] == overall), ""),
             "policies": per_policy,

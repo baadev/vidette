@@ -31,7 +31,7 @@ from vidette.linked import Linked, describe, find_around, find_linked, moment_of
 from vidette.people.identities import IdentityStore
 from vidette.telegram import text as say
 from vidette.telegram.i18n import t
-from vidette.telegram.routing import alerting_verdict
+from vidette.telegram.routing import alerting_verdict, said
 
 MAX_EVENTS = 12
 MAX_SIGHTINGS = 12
@@ -321,7 +321,7 @@ class Tools:
         row = await self._event(args.get("event_id"))
         verdict = alerting_verdict(row.intent, row.policy)
         detail = self._brief(row)
-        detail["description"] = verdict.get("rationale") or row.summary
+        detail["description"] = said(verdict)
         detail["level"] = verdict.get("level")
         stream = (row.intent or {}).get("stream")
         if isinstance(stream, Mapping) and stream.get("interrupted"):
@@ -346,7 +346,7 @@ class Tools:
                 "event_id": alert.id, "camera": alert.camera,
                 "at": moment_of(alert), "evidence": incident.get("evidence") or "time",
                 "label": alerting_verdict(alert.intent, alert.policy).get("label"),
-                "rationale": alerting_verdict(alert.intent, alert.policy).get("rationale"),
+                "rationale": said(alerting_verdict(alert.intent, alert.policy)),
                 "state": alert.state,
             }  # fmt: skip
             incident = {"role": "alert", "links": [record]}

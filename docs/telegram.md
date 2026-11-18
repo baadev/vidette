@@ -176,8 +176,11 @@ English and Russian whatever the setting. The examples below are in English; wit
   are the best moment of each face the check found (largest first), then the judge's own
   frames that it said show what its verdict is about; never an empty street. An event
   judged before this existed shows the judged frames from the first one with a person.
-  A bigger clip becomes a link to `clip_url` (default `server.base_url`), which works
-  only where that address does.
+  A bigger clip becomes a link to `clip_url` (default `server.base_url`), but only when
+  that address is one a phone can open: never `127.0.0.1`, `localhost` or a home network
+  address (`192.168.x.x`, `10.x`, `*.local`). Without such an address no link is sent:
+  the clip goes as a file up to Telegram's 50 MB, and a bigger one says to watch it in
+  Vidette.
 - The frames arrive silently; the text with the buttons is what buzzes.
 - `🔗` lines: where else the same person was, or someone at the same time, on the other
   cameras ([incidents.md](incidents.md)); the same person's best frame and clip follow.
@@ -274,6 +277,11 @@ The reason is kept on the event (`intent.review`) and as the entry's `reason` in
   the dataset's vocabulary if missing. `labels.yaml` is created from the starter template
   if the folder has none. Everything goes through the same code as
   [`vidette label apply`](label.md) and is validated before the file is replaced.
+- An answer to an early alert labels the whole clip (`clips/<id>.mp4`), not the first
+  seconds in `.early/`; given while the clip is still being recorded, it is written
+  when the bot attaches the clip. A clip outside any dataset folder keeps the answer on
+  the event, and the alert says only "your rating is kept, but this clip did not go into
+  the training set"; the reason is in the log.
 - "Who is it?" appears when the face check found a face and there is something to say
   about it: anonymous identities are on, or (with `names: true`) someone is enrolled.
   With several faces it asks which one first ("Face 1: …"). Enrolled people and named

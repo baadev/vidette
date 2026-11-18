@@ -101,7 +101,7 @@ EN: dict[str, str] = {
     "alert.no_description": "no description",
     "alert.no_verdict": "No verdict: {why}",
     "alert.judge_unsure": "The judge is not sure: {why}",
-    "alert.label_failed": "the label was not written to the dataset: {problem}",
+    "alert.label_failed": "Your rating is kept, but this clip did not go into the training set.",
     "alert.frames_failed": " The frames were not sent.",
     "alert.late": "⏳ Sent late: Telegram could not be reached at {time}.",
     "late.dropped_one": "⏳ The alert at {time} was not sent: Telegram could not be "
@@ -177,7 +177,7 @@ EN: dict[str, str] = {
     "mosaic.approximate": "{names}: approximate time, this camera delivers its recording "
     "late and its picture may lag behind the others",
     "mosaic.none": "📹 Around {time} the other cameras recorded nothing.",
-    "mosaic.failed": "Could not stitch the video: {error}",
+    "mosaic.failed": "Could not stitch the video.",
     "mosaic.part": "Part {n} of {total}",
     "linked.around": "about {span}",
     "linked.this_event": "this event",
@@ -438,7 +438,7 @@ RU: dict[str, str] = {
     "alert.no_description": "без описания",
     "alert.no_verdict": "Вердикта нет: {why}",
     "alert.judge_unsure": "Судья не уверен: {why}",
-    "alert.label_failed": "метка в датасет не записана: {problem}",
+    "alert.label_failed": "Оценку сохранил, но в обучающий набор этот ролик не попал.",
     "alert.frames_failed": " Кадры не отправились.",
     "alert.late": "⏳ С опозданием: в {time} Telegram был недоступен.",
     "late.dropped_one": "⏳ Тревога в {time} не отправлена: Telegram слишком долго был "
@@ -505,7 +505,7 @@ RU: dict[str, str] = {
     "mosaic.approximate": "{names}: время примерное, эта камера отдаёт запись с задержкой, "
     "её картинка может отставать от остальных",
     "mosaic.none": "📹 Около {time} другие камеры ничего не записали.",
-    "mosaic.failed": "Склеить видео не получилось: {error}",
+    "mosaic.failed": "Склеить видео не получилось.",
     "mosaic.part": "Часть {n} из {total}",
     "linked.around": "около {span}",
     "linked.this_event": "это событие",

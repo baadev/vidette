@@ -37,6 +37,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+from vidette.collect.clips import CLIPS_DIR, EARLY_DIR
 from vidette.core.config import OTHER_SCENARIO
 from vidette.eval.dataset import LABELS_FILE, DraftInfo, Entry, load_dataset
 from vidette.label import labels_file
@@ -50,7 +51,13 @@ _LOCK = threading.Lock()  # one labels.yaml edit at a time in this process
 
 
 class FeedbackError(Exception):
-    """The answer cannot become a label; the message says why (the event keeps it)."""
+    """The answer cannot become a label; the message says why (the event keeps it). The
+    message is for the log: a person is told only that the clip did not reach the set."""
+
+
+class ClipNotReadyError(FeedbackError):
+    """An early alert's whole clip (`<dataset>/clips/<id>.mp4`) is still being recorded:
+    the answer becomes a label once it is there (the bot retries when it attaches it)."""
 
 
 @dataclass(frozen=True)
@@ -79,8 +86,34 @@ JUDGES_SCENARIO = "*"  # in a reason's scenarios: the judge was right, keep its 
 
 
 def dataset_root(clip: Path) -> Path | None:
-    """`<dataset>/clips/<id>.mp4` → `<dataset>`; any other layout has no dataset."""
-    return clip.parent.parent if clip.parent.name == "clips" else None
+    """`<dataset>/clips/<id>.mp4` → `<dataset>`, and so does an early alert's first
+    seconds (`<dataset>/.early/<id>.mp4`); any other layout has no dataset."""
+    return clip.parent.parent if clip.parent.name in (CLIPS_DIR, EARLY_DIR) else None
+
+
+def labelled_clip(clip: Path) -> Path | None:
+    """The clip a label is about: the clip itself in `<dataset>/clips/`, and for an
+    early window (`<dataset>/.early/<id>.mp4`) the whole clip of the same id that
+    follows it (`vidette collect --early`); None outside a dataset folder."""
+    root = dataset_root(clip)
+    if root is None:
+        return None
+    if clip.parent.name == CLIPS_DIR:
+        return clip
+    whole = [root / CLIPS_DIR / f"{clip.stem}{ext}" for ext in (".mp4", ".mkv")]
+    return next((path for path in whole if path.is_file()), whole[0])
+
+
+def _resolve(clip: Path) -> tuple[Path, Path]:
+    """(dataset, the clip to label) for an answer about `clip`, or why not."""
+    whole = labelled_clip(clip)
+    if whole is None:
+        raise FeedbackError(f"{clip} is not in a dataset folder (<dataset>/clips/)")
+    if not whole.is_file():
+        if whole != clip:
+            raise ClipNotReadyError(f"the whole clip {whole.name} is not written yet")
+        raise FeedbackError(f"{clip.name} is gone from {clip.parent}")
+    return whole.parent.parent, whole
 
 
 def ensure_vocabulary(root: Path, scenarios: dict[str, str]) -> None:
@@ -172,12 +205,10 @@ def record(
     truth: tuple[str, ...] = (),
     note: str | None = None,
 ) -> Recorded:
-    """Write one answer about `clip` into its dataset (blocking; run in a thread)."""
-    root = dataset_root(clip)
-    if root is None:
-        raise FeedbackError(f"{clip.name} is not in a dataset folder (<dataset>/clips/)")
-    if not clip.is_file():
-        raise FeedbackError(f"{clip.name} is gone from {clip.parent}")
+    """Write one answer about `clip` into its dataset (blocking; run in a thread). An
+    early window's answer goes to its whole clip (`labelled_clip`); `ClipNotReadyError` while
+    that is still being recorded."""
+    root, clip = _resolve(clip)
     with _LOCK:
         try:
             ensure_vocabulary(root, scenarios)
@@ -210,11 +241,7 @@ def propose(
     as a draft with `proposal` when missing, gets `note` (what the two judges said). An
     entry someone already reviewed is left alone (None). Returns (dataset name, review
     number). Blocking; run in a thread."""
-    root = dataset_root(clip)
-    if root is None:
-        raise FeedbackError(f"{clip.name} is not in a dataset folder (<dataset>/clips/)")
-    if not clip.is_file():
-        raise FeedbackError(f"{clip.name} is gone from {clip.parent}")
+    root, clip = _resolve(clip)
     with _LOCK:
         try:
             ensure_vocabulary(root, scenarios)
@@ -246,9 +273,10 @@ def restore(clip: Path, previous: dict[str, str | None]) -> None:
     """Put a clip's entry back the way it was before an answer (`Recorded.previous`):
     its scenario, status, reason and notes. An entry the answer created goes back to
     being the model's draft. Blocking; run in a thread."""
-    root = dataset_root(clip)
-    if root is None:
-        raise FeedbackError(f"{clip.name} is not in a dataset folder (<dataset>/clips/)")
+    whole = labelled_clip(clip)
+    if whole is None:
+        raise FeedbackError(f"{clip} is not in a dataset folder (<dataset>/clips/)")
+    root, clip = whole.parent.parent, whole
     with _LOCK:
         try:
             dataset = load_dataset(root)

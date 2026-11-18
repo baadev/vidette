@@ -232,7 +232,11 @@ def incident_lines(
             when = t("incident.approx", time=when)
         key = f"incident.{evidence}" if evidence in ("face", "look") else "incident.time"
         line = t(key, camera=camera_name(str(link.get("camera"))), time=when)
-        what = link.get("rationale") or titles(link.get("label"))
+        # what the judge said there, only when it judged that clip: an undecided one's
+        # stored text may be why it was not judged (an unreachable model), never for a
+        # person; then the camera and the time say it all
+        judged = link.get("state") in ("confirmed", "dismissed")
+        what = (link.get("rationale") or titles(link.get("label"))) if judged else None
         if what:
             line += f": {_short(str(what))}"
         if link.get("state") == "dismissed" and evidence in ("face", "look"):
@@ -351,8 +355,8 @@ def mark_line(answer: Answer, *, person: str | None = None, problem: str | None 
     if answer == "ours" and person:
         word = t("mark.ours_person", name=escape(person))
     line = t("mark.done", word=word)
-    if problem:
-        line += f"\n<i>{t('alert.label_failed', problem=escape(problem))}</i>"
+    if problem:  # the reason is in the log; a person hears only that the rating was kept
+        line += f"\n<i>{t('alert.label_failed')}</i>"
     return line
 
 
