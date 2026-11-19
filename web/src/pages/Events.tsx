@@ -471,14 +471,15 @@ function EventCard({
 
 const EVIDENCE_WORDS: Record<IncidentLink["evidence"], string> = {
   face: "the same person (face)",
-  look: "probably the same person (clothes, timing)",
-  time: "a person at the same time",
+  look: "probably the same person (clothes, model check)",
+  time: "someone there around then",
 };
 
 /**
  * The incident across cameras (ADR-0022): for an alert, the other cameras' events tied to
  * it; for one of those, the alert it belongs to. The same person only by a face, or
- * "probably" by clothes and timing.
+ * "probably" by clothes when the judge's model agreed (ADR-0023); a link by time says
+ * nothing about who it was.
  */
 function IncidentLine({ incident }: { incident: EventIncident }) {
   const head =

@@ -33,7 +33,7 @@ from vidette.ffmpeg import MediaToolError, extract_frame
 from vidette.triage.track import Sighting
 
 HUE_BINS, SAT_BINS, VALUE_BINS = 12, 3, 6
-MIN_BOX_PX = 48  # a box shorter than this on the frame says little about clothes
+MIN_BOX_PX = 96  # a box shorter than this on the frame says little about clothes
 COLOURED = 0.18  # saturation (0..1) from which a pixel's hue counts
 GREY_SHARE = 0.85  # a crop this grey is night infrared: hue says nothing
 FRAMES = 3
@@ -60,13 +60,15 @@ def similarity(a: Look, b: Look) -> float:
     return round(0.6 * _bhattacharyya(a.hue, b.hue) + 0.4 * value, 3)
 
 
-def _crop_histograms(image: Any, box: tuple[float, float, float, float]) -> Any:
+def _crop_histograms(
+    image: Any, box: tuple[float, float, float, float], min_box_px: int = MIN_BOX_PX
+) -> Any:
     import cv2
     import numpy as np
 
     height, width = image.shape[:2]
     x, y, w, h = box
-    if h * height < MIN_BOX_PX:
+    if h * height < min_box_px:
         return None
     top, bottom = y + 0.30 * h, y + 0.95 * h
     left, right = x + 0.15 * w, x + 0.85 * w
@@ -86,7 +88,9 @@ def _crop_histograms(image: Any, box: tuple[float, float, float, float]) -> Any:
     return hue_hist.reshape(-1), value_hist, float(coloured.mean())
 
 
-def _look(paths: list[tuple[Path, tuple[float, float, float, float]]]) -> Look | None:
+def _look(
+    paths: list[tuple[Path, tuple[float, float, float, float]]], min_box_px: int = MIN_BOX_PX
+) -> Look | None:
     try:
         import cv2
         import numpy as np
@@ -100,7 +104,7 @@ def _look(paths: list[tuple[Path, tuple[float, float, float, float]]]) -> Look |
         image = cv2.imread(str(path), cv2.IMREAD_COLOR)
         if image is None:
             continue
-        found = _crop_histograms(image, box)
+        found = _crop_histograms(image, box, min_box_px)
         if found is None:
             continue
         hue_hist, value_hist, share = found
@@ -132,10 +136,14 @@ def pick(sightings: list[Sighting], count: int = FRAMES) -> list[Sighting]:
 
 
 async def look_of(
-    video: Path, sightings: list[Sighting], *, work_dir: Path | None = None
+    video: Path,
+    sightings: list[Sighting],
+    *,
+    work_dir: Path | None = None,
+    min_box_px: int = MIN_BOX_PX,
 ) -> Look | None:
     """The clothes' colours of the person in `sightings` (one clip); None when no frame
-    gave a usable crop or OpenCV is not installed."""
+    gave a crop big enough for clothes (`min_box_px` tall) or OpenCV is not installed."""
     chosen = pick(sightings)
     if not chosen:
         return None
@@ -148,7 +156,7 @@ async def look_of(
             except (MediaToolError, OSError):
                 continue
             frames.append((path, sighting.box))
-        return await asyncio.to_thread(_look, frames) if frames else None
+        return await asyncio.to_thread(_look, frames, min_box_px) if frames else None
     finally:
         with contextlib.suppress(OSError):
             shutil.rmtree(temp)

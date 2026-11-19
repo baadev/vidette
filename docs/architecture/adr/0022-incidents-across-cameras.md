@@ -2,7 +2,8 @@
 
 - **Status:** accepted, amends 0011 (what the continuous collector keeps), 0013 (how an
   alert is sent), 0014 and 0017 (an opt-in clothing cue for one narrow use), 0021 (the
-  pre-filter during an incident)
+  pre-filter during an incident); amended by 0023 (when the clothing cue may say
+  "probably the same person")
 - **Date:** 2026-11-17
 
 ## Context

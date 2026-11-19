@@ -139,6 +139,8 @@ cross_camera:
 #   keep_for: 10m            # every camera keeps everything this long after an alert
 #   link_within: 3m
 #   look: false              # opt-in: clothing colours for "probably the same person"
+#   look_min_person: 0.65    # ...only between two sure people, and only when the judge's
+#   look_confirm_timeout: 90s  # model, shown both, answers "yes" within this long
 
 # Questions in plain words to the Telegram bot, and the same tools over MCP
 # (docs/assistant.md). local: the judge's own server; cloud never gets names or faces.

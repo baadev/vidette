@@ -536,8 +536,9 @@ class TelegramService:
 
     async def _with_incident(self, row: EventRow) -> EventRow:
         """The alert with its links to the other cameras (ADR-0022) when they are ready
-        within INCIDENT_WAIT_S; otherwise as it is, and the alert's text is edited once
-        they are."""
+        within INCIDENT_WAIT_S; otherwise as it is, and once they are, the alert's text is
+        edited and the same person's frame and clip follow (the model's second opinion,
+        ADR-0023, takes longer than the alert may wait)."""
         assert self._incidents is not None
         work = asyncio.ensure_future(self._incidents.for_alert(row))
         done, _pending = await asyncio.wait({work}, timeout=INCIDENT_WAIT_S)
@@ -545,10 +546,15 @@ class TelegramService:
 
             async def later() -> None:
                 await work
+                fresh = await self.db.get_event(row.id) or row
                 for message in await self.db.telegram_alerts_for_event(row.id):
                     if message.kind == "alert" and message.message_id is not None:
                         with contextlib.suppress(TelegramError):
                             await self._render(message.id, keyboard="main")
+                        try:
+                            await self._send_linked(message, fresh)
+                        except (TelegramError, OSError) as exc:
+                            await self._failed("linked media", exc)
 
             self._spawn(later(), "incident links")
             return row
@@ -860,6 +866,12 @@ class TelegramService:
             link for link in incident.get("links") or []
             if isinstance(link, Mapping) and link.get("evidence") in ("face", "look")
         ][:LINKED_MEDIA]  # fmt: skip
+        if not links:
+            return
+        current = await self.db.get_telegram_message(message.id)
+        if current is None or current.data.get("linked_sent"):
+            return  # the links came late and the other path sent them already
+        await self._merge_data(message.id, linked_sent=True)
         for link in links:
             linked = await self.db.get_event(str(link.get("event_id")))
             if linked is None:

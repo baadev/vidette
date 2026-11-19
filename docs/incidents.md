@@ -1,6 +1,7 @@
 # Incidents across cameras
 
-🚧 Built and tested ([ADR-0022](architecture/adr/0022-incidents-across-cameras.md));
+🚧 Built and tested ([ADR-0022](architecture/adr/0022-incidents-across-cameras.md),
+[ADR-0023](architecture/adr/0023-same-person-by-look-needs-a-person-and-a-second-opinion.md));
 running on a test deployment.
 
 One person on a property is usually on two or three cameras within a few minutes. An
@@ -17,7 +18,7 @@ alert is one clip of one camera; this page is about what Vidette does with the r
 📍 Street, 22:14:05
 👤 stranger #12 (small face)
 💬 A person walks along the wall, stops at the door and reaches for it.
-🔗 Probably the same person (clothes and timing): Front door, about 22:13: A person at a parked car (the judge had let it pass)
+🔗 Probably the same person (clothes, model check): Front door, about 22:13: A person at a parked car (the judge had let it pass)
 ```
 
 When an alert goes out, the events of the other cameras that had a person within
@@ -26,13 +27,14 @@ When an alert goes out, the events of the other cameras that had a person within
 | Evidence | The line | Needs |
 |---|---|---|
 | `face` | The same person (by face) | the same enrolled person or anonymous identity in both ([people.md](people.md)) |
-| `look` | Probably the same person (clothes and timing) | `incident.look: true`, no face to compare, neighbouring cameras, similar clothes |
-| `time` | At the same time a person | nothing more: someone was there then |
+| `look` | Probably the same person (clothes, model check) | `incident.look: true`, no face to compare, neighbouring cameras, the checks below, similar clothes and the model's "yes" |
+| `time` | Someone was there around then | nothing more; never a claim about the same person |
 
 Only `face` and `look` are "the same person". The same person's best frame and clip
 follow the alert as replies. Times of a camera whose video arrives late
 (`cross_camera.lag_up_to`) are said as "about". When the links take longer than 8 s, the
-alert goes without them and its text is edited when they are ready.
+alert goes without them; its text is edited when they are ready, and the same person's
+frame and clip follow then.
 
 The links are kept on both events (`intent.incident`): the web app's event card shows
 "With this alert" or "Part of an alert", the evening digest names the same-person links,
@@ -55,7 +57,23 @@ the clothes are compared, narrowly:
 
 It is weak: at night in infrared only brightness counts (the bar is then 0.95 instead of
 0.88), and dark clothes look alike. Measured on a test deployment: 0.91 for the same person
-on two cameras, up to 0.89 for other people the same evening.
+on two cameras, up to 0.89 for other people the same evening; an animal the detector half
+took for a person scored 0.974 against a passer-by. So similar colours alone never make a
+`look` link ([ADR-0023](architecture/adr/0023-same-person-by-look-needs-a-person-and-a-second-opinion.md)).
+The link stays `time`, with the reason kept on it (`check`), unless all of these hold:
+
+| Check | Held back as |
+|---|---|
+| the alert surely had a person: the pre-filter's detector scored one at least `look_min_person` (0.65), or the judge counted one and a detector box reached that score | `alert_unsure` |
+| the other event too | `person_unsure` |
+| its judge did not say the person walked past (`passer_by`); one let pass at a parked car can still be the same | `passing` |
+| the two people at most `link_within` apart; a late camera's lag only moves its moment earlier (its stamp is after the fact, never before) | `too_far` |
+| a sure box at least `look_min_box_px` (96 px) tall on both sides to read clothes from | `no_clothes` |
+| the colours alike (`look_threshold`, `look_threshold_grey`) | `unlike` |
+| the judge's model, shown the two best person crops, answers "yes" (at most three asked per alert, the most alike first); "no", "unsure", an error or no answer within `look_confirm_timeout` (90 s) do not count | `no`, `unsure`, `failed`, `late`, `no_model`, `not_asked` |
+
+The model is the judge's own (same endpoint, budget and shared slot). The crops go only
+there and are not stored; the answer is.
 
 ## Incident mode
 
@@ -112,6 +130,9 @@ incident:
   look: false              # the clothing cue (above)
   look_threshold: 0.88
   look_threshold_grey: 0.95
+  look_min_person: 0.65    # a sure person: the detector's score (or the judge's count and a box)
+  look_min_box_px: 96      # the person's box height on the frame the clothes are read from
+  look_confirm_timeout: 90s  # the model's "same person?" answer, at most this long
   # mode_file: …           # default: incident-mode.json next to storage.database
 
 understanding:
@@ -126,13 +147,17 @@ understanding:
 ## Budgets
 
 - Compute: a person track per long clip with a person; three to five frames extracted
-  per linked event when the clothing cue is on; nothing for short clips.
+  per linked event that passes the cheap checks when the clothing cue is on; nothing for
+  short clips.
+- With the clothing cue on: up to three model calls per alert (two small crops each),
+  only for pairs whose colours are alike; usually none.
 - Model calls: up to `max_windows` + 1 per long clip with a person instead of one (three
   while other clips with people wait; one when the first window decides). On a test
   deployment about 55 to 70 clips a day were long and had a person, most on one battery
   camera: up to about 150 to 220 more calls a day.
 - Storage: incident mode keeps every woken stream for 10 minutes after an alert.
-- Latency: the alert's text waits at most 8 s for its links.
+- Latency: the alert's text waits at most 8 s for its links; a `look` link arrives with
+  the model's answer, after the text.
 
 ## Limits
 

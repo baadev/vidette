@@ -367,6 +367,9 @@ incident:
   look: false                     # clothing colours as a cue (opt-in; never stored)
   look_threshold: 0.88            # similarity for coloured clothes
   look_threshold_grey: 0.95       # for night infrared
+  look_min_person: 0.65           # both events surely had a person (detector score, ADR-0023)
+  look_min_box_px: 96             # clothes only from person boxes at least this tall
+  look_confirm_timeout: 90s       # the model's "same person?" answer, at most this long
   mode_file: null                 # default: incident-mode.json next to storage.database
 ```
 

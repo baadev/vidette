@@ -5,7 +5,8 @@ links to the other cameras, stored on the events.
         │                                 same work, done once per alert)
         ├─ incident mode: incident-mode.json until now + keep_for (an alert a calibration
         │  step sends to the digest does not start one)
-        ├─ links (vidette.incident.link): faces, clothes on neighbouring cameras, time
+        ├─ links (vidette.incident.link): faces, clothes on neighbouring cameras (with
+        │  the judge's model asked whether the two people are the same, ADR-0023), time
         └─ stored: the alert's `intent.incident` {id, role: alert, links}; each linked
            event's {id, role: linked, alert, evidence, …}; an incident an event already
            belongs to (an earlier alert minutes ago) keeps its id. A linked event the
@@ -23,7 +24,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -33,16 +34,19 @@ from vidette.core.config import VidetteConfig, Wake
 from vidette.core.events import InProcessEventBus, Subscription
 from vidette.db import Database, EventRow
 from vidette.ffmpeg import MediaToolError
-from vidette.incident.link import Link, find_links, moment
+from vidette.incident.confirm import best, person_crop, same_person
+from vidette.incident.link import ConfirmFor, Link, find_links, moment
 from vidette.incident.look import Look, look_of
 from vidette.incident.mode import IncidentMode, incident_path, read_incident, write_incident
 from vidette.telegram.routing import alerting_verdict
 from vidette.triage.detector import ObjectDetector
 from vidette.triage.track import Sighting, person_track, stored_sightings
+from vidette.vlm.client import VlmClient
 
 logger = logging.getLogger(__name__)
 
-LINK_TIMEOUT_S = 60.0
+LINK_TIMEOUT_S = 60.0  # the links without the model's second opinions...
+CONFIRM_MARGIN_S = 5.0  # ...which get `look_confirm_timeout` more, minus this
 LOOK_TRACK_EVERY_S = 2.0  # an event without stored sightings: the detector this often
 
 
@@ -72,6 +76,7 @@ class IncidentService:
         detector: ObjectDetector | None = None,
         clock: Callable[[], float] = time.time,
         work_dir: Path | None = None,
+        model: Callable[[], Awaitable[VlmClient | None]] | None = None,
     ) -> None:
         self.config = config
         self.db = db
@@ -79,6 +84,7 @@ class IncidentService:
         self.detector = detector
         self._clock = clock
         self._work_dir = work_dir
+        self._model = model  # the judge's model for second opinions; None: never asked
         settings = config.incident
         self.mode_path = settings.mode_file or incident_path(config.storage.database)
         self._work: dict[str, asyncio.Future[IncidentRecord | None]] = {}
@@ -182,13 +188,21 @@ class IncidentService:
             self._start_mode(row)
         except OSError as exc:
             logger.warning("incident mode not started: %s", exc)
+        timeout = LINK_TIMEOUT_S + self._confirm_s()
         try:
-            return await asyncio.wait_for(self._link(row), timeout=LINK_TIMEOUT_S)
+            return await asyncio.wait_for(
+                self._link(row, deadline=time.monotonic() + timeout - CONFIRM_MARGIN_S),
+                timeout=timeout,
+            )
         except Exception as exc:  # never in the way of an alert
             logger.warning("incident links for %s failed: %s", row.id, exc)
             return None
 
-    async def _link(self, row: EventRow) -> IncidentRecord | None:
+    def _confirm_s(self) -> float:
+        settings = self.config.incident
+        return settings.seconds("look_confirm_timeout") if settings.look else 0.0
+
+    async def _link(self, row: EventRow, *, deadline: float) -> IncidentRecord | None:
         within = self.config.incident.seconds("link_within")
         lag = max((self.config.cross_camera.lag_s(f.camera) for f in self.config.clip_folders),
                   default=0.0)  # fmt: skip
@@ -199,8 +213,9 @@ class IncidentService:
         ]  # fmt: skip
         look = self._look if self.config.incident.look else None
         links = await find_links(
-            row, rows, self.config, sightings_for=self._sightings, look_for=look
-        )
+            row, rows, self.config, sightings_for=self._sightings, look_for=look,
+            confirm=self._confirmer(deadline) if self._model is not None else None,
+        )  # fmt: skip
         current = await self.db.get_event(row.id) or row
         existing = incident_of(current)
         incident_id = None
@@ -218,9 +233,13 @@ class IncidentService:
         record = IncidentRecord(incident_id, row.id, links)
         await self._store(current, record, verdict, wakes_all)
         strong = len(record.same_person)
+        held = ", ".join(
+            f"{link.camera} {link.check}" for link in links if link.check not in (None, "yes")
+        )
         logger.info(
             "incident %s: alert %s on %s, %d linked event(s) on other cameras (%d the same "
-            "person by face or clothes)", incident_id, row.id, row.camera, len(links), strong,
+            "person by face or clothes)%s", incident_id, row.id, row.camera, len(links), strong,
+            f"; not the same by clothes: {held}" if held else "",
         )  # fmt: skip
         return record
 
@@ -281,8 +300,72 @@ class IncidentService:
             return self._looks[row.id]
         found: Look | None = None
         if row.clip_path and Path(row.clip_path).is_file() and sightings:
-            found = await look_of(Path(row.clip_path), sightings, work_dir=self._work_dir)
+            found = await look_of(
+                Path(row.clip_path), sightings, work_dir=self._work_dir,
+                min_box_px=self.config.incident.look_min_box_px,
+            )  # fmt: skip
         self._looks[row.id] = found
         if len(self._looks) > 64:
             self._looks.pop(next(iter(self._looks)))
         return found
+
+    # --- the model's second opinion (ADR-0023) ------------------------------------------
+
+    def _confirmer(self, deadline: float) -> ConfirmFor:
+        """Each second opinion within `look_confirm_timeout` and before `deadline` (the
+        links are stored before their own timeout); anything that goes wrong is an answer
+        that keeps the link at `time`, never an error."""
+        limit = self.config.incident.seconds("look_confirm_timeout")
+
+        async def confirm(
+            alert: EventRow,
+            alert_boxes: list[Sighting],
+            row: EventRow,
+            boxes: list[Sighting],
+            gap_s: float,
+        ) -> str:
+            left = min(limit, deadline - time.monotonic())
+            if left < 1.0:
+                return "late"
+            try:
+                return await asyncio.wait_for(
+                    self._second_opinion(alert, alert_boxes, row, boxes, gap_s), timeout=left
+                )
+            except TimeoutError:
+                logger.info("same person? %s and %s: no answer within %.0f s", alert.id,
+                            row.id, left)  # fmt: skip
+                return "late"
+            except Exception as exc:  # the model, the network, a frame: never the alert's
+                logger.info("same person? %s and %s: %s", alert.id, row.id, exc)
+                return "failed"
+
+        return confirm
+
+    async def _second_opinion(
+        self,
+        alert: EventRow,
+        alert_boxes: list[Sighting],
+        row: EventRow,
+        boxes: list[Sighting],
+        gap_s: float,
+    ) -> str:
+        client = await self._model() if self._model is not None else None
+        if client is None:
+            return "no_model"
+        crops: list[bytes] = []
+        for event, sightings in ((alert, alert_boxes), (row, boxes)):
+            sighting = best(sightings)
+            clip = Path(event.clip_path) if event.clip_path else None
+            crop = None
+            if sighting is not None and clip is not None and clip.is_file():
+                side = min(client.endpoint.max_image_side, 512)
+                crop = await person_crop(clip, sighting, max_side=side, work_dir=self._work_dir)
+            if crop is None:
+                return "no_crop"
+            crops.append(crop)
+        opinion = await same_person(
+            client, crops[0], crops[1], cameras=(alert.camera, row.camera), gap_s=gap_s
+        )
+        logger.info("same person? %s on %s and %s on %s: %s", alert.id, alert.camera, row.id,
+                    row.camera, opinion)  # fmt: skip
+        return opinion

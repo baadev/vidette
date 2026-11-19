@@ -396,6 +396,22 @@ released; no images published from it; the last release is v0.1.3.
   Setup pages. Dependencies `numpy` and `onnxruntime`.
 
 ### Fixed
+- **"Probably the same person" only between two sure people, and only when the model
+  agrees** ([ADR-0023](docs/architecture/adr/0023-same-person-by-look-needs-a-person-and-a-second-opinion.md)).
+  An alert about an animal the detector had scored 0.476 as a person said it was probably
+  the same person as a passer-by on another camera 260 s earlier (clothes 0.974). The
+  clothing cue (`incident.look`) now links only when both events surely had a person
+  (detector at least `incident.look_min_person`, 0.65, or the judge's count plus a box
+  that sure; clothes only from such boxes, `look_min_box_px` 96 tall), the other event's
+  judge did not say `passer_by`, the two people were within `link_within` (a late
+  camera's lag only moves its moment earlier; the gap had been taken from the other
+  clip's end, which ran on 118 s after its person) and the judge's model, shown the two
+  best person crops, answers "yes" within `look_confirm_timeout` (90 s; up to three
+  calls per alert, never before the alert's text). Anything else stays a `time` link,
+  with the reason kept (`check`), and reads "someone was there around then" instead of
+  "at the same time a person". A link that arrives after the alert's text now also sends
+  the same person's frame and clip. On the stored alerts of the test deployment none of
+  the five that had a clothes link would claim it now.
 - **The whole clip an early alert promised always arrives.** "The whole clip comes in this
   message" could wait 9 minutes: in incident mode every camera's clips queued as people
   clips, the newest first, so the promised clip was passed over (and could have been

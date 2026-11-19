@@ -128,6 +128,7 @@ class AppRuntime:
         )
         self.vlm_ledger = MetaLedger(self.db)
         self._vlm_clients: list[VlmClient] = []
+        self._incident_clients: list[VlmClient] = []  # one per backend (ADR-0023)
         # one model slot per server for everything in this process (ADR-0019)
         self._gates: dict[str, SlotGate] = {}
         self.people_store: PeopleStore | None = None
@@ -156,7 +157,7 @@ class AppRuntime:
             self.incidents = IncidentService(
                 config, self.db, self.bus,
                 detector=self.triage.detector if self.triage is not None else None,
-                work_dir=config.storage.media_dir,
+                work_dir=config.storage.media_dir, model=self._incident_model,
             )  # fmt: skip
         self.verdicts = VerdictWorker(
             config,
@@ -270,6 +271,24 @@ class AppRuntime:
     def gate_for(self, endpoint: VlmEndpoint) -> SlotGate:
         """The shared slot of one model server (vidette.vlm.gate)."""
         return self._gates.setdefault(endpoint.base_url, SlotGate())
+
+    async def _incident_model(self) -> VlmClient | None:
+        """The judge's model for the incident links' second opinion (ADR-0023): the same
+        backend, budget and shared slot as the judge; None when none is chosen."""
+        backend = await self.vlm_backend()
+        if backend is VlmBackend.none:
+            return None
+        try:
+            endpoint = endpoint_for(self.config, backend)
+        except VlmUnavailableError:
+            return None
+        for client in self._incident_clients:
+            if client.endpoint == endpoint:
+                return client
+        client = VlmClient(endpoint, ledger=self.vlm_ledger, gate=self.gate_for(endpoint))
+        self._incident_clients.append(client)
+        self._vlm_clients.append(client)
+        return client
 
     def _make_judge(self, backend: VlmBackend) -> Judge:
         endpoint = endpoint_for(self.config, backend)

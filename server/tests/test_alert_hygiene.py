@@ -57,10 +57,12 @@ def test_a_linked_event_without_a_verdict_is_only_its_camera_and_time() -> None:
             )  # fmt: skip
 
         # stored before the fix: the abstain reason sits on a link to an undecided event
-        assert lines("observed", NETWORK) == ["🔗 В это же время человек: Улица, около 22:17"]
-        assert lines("observed", None) == ["🔗 В это же время человек: Улица, около 22:17"]
+        plain = "🔗 Примерно тогда же кто-то был: Улица, около 22:17"
+        assert lines("observed", NETWORK) == [plain]
+        assert lines("observed", None) == [plain]
         judged = lines("dismissed", "Прохожий идёт мимо.", "passer_by")
-        assert judged == ["🔗 В это же время человек: Улица, около 22:17: Прохожий идёт мимо"]
+        assert judged == [f"{plain}: Прохожий идёт мимо"]
+        assert "тот же" not in plain, "a link by time never says it is the same person"
     finally:
         i18n.use("en")
 

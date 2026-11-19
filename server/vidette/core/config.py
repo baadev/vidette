@@ -1032,19 +1032,32 @@ class IncidentConfig(StrictModel):
     look: bool = False
     look_threshold: float = Field(default=0.88, ge=0.5, le=1.0)  # coloured clothes
     look_threshold_grey: float = Field(default=0.95, ge=0.5, le=1.0)  # night infrared
+    # Clothes are compared only between two events that surely had a person (ADR-0023):
+    # the pre-filter's detector score at least `look_min_person`, or the judge counted a
+    # person and a detector box reached it. The clothes come only from boxes that sure
+    # and at least `look_min_box_px` tall on the frame they are read from (at most
+    # 1280 px on its long side).
+    look_min_person: float = Field(default=0.65, ge=0.3, le=0.95)
+    look_min_box_px: int = Field(default=96, ge=32, le=720)
+    # "Probably the same person" also needs the judge's model to answer "yes" on the two
+    # best crops side by side; no answer within this long (or no model) leaves only "at
+    # the same time". The alert never waits for it: its text is edited when links are in.
+    look_confirm_timeout: str = "90s"
     mode_file: Path | None = None  # default: incident-mode.json next to the database
 
     @model_validator(mode="after")
     def _check(self) -> IncidentConfig:
         _duration(self.keep_for, "incident.keep_for")
         _duration(self.link_within, "incident.link_within")
+        if _duration(self.look_confirm_timeout, "incident.look_confirm_timeout") <= 0:
+            raise ValueError("incident.look_confirm_timeout must be more than 0")
         for camera, others in self.neighbours.items():
             _check_camera_names([camera, *others], "incident.neighbours")
         if self.mode_file is not None:
             self.mode_file = self.mode_file.expanduser()
         return self
 
-    def seconds(self, key: Literal["keep_for", "link_within"]) -> float:
+    def seconds(self, key: Literal["keep_for", "link_within", "look_confirm_timeout"]) -> float:
         return _duration(getattr(self, key), key)
 
     def neighbours_of(self, a: str, b: str) -> bool:
