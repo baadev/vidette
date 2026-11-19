@@ -342,6 +342,18 @@ released; no images published from it; the last release is v0.1.3.
 - `server/uv.lock`; CI installs from it (`--locked`).
 
 ### Changed
+- **The clip under an alert is the part about it** ([docs/telegram.md](docs/telegram.md#the-clip)),
+  not the whole one or two minutes: from `notifications.telegram.clip_pad` (4 s) before
+  the person or subject is first seen (the detector's sightings, the judge's person and
+  subject frames) to `clip_pad` after the last time, at most `clip_max` (25 s), always
+  holding the judge's subject; with nothing known, 10 s around the judge's best frame,
+  else the first `clip_max` seconds. Cut by stream copy from the key frame before (0.04
+  to 0.25 s on the test deployment's two-minute clips, 12 to 35 MB down to 2 to 8 MB),
+  re-encoded fast only when no key frame is near; cut while the best frame goes out,
+  once per alert. Early alerts, the whole clip that replaces the early one, and the same
+  person's clips from other cameras are cut the same way. **🎞 Whole clip · 1:58** under
+  the alert sends the whole recording (or its link). `clip_max: 0s` restores whole
+  recordings. A failed cut sends the whole clip.
 - **README** describes v0.2 as it works today: incidents from Frigate or clip folders,
   `vidette collect` (wake on motion, continuous, early windows, `--prune-oldest`), the
   judge with policy levels (local or cloud), the Telegram bot with feedback and

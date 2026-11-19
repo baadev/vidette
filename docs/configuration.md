@@ -330,6 +330,8 @@ notifications:
     names: false                  # names of recognized people in messages (privacy)
     frames: 3                     # frames in an alert's album that show the subject (1 to 9)
     max_video_mb: 20              # bigger clips are linked (clip_url), not sent
+    clip_pad: 4s                  # the clip: from this long before the person or subject...
+    clip_max: 25s                 # ...to this long after, at most this; 0s: whole recordings
     collapse: 5m                  # one camera's alerts within this edit the first one
     digest_at: "21:00"            # the day's digest, local time; null: only on request
     digest_until: "23:30"         # a late or retried digest still goes until then; null: midnight

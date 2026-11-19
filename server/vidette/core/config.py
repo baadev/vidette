@@ -841,6 +841,12 @@ class TelegramConfig(StrictModel):
     names: bool = False
     frames: int = Field(default=3, ge=1, le=9)  # album frames that show the subject
     max_video_mb: float = Field(default=20, gt=0, le=50)  # bigger clips are linked
+    # The clip under an alert is the part about it (vidette.telegram.excerpt): from
+    # `clip_pad` before the person or subject is first seen to `clip_pad` after the last
+    # time, at most `clip_max`; the whole recording comes with the alert's 🎞 button.
+    # clip_max "0s": always the whole recording.
+    clip_pad: str = "4s"
+    clip_max: str = "25s"
     collapse: str = "5m"  # one camera's alerts within this window become one message
     # The day's digest, once, silently, at this local time ("HH:MM"), and only when it has
     # something that needs a look; null: only on request (/status, or asking the bot).
@@ -902,8 +908,13 @@ class TelegramConfig(StrictModel):
                 raise ValueError(
                     "notifications.telegram.topics names a chat that is not in allowed_chats"
                 )
-        for key in ("collapse", "quiet_for", "late_alerts_for"):
+        for key in ("collapse", "quiet_for", "late_alerts_for", "clip_pad", "clip_max"):
             _duration(getattr(self, key), f"notifications.telegram.{key}")
+        longest = _duration(self.clip_max, "notifications.telegram.clip_max")
+        if 0 < longest < 5:
+            raise ValueError(
+                "notifications.telegram.clip_max must be at least 5s, or 0s for the whole clip"
+            )
         if self.digest_at is not None and self.digest_minutes is None:
             raise ValueError(
                 "notifications.telegram.digest_at must be a local time like 21:00, or null "
@@ -929,7 +940,9 @@ class TelegramConfig(StrictModel):
             self.clip_url = self.clip_url.rstrip("/")
         return self
 
-    def seconds(self, key: Literal["collapse", "quiet_for", "late_alerts_for"]) -> float:
+    def seconds(
+        self, key: Literal["collapse", "quiet_for", "late_alerts_for", "clip_pad", "clip_max"]
+    ) -> float:
         return _duration(getattr(self, key), key)
 
     @property

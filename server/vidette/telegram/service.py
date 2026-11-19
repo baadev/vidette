@@ -79,6 +79,7 @@ from vidette.people.store import PeopleStore, StoreError
 from vidette.telegram import i18n, reasons
 from vidette.telegram import text as say
 from vidette.telegram.api import TelegramApi, TelegramError, Upload
+from vidette.telegram.excerpt import EXCERPTS, Excerpt, excerpt
 from vidette.telegram.i18n import t
 from vidette.telegram.links import public_base
 from vidette.telegram.routing import (
@@ -234,6 +235,7 @@ class TelegramService:
         self._send_lock = asyncio.Lock()  # alerts one at a time: collapsing needs order
         self._work: set[asyncio.Task[None]] = set()  # slow answers in flight
         self._media_tasks: dict[int, asyncio.Task[None]] = {}  # alert row → its media step
+        self._excerpts: dict[str, asyncio.Future[Excerpt | None]] = {}  # event:clip → its cut
         self._question_lock = asyncio.Lock()  # one question at a time, any chat
         self._asking_chat: int | None = None  # whose question is being answered
         self._assistant: Assistant | None = assistant
@@ -457,7 +459,9 @@ class TelegramService:
             return
         if data.get("media") == "pending":
             return
-        size_mb = clip.stat().st_size / 1_000_000
+        cut = await self._excerpt(row, clip)
+        sending = cut.path if cut is not None else clip
+        size_mb = sending.stat().st_size / 1_000_000
         link = self._clip_link(row.id)
         if size_mb > self._video_cap(link):
             data["video_note"] = t("video.too_big_whole", mb=f"{size_mb:.0f}") + (
@@ -465,7 +469,7 @@ class TelegramService:
             )
             data["clip_attached"] = True
             return
-        upload = (clip.name, await asyncio.to_thread(clip.read_bytes), "video/mp4")
+        upload = (sending.name, await asyncio.to_thread(sending.read_bytes), "video/mp4")
         album = [m for m in data.get("album") or [] if isinstance(m, int)]
         assert message.message_id is not None
         if album:
@@ -476,6 +480,62 @@ class TelegramService:
                 thread_id=message.thread_id,
             )  # fmt: skip
         data["clip_attached"] = True
+        if cut is not None:
+            data["excerpt"] = cut.record()
+
+    async def _excerpt(self, row: EventRow, clip: Path | None) -> Excerpt | None:
+        """The part of `clip` the alert is about (vidette.telegram.excerpt), cut once and
+        shared by every recipient; None (the whole clip goes) when it is short enough,
+        cutting is off, or the cut failed (logged)."""
+        if clip is None or not clip.is_file():
+            return None
+        key = f"{row.id}:{clip}"
+        work = self._excerpts.get(key)
+        if work is None:
+            work = asyncio.ensure_future(
+                excerpt(row, clip, self.config.storage.media_dir / EXCERPTS,
+                        pad=self.tg.seconds("clip_pad"), longest=self.tg.seconds("clip_max"))
+            )  # fmt: skip
+            self._excerpts[key] = work
+            for old in list(self._excerpts)[:-32]:  # the last few alerts only
+                if self._excerpts[old].done():
+                    del self._excerpts[old]
+        try:
+            return await asyncio.shield(work)
+        except (MediaToolError, OSError) as exc:
+            logger.warning("excerpt of %s failed, the whole clip goes: %s", row.id, exc)
+            return None
+
+    async def send_whole_clip(self, message: TelegramMessageRow) -> None:
+        """The whole recording under an alert that went with an excerpt (the 🎞 button):
+        as a reply when it fits, else the link or a pointer to the web app."""
+        event = await self.db.get_event(message.event_id) if message.event_id else None
+        clip = Path(event.clip_path) if event is not None and event.clip_path else None
+        assert message.message_id is not None
+        if event is None or clip is None or not clip.is_file():
+            await self.api.send_message(
+                message.chat_id, t("video.whole_gone"), thread_id=message.thread_id,
+                reply_to=message.message_id,
+            )  # fmt: skip
+            return
+        await self.api.send_chat_action(
+            message.chat_id, "upload_video", thread_id=message.thread_id
+        )
+        size_mb = clip.stat().st_size / 1_000_000
+        link = self._clip_link(event.id)
+        if size_mb > self._video_cap(link):
+            note = t("video.too_big_whole", mb=f"{size_mb:.0f}") + (
+                f'<a href="{link}">{t("video.watch_home")}</a>' if link else t("video.watch_app")
+            )
+            await self.api.send_message(
+                message.chat_id, note, thread_id=message.thread_id, reply_to=message.message_id
+            )
+            return
+        upload = (clip.name, await asyncio.to_thread(clip.read_bytes), "video/mp4")
+        await self.api.send_reply_file(
+            message.chat_id, "video", upload, reply_to=message.message_id,
+            thread_id=message.thread_id,
+        )  # fmt: skip
 
     def _clip_link(self, event_id: str) -> str | None:
         """The clip's address for a phone, only from a base URL a phone can open (never
@@ -761,12 +821,15 @@ class TelegramService:
             return
         chat, thread, reply = message.chat_id, message.thread_id, message.message_id
         frames, clip = self._media_for(event)
+        # the part of the clip the alert is about, cut while the first frame goes out
+        cutting = asyncio.ensure_future(self._excerpt(event, clip)) if clip else None
         timing = dict(message.data.get("timing") or {})
         frame_id: int | None = None
         album: list[int] = []
         sent_clip: Path | None = None
         video_note: str | None = None
         failed: str | None = None
+        cut: Excerpt | None = None
         try:
             if frames:
                 upload = (frames[0].name, await asyncio.to_thread(frames[0].read_bytes),
@@ -784,10 +847,12 @@ class TelegramService:
                 files[key] = (frame.name, await asyncio.to_thread(frame.read_bytes), "image/jpeg")
                 media.append({"type": "photo", "media": f"attach://{key}"})
             if clip is not None:
-                size_mb = clip.stat().st_size / 1_000_000
+                cut = await cutting if cutting is not None else None
+                sending = cut.path if cut is not None else clip
+                size_mb = sending.stat().st_size / 1_000_000
                 link = self._clip_link(event.id)
                 if size_mb <= self._video_cap(link):
-                    files["clip"] = (clip.name, await asyncio.to_thread(clip.read_bytes),
+                    files["clip"] = (sending.name, await asyncio.to_thread(sending.read_bytes),
                                      "video/mp4")  # fmt: skip
                     media.append(
                         {"type": "video", "media": "attach://clip", "supports_streaming": True}
@@ -819,6 +884,8 @@ class TelegramService:
                 await self._send_linked(message, event)
             except (TelegramError, OSError) as exc:
                 await self._failed("linked media", exc)
+        if cutting is not None and not cutting.done():
+            cutting.cancel()
         early = EARLY_MARK in clip.parts if clip is not None else False
         data = await self._merge_data(
             row_id,
@@ -828,11 +895,13 @@ class TelegramService:
             media="failed" if failed else "sent",
             clip_attached=sent_clip is not None and not early,
             video_note=video_note,
+            excerpt=cut.record() if cut is not None and sent_clip is not None else None,
         )
         if data is None:
             return
         self._log_timing(message, event, timing, failed)
-        if failed is not None or video_note is not None:
+        if failed is not None or video_note is not None or data.get("excerpt"):
+            # a note to show, or the 🎞 button for the whole clip under an excerpt
             if failed is not None:
                 await self._merge_data(
                     row_id, note=(data.get("note") or "") + t("alert.frames_failed")
@@ -852,7 +921,11 @@ class TelegramService:
                 updated = dict(latest.data)
                 await self._attach_clip(latest, fresh, updated)
                 await self._merge_data(row_id, clip_attached=updated.get("clip_attached"),
-                                       video_note=updated.get("video_note"))  # fmt: skip
+                                       video_note=updated.get("video_note"),
+                                       excerpt=updated.get("excerpt"))  # fmt: skip
+                if updated.get("excerpt") or updated.get("video_note"):
+                    with contextlib.suppress(TelegramError):
+                        await self._render(row_id, keyboard="main")
 
     async def _send_linked(self, message: TelegramMessageRow, event: EventRow) -> None:
         """The same person on the other cameras (a face or the clothes said so): each
@@ -890,8 +963,10 @@ class TelegramService:
                     thread_id=message.thread_id, caption=caption,
                 )  # fmt: skip
                 caption = None
-            if clip is not None and clip.stat().st_size / 1_000_000 <= self.tg.max_video_mb:
-                upload = (clip.name, await asyncio.to_thread(clip.read_bytes), "video/mp4")
+            cut = await self._excerpt(linked, clip) if clip is not None else None
+            sending = cut.path if cut is not None else clip
+            if sending is not None and sending.stat().st_size / 1_000_000 <= self.tg.max_video_mb:
+                upload = (sending.name, await asyncio.to_thread(sending.read_bytes), "video/mp4")
                 await self.api.send_reply_file(
                     message.chat_id, "video", upload, reply_to=message.message_id,
                     thread_id=message.thread_id, caption=caption,
@@ -1058,7 +1133,7 @@ class TelegramService:
         decided = {
             str(k): str(v) for k, v in (data.get("faces") or {}).items() if isinstance(v, str)
         }
-        extra = self._extra_buttons(row_id, row)
+        extra = self._extra_buttons(row_id, row, data)
         if not answered and not decided:
             second = [button(t("kb.unsure"), "unk")]
             if self._can_say_ours(row):
@@ -1076,12 +1151,22 @@ class TelegramService:
             line.append(button(t("kb.who"), "own"))
         return {"inline_keyboard": [line] + ([extra] if extra else [])}
 
-    def _extra_buttons(self, row_id: int, row: EventRow) -> list[dict[str, str]]:
-        """Buttons that look, not answer: the other cameras at that moment (ADR-0017),
-        when there are other clip-folder cameras to look at."""
-        if not row.clip_path or len(self.config.clip_folders) < 2:
+    def _extra_buttons(
+        self, row_id: int, row: EventRow, data: Mapping[str, Any] | None = None
+    ) -> list[dict[str, str]]:
+        """Buttons that look, not answer: the whole recording when the alert went with an
+        excerpt of it, and the other cameras at that moment (ADR-0017) when there are
+        other clip-folder cameras to look at."""
+        if not row.clip_path:
             return []
-        return [{"text": t("kb.other_cameras"), "callback_data": f"a:{row_id}:x"}]
+        buttons: list[dict[str, str]] = []
+        cut = (data or {}).get("excerpt")
+        if isinstance(cut, Mapping) and isinstance(cut.get("of"), int | float):
+            whole = t("kb.whole_clip", span=say.span(float(cut["of"])))
+            buttons.append({"text": whole, "callback_data": f"a:{row_id}:v"})
+        if len(self.config.clip_folders) >= 2:
+            buttons.append({"text": t("kb.other_cameras"), "callback_data": f"a:{row_id}:x"})
+        return buttons
 
     @staticmethod
     def _face_word(face: Any) -> str:
@@ -1277,6 +1362,10 @@ class TelegramService:
         elif code == "x":
             await self.api.answer_callback_query(callback_id, t("toast.collecting"))
             self._background(self.send_other_cameras(row), "other cameras")
+            return
+        elif code == "v":
+            await self.api.answer_callback_query(callback_id, t("toast.whole_clip"))
+            self._background(self.send_whole_clip(row), "whole clip")
             return
         await self.api.answer_callback_query(callback_id, toast)
 

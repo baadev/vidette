@@ -182,6 +182,8 @@ English and Russian whatever the setting. The examples below are in English; wit
   the clip goes as a file up to Telegram's 50 MB, and a bigger one says to watch it in
   Vidette.
 - The frames arrive silently; the text with the buttons is what buzzes.
+- The clip is the part of the recording the alert is about ([below](#the-clip)), not the
+  whole one or two minutes; **🎞 Whole clip · 1:58** under the alert sends the rest.
 - `🔗` lines: where else the same person was, or someone at the same time, on the other
   cameras ([incidents.md](incidents.md)); the same person's best frame and clip follow.
 - One camera's alerts within `collapse` (5 min) at the same or a lower level edit the
@@ -201,6 +203,31 @@ compare, `no face found` when the judge saw someone whose face was never found, 
 the level; no face crop of an identity is ever sent. A line
 `📼 The recording paused: 38 pauses, up to 13 s` says the video paused (the clip's
 [stream health](collect.md#stream-health)); the judge was told where.
+
+### The clip
+
+A recording is often one or two minutes, and the person in it is there for seconds. The
+clip under an alert runs from `clip_pad` (4 s) before the person or the subject is first
+seen to `clip_pad` after the last time, at most `clip_max` (25 s), and always holds the
+frame the judge said shows what the alert is about. The times come from the detector's
+sightings (the dense track of a long clip, else the pre-filter's), the judge's first
+person frame and its subject frames. With none of those, it is 10 s around the judge's best
+frame (the album's first, else the last judged frame), and with no frame at all the first
+`clip_max` seconds: never the whole recording by default. A presence longer than
+`clip_max` keeps the window that holds the judge's subject and the most sightings. A
+recording no longer than `clip_max` goes as it is.
+
+The cut is a stream copy from the key frame at or before the start (cameras send one
+every 1 to 4 s; on the test deployment's two-minute clips it took 0.04 to 0.25 s), so a
+clip may start up to 4 s earlier than asked; when the nearest key frame is further back,
+the excerpt is re-encoded fast instead. It is cut while the best frame goes out, once per
+alert for every recipient, and kept for three days next to the media
+(`<media_dir>/excerpts/`). A cut that fails sends the whole clip, as before.
+
+The whole recording stays on the event. **🎞 Whole clip · 1:58** under the alert (only
+when an excerpt went) sends it as a reply, or the link (or "watch in Vidette") when it is
+over `max_video_mb`. The same person's clips from other cameras ([incidents.md](incidents.md))
+are cut the same way, around their own person. `clip_max: 0s` sends whole recordings again.
 
 ### Early alerts: before the clip ends
 
@@ -440,6 +467,6 @@ These are observations, not rates: rates need `vidette eval` on labelled clips.
 | | |
 |---|---|
 | Compute | nothing measurable: a few HTTP requests per alert; the digest is one database query an hour |
-| Storage | one row per message sent (`telegram_messages`); `labels.yaml` grows by one entry per answered clip |
-| Network | an alert uploads its frames and clip (about 0.3 MB of JPEGs plus the clip, typically 2 to 15 MB); long polling holds one idle HTTPS request |
+| Storage | one row per message sent (`telegram_messages`); `labels.yaml` grows by one entry per answered clip; one excerpt per alert (2 to 8 MB), removed after three days |
+| Network | an alert uploads its frames and the clip's excerpt (about 0.3 MB of JPEGs plus 2 to 8 MB for 25 s; the whole two-minute recordings were 12 to 35 MB); long polling holds one idle HTTPS request |
 | Latency | the bot adds the upload time (seconds); the judge and the clip's length dominate |
