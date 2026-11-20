@@ -40,8 +40,9 @@ from typing import Any
 
 from vidette.auth.service import AuthService
 from vidette.calibration.service import Calibrator
+from vidette.cameras.service import CameraService
 from vidette.clipfolder import ClipFolderSource
-from vidette.core.config import VidetteConfig, VlmBackend, load_config
+from vidette.core.config import ClipFolderConfig, VidetteConfig, VlmBackend, load_config
 from vidette.core.events import InProcessEventBus
 from vidette.db import Database
 from vidette.deep.analyst import DeepAnalyst
@@ -90,8 +91,15 @@ def default_config_path() -> Path:
 
 
 class AppRuntime:
-    def __init__(self, config: VidetteConfig, *, config_warnings: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        config: VidetteConfig,
+        *,
+        config_warnings: list[str] | None = None,
+        config_path: Path | None = None,
+    ) -> None:
         self.config = config
+        self.config_path = config_path
         self.config_warnings = list(config_warnings or [])
         if config.notifications.telegram is not None:  # the bot's language, process-wide
             i18n.use(config.notifications.telegram.language)
@@ -125,6 +133,15 @@ class AppRuntime:
             self.bus,
             media_dir=config.storage.media_dir,
             snapshots=self.frigate_client,
+        )
+        # cameras added from the web app: their recorders and folders (vidette.cameras)
+        self.cameras = CameraService(
+            config,
+            self.db,
+            emit=self.emit,
+            config_path=config_path,
+            add_folder=self.add_clip_folder,
+            remove_folder=self.remove_clip_folder,
         )
         self.vlm_ledger = MetaLedger(self.db)
         self._vlm_clients: list[VlmClient] = []
@@ -362,7 +379,27 @@ class AppRuntime:
                 f"config file {path} not found, starting with defaults; "
                 "create it from deploy/config.example.yaml"
             ]
-        return cls(config, config_warnings=warnings)
+        return cls(config, config_warnings=warnings, config_path=path if path.exists() else None)
+
+    # --- clip folders that come and go (cameras added from the web app) ------------------
+
+    def add_clip_folder(self, folder: ClipFolderConfig) -> None:
+        """Watch one more clip folder. The source shares the config's own list, so every
+        subsystem that reads `config.clip_folders` sees the camera from now on."""
+        if self.clip_folders is None:
+            self.clip_folders = ClipFolderSource(
+                self.config.clip_folders, self.bus, self.db, emit=self.emit
+            )
+            if self._workers_started:
+                self.clip_folders.start()
+        self.clip_folders.add(folder)
+        self.config_warnings = [
+            w for w in self.config_warnings if not w.startswith("no incident source")
+        ]
+
+    async def remove_clip_folder(self, path: Path) -> None:
+        if self.clip_folders is not None:
+            await self.clip_folders.remove(path)
 
     # --- system events -------------------------------------------------------------------
 
@@ -396,6 +433,7 @@ class AppRuntime:
 
     async def start(self, *, workers: bool = True) -> None:
         await self.db.connect()
+        await self.cameras.load()  # their folders join the incident sources
         if not workers:
             return
         try:
@@ -423,6 +461,7 @@ class AppRuntime:
             self.frigate_source.start()  # last: consumers above are subscribed already
         if self.clip_folders is not None:
             self.clip_folders.start()
+        await self.cameras.start()  # one recorder per camera added from the web app
         if self.deep is not None:
             self.deep.start()  # deep analysis: the night window, one request at a time
         if self.identities is not None and self.config.people.identities.merge.auto:
@@ -436,6 +475,7 @@ class AppRuntime:
             merge.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await merge
+        stops.append(("camera recorders", self.cameras.stop))
         if self.deep is not None:
             stops.append(("deep analysis", self.deep.stop))
         if self.clip_folders is not None:

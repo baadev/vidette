@@ -160,6 +160,7 @@ def create_app(runtime: AppRuntime | None = None, *, workers: bool = True) -> Fa
 
     from vidette.api.routers.auth import router as auth_router
     from vidette.api.routers.calibration import router as calibration_router
+    from vidette.api.routers.cameras import router as cameras_router
     from vidette.api.routers.events import router as events_router
     from vidette.api.routers.identities import router as identities_router
     from vidette.api.routers.mcp import router as mcp_router
@@ -167,11 +168,13 @@ def create_app(runtime: AppRuntime | None = None, *, workers: bool = True) -> Fa
     from vidette.api.routers.people import router as people_router
     from vidette.api.routers.push import router as push_router
     from vidette.api.routers.settings import router as settings_router
+    from vidette.api.routers.setup import router as setup_router
     from vidette.api.routers.system import router as system_router
     from vidette.api.routers.ws import router as ws_router
 
     app.include_router(auth_router)
     app.include_router(calibration_router)
+    app.include_router(cameras_router)
     app.include_router(events_router)
     app.include_router(identities_router)
     app.include_router(mcp_router)
@@ -179,6 +182,7 @@ def create_app(runtime: AppRuntime | None = None, *, workers: bool = True) -> Fa
     app.include_router(people_router)
     app.include_router(push_router)
     app.include_router(settings_router)
+    app.include_router(setup_router)
     app.include_router(system_router)
     app.include_router(ws_router)
 
