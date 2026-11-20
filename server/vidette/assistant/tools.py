@@ -279,8 +279,8 @@ class Tools:
         faces = self._faces(row)
         if faces:
             brief["faces"] = faces
-        if row.feedback:
-            brief["owner"] = "right" if row.feedback == "up" else "false alarm"
+        if row.feedback:  # the household's rating (ADR-0033: useful or not)
+            brief["owner"] = "useful" if row.feedback == "up" else "not useful"
             if isinstance(review, Mapping) and review.get("reason"):
                 brief["owner"] += f" ({review['reason']})"
         return brief

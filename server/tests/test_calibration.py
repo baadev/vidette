@@ -235,7 +235,7 @@ async def test_marks_in_telegram_make_a_step_say_it_and_take_it_back(tmp_path: P
     text = said[0].params["text"]
     assert text == (
         "🎚 person at house (Дверь) теперь будит, только если судья уверен на 90 % "
-        "и больше: 4 раза 👎 «прошёл мимо»."
+        "и больше: 4 раза 👎 «прохожие»."
     )
     assert said[0].params["disable_notification"] is True
     assert said[0].params["message_thread_id"] == ALERTS

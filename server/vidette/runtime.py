@@ -72,6 +72,7 @@ from vidette.people.models import ModelError
 from vidette.people.recurrence import with_recurrence
 from vidette.people.setup import engine_for, identities_for, merge_settings_for, store_for
 from vidette.people.store import PeopleStore, StoreError
+from vidette.preferences.memory import PreferenceMemory
 from vidette.telegram import i18n
 from vidette.telegram.i18n import t
 from vidette.telegram.service import TelegramService
@@ -202,6 +203,8 @@ class AppRuntime:
         self.camera_ai: CameraAiWatcher | None = None
         if config.understanding.camera_ai.cameras:
             self.camera_ai = CameraAiWatcher(config.understanding.camera_ai, emit=self.emit)
+        # what the household finds useful, from its ratings (ADR-0033): examples per camera
+        self.preferences = PreferenceMemory(config, self.db, names=self._private_words)
         self.verdicts = VerdictWorker(
             config,
             self.bus,
@@ -217,6 +220,7 @@ class AppRuntime:
             slot_idle=self._slot_idle,
             incidents=self.incidents,
             camera_ai=self.camera_ai,
+            preferences=self.preferences,
         )
         self.telegram: TelegramService | None = None
         telegram = config.notifications.telegram
@@ -234,12 +238,25 @@ class AppRuntime:
                 calibration=self.calibration,
                 incidents=self.incidents,
                 cloud=self.cloud_switch,
+                preferences=self.preferences,
+                config_path=config_path,
             )
         self.deep: DeepWorker | None = None
         if config.understanding.deep.enabled:
             self.deep = self._make_deep()
         self._merge_task: asyncio.Task[None] | None = None
         self._workers_started = False
+
+    def _private_words(self) -> list[str]:
+        """Names and plates a judge must not learn from the household's examples
+        (ADR-0033): enrolled people, named identities, the household vehicles' plates."""
+        words: list[str] = []
+        if self.people_store is not None:
+            words += [p.name for p in self.people_store.people() if p.name]
+        if self.identities is not None:
+            words += [r.name for r in self.identities.entries() if r.name]
+        words += [v.plate for v in self.config.understanding.household.vehicles if v.plate]
+        return words
 
     async def judge_line(self) -> str:
         """The judge in one line for people (the bot's /status)."""

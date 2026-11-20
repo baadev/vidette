@@ -40,6 +40,7 @@ from vidette.eval.alerts import (
     render,
     render_json,
     render_side_by_side,
+    render_usefulness,
     replay_all,
     write_set,
 )
@@ -65,8 +66,9 @@ class StubJudge:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="vidette eval alerts",
-        description="Replay the alerts the household rated (👍/👎) through the pipeline the "
-        "config describes now, and count which would still go out (docs/eval.md).",
+        description="Replay the alerts the household rated (👍 useful / 👎 not useful, or "
+        "right/wrong before) through the pipeline the config describes now, and count which "
+        "would still go out (docs/eval.md).",
     )
     p.add_argument("--config", type=Path, default=None, help="the service's config")
     p.add_argument(
@@ -242,6 +244,7 @@ def run(argv: list[str]) -> int:
 
         pairs = recorded_pairs(config, alerts, read_events(database))
         print("\n".join(render_side_by_side(pairs, source="opinions kept live")))
+        print("\n".join(["", *render_usefulness(alerts)]))
         return 0
     judge_key = "stub" if args.judge == "stub" else _judge_key(config)
     print_ = _stderr

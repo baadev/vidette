@@ -173,12 +173,14 @@ class RuleScore:
         return self.right_fire / fired if fired else None
 
 
-def score_rules(items: Iterable[tuple[Truth, bool | None, bool | None]]) -> list[RuleScore]:
+def score_rules(items: Iterable[tuple[str, bool | None, bool | None]]) -> list[RuleScore]:
     """Each rule on (truth, would the cloud alone fire, would the local alone fire);
-    disputed truths and items with no opinion at all are left out."""
+    truths other than right and wrong (disputed, not known) and items with no opinion
+    at all are left out. `vidette eval alerts` scores usefulness the same way, with
+    useful as "right" and not useful as "wrong"."""
     scores = {rule: RuleScore(rule) for rule in RULES}
     for truth, cloud, local in items:
-        if truth == "disputed":
+        if truth not in ("right", "wrong"):
             continue
         for rule, score in scores.items():
             fires = under(rule, cloud, local)

@@ -877,7 +877,7 @@ async def _who_is_this(b: Any, people: PeopleStore, tmp_path: Path) -> None:
     await b.service.handle_update(callback(b, row, "u:1", update_id=4))  # tap that button
     assert b.fake.last("answerCallbackQuery").params["text"] == "Решение отменено"
     buttons = b.fake.last("editMessageText").params["reply_markup"]["inline_keyboard"]
-    assert buttons[0][0]["text"] == "👍 верно", "the full buttons are back"
+    assert buttons[0][0]["text"] == "👍 полезно", "the full buttons are back"
     stored = await b.db.get_event(event_id)
     assert stored is not None and stored.intent is not None
     assert stored.intent["people"]["seen"][0]["identity"]["id"] == 1  # back where it was

@@ -86,7 +86,10 @@ def test_english_texts_read_as_english() -> None:
     digest = say.day_digest_text(day, now=now, evening=True)
     assert "The day, November 14" in digest and "No alerts." in digest
     assert "All day: 3 clips: passers-by 3." in digest
-    assert say.answer_button({"answer": "wrong", "reason": "passing"}) == "👎 walked past"
+    assert say.answer_button({"answer": "wrong", "reason": "passing"}) == "👎 passers-by"
+    rated = {"answer": "right", "useful": False, "reason": "unimportant"}
+    assert say.answer_button(rated) == "👎 not useful, not needed"
+    assert say.rating_mark({"useful": True}) == "✅ Marked: useful"
     assert "/quiet off" in say.help_text() and not CYRILLIC.search(say.help_text())
     assert say.quiet_text(None, now=now).startswith("🔔 Quiet is off")
 
@@ -100,7 +103,7 @@ async def test_an_english_bot_sends_english_alerts_and_buttons(tmp_path: Path) -
     assert "Alert: критично" in message["text"], "level titles are the config's own words"
     assert "stranger" in message["text"] and "Front door" in message["text"]
     buttons = [x["text"] for row in message["reply_markup"]["inline_keyboard"] for x in row]
-    assert buttons == ["👍 right", "👎 false alarm", "Not sure"]
+    assert buttons == ["👍 useful", "👎 not useful"]
     await b.service.handle_update(command("/help"))
     assert b.fake.last("sendMessage").params["text"].startswith("I send alerts")
     await b.db.close()
@@ -113,7 +116,7 @@ async def test_a_russian_bot_keeps_speaking_russian(tmp_path: Path) -> None:
     await alert(b, event_id)
     message = b.fake.last("sendMessage").params
     buttons = [x["text"] for row in message["reply_markup"]["inline_keyboard"] for x in row]
-    assert buttons == ["👍 верно", "👎 ложная", "Не знаю"]
+    assert buttons == ["👍 полезно", "👎 не полезно"]
     await b.db.close()
 
 

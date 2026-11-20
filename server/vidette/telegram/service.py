@@ -13,9 +13,11 @@
     getUpdates (long poll) ─▶ only `allowed_chats`
         /status /live /quiet /help    commands, answered where they were asked
         /label                        drafts reviewed one clip at a time (review.py)
-        button presses                👍 verdict right, 👎 false alarm, "This is …", "?":
-                                      the event's feedback, a reviewed label in the clip's
-                                      dataset, people confirm; the alert's text is edited
+        button presses                👍 useful, 👎 not useful (one tap why), "Who is it?",
+                                      ↩️ correct: the event's feedback and rating, a
+                                      reviewed label in the clip's dataset, people confirm;
+                                      the alert's text is edited (ADR-0033)
+                                      Apply / Not needed under a proposed rule
 
 Guards, as everywhere: nothing here can crash or stall the verdict worker. Failures become
 rate-limited `telegram.*` system events (never with the token, never with names). An
@@ -78,6 +80,10 @@ from vidette.people.identities import IdentityError, IdentityStore, SightingCont
 from vidette.people.recurrence import was_raised
 from vidette.people.report import STRANGER, PeopleReport
 from vidette.people.store import PeopleStore, StoreError
+from vidette.preferences import metrics as usefulness
+from vidette.preferences.guard import digest_bound
+from vidette.preferences.memory import PreferenceMemory
+from vidette.preferences.ratings import correctness
 from vidette.telegram import i18n, reasons
 from vidette.telegram import text as say
 from vidette.telegram.api import TelegramApi, TelegramError, Upload
@@ -96,6 +102,8 @@ from vidette.telegram.routing import (
     said,
     unsure_words,
 )
+from vidette.telegram.suggestions import PREFIX as SUGGESTION_PREFIX
+from vidette.telegram.suggestions import SuggestionDesk
 from vidette.verdicts import compare
 from vidette.verdicts.frames import spread
 from vidette.vlm.budget import MetaLedger
@@ -226,6 +234,8 @@ class TelegramService:
         calibration: Calibrator | None = None,
         incidents: IncidentService | None = None,
         cloud: CloudSwitch | None = None,
+        preferences: PreferenceMemory | None = None,
+        config_path: Path | None = None,
     ) -> None:
         telegram = config.notifications.telegram
         if telegram is None:
@@ -281,6 +291,17 @@ class TelegramService:
             config, db, self.api, clock=clock, camera_name=self.camera_name,
             thread_for=self._thread, failed=self._failed, sleep=sleep,
             spawn=self._background,
+        )  # fmt: skip
+        # what the household finds useful (ADR-0033): examples for the judges, and rules
+        # proposed in the bot, applied only on a tap
+        self.preferences = preferences
+        self.suggestions = SuggestionDesk(
+            config, db, self.api, clock=clock, thread_for=self._thread,
+            camera_name=self.camera_name,
+            scenario_title=lambda policy, scenario: self._scenario_title(
+                self._policy(policy), scenario
+            ),
+            emit=emit, config_path=config_path, preferences=preferences,
         )  # fmt: skip
 
     # --- lifecycle ---------------------------------------------------------------------
@@ -615,6 +636,7 @@ class TelegramService:
         people = people if isinstance(people, Mapping) and "seen" in people else None
         persons = verdict.get("persons") if isinstance(verdict.get("persons"), int) else None
         calibrated = say.calibrated(row.intent)
+        lowered = digest_bound(row.intent)
         targets: list[tuple[int, str | None]] = []
         for chat in self.tg.recipient_chats:
             quiet_until = await self.quiet_until(chat)
@@ -622,11 +644,15 @@ class TelegramService:
             route = decide(wake, people, persons, quiet=quiet) if alert else "digest"
             if route == "alert" and calibrated is not None:
                 route = "digest"  # a step of calibration (ADR-0020); the digest lists it
+            if route == "alert" and lowered is not None:
+                route = "digest"  # a rule or the household's preference (ADR-0033)
             note = None
             if test and route != "alert":
                 note = self._why_digest(alert, wake, people, persons, quiet, verdict)
                 if alert and calibrated is not None and note == t("why.plain"):
                     note = t("why.calibrated")
+                elif alert and lowered is not None and note == t("why.plain"):
+                    note = t("why.rule" if lowered.get("by") == "rule" else "why.lowered")
             elif route != "alert":
                 continue
             targets.append((chat, note))
@@ -728,8 +754,7 @@ class TelegramService:
             test=bool(data.get("test")),
             note=data.get("note"),
             extra=tuple(data.get("extra") or ()),
-            mark=data.get("mark")
-            or (f"<i>{t('alert.label_failed')}</i>" if data.get("problem") else None),
+            mark=self._mark(data),
             video_note=data.get("video_note"),
             stream_note=say.stream_note((row.intent or {}).get("stream")),
             late=float(data["late"]) if isinstance(data.get("late"), int | float) else None,
@@ -751,6 +776,18 @@ class TelegramService:
                 str(verdict.get("vehicle_rule") or "") or None,
             ),
         )
+
+    @staticmethod
+    def _mark(data: Mapping[str, Any]) -> str | None:
+        """The line under a rated alert (ADR-0033), and when the label failed, that."""
+        lines = []
+        if say.rated(data):
+            lines.append(say.rating_mark(data))
+        elif data.get("mark"):
+            lines.append(str(data["mark"]))
+        if data.get("problem"):
+            lines.append(f"<i>{t('alert.label_failed')}</i>")
+        return "\n".join(lines) or None
 
     def vehicle_name(self, vehicle_id: object) -> str | None:
         """What the alert calls one of the household's vehicles (ADR-0032)."""
@@ -1173,10 +1210,13 @@ class TelegramService:
         keyboard: str = "main",
         data: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """The buttons under an alert. Before any answer: 👍 👎 / Who is it? Not sure. After
-        one, every evaluation shrinks to one button that says what was chosen
-        ("👎 walked past", "👤 familiar “Neighbour”"); tapping it takes the answer back and
-        brings the full buttons again. No bulky keyboards stay on old alerts."""
+        """The buttons under an alert. Before any answer: 👍 useful 👎 not useful / Who is
+        it? (ADR-0033). 👎 asks why with one tap (`reasons`). Once rated, the alert says
+        what was chosen in a line and keeps one button, ↩️ correct, that brings the two
+        back (`fix`) for a new answer replacing the old. Faces decided keep their own small
+        button ("👤 familiar “Neighbour”"). An answer given before ADR-0033 keeps its old
+        one-button form, which takes the answer back. No bulky keyboards stay on old
+        alerts."""
         data = data or {}
 
         def button(text: str, code: str) -> dict[str, str]:
@@ -1185,8 +1225,7 @@ class TelegramService:
         report = self._report(row)
         faces = [] if report is None else report.seen[:3]
         if keyboard == "reasons":
-            verdict = alerting_verdict(row.intent, row.policy)
-            listed = [button(r.button, f"r:{r.code}") for r in reasons.likely(row.intent, verdict)]
+            listed = [button(r.button, f"r:{r.code}") for r in reasons.OFFERED]
             rows = [listed[i : i + 2] for i in range(0, len(listed), 2)]
             rows.append([button(t("kb.no_reason"), "rn")])
             return {"inline_keyboard": rows}
@@ -1230,19 +1269,22 @@ class TelegramService:
                 rows.append([button(t("kb.undo_face"), f"u:{n}")])
             rows.append([button(t("kb.back"), "back")])
             return {"inline_keyboard": rows}
-        answered = data.get("answer")
+        answered = bool(data.get("answer")) or say.rated(data)
         decided = {
             str(k): str(v) for k, v in (data.get("faces") or {}).items() if isinstance(v, str)
         }
         extra = self._extra_buttons(row_id, row, data)
-        if not answered and not decided:
-            second = [button(t("kb.unsure"), "unk")]
-            if self._can_say_ours(row):
-                second.insert(0, button(t("kb.who"), "own"))
-            rows = [[button(t("kb.right"), "ok"), button(t("kb.wrong"), "no")], second]
+        if keyboard == "fix" or (not answered and not decided):
+            second = [button(t("kb.who"), "own")] if self._can_say_ours(row) else []
+            if keyboard == "fix":
+                second.append(button(t("kb.back"), "back"))
+            rows = [[button(t("kb.useful"), "ok"), button(t("kb.not_useful"), "no")]]
+            rows += [second] if second else []
             return {"inline_keyboard": rows + ([extra] if extra else [])}
         line: list[dict[str, str]] = []
-        if answered:
+        if say.rated(data):
+            line.append(button(t("kb.fix"), "fix"))
+        elif answered:  # an answer from before ADR-0033: its one button takes it back
             line.append(button(say.answer_button(data), "undo"))
         else:
             line += [button("👍", "ok"), button("👎", "no")]
@@ -1431,6 +1473,11 @@ class TelegramService:
                 said = t("review.failed")
             await self.api.answer_callback_query(callback_id, said)
             return
+        if parts[0] == SUGGESTION_PREFIX and len(parts) == 3:
+            assert isinstance(chat, int)  # allowed() said so
+            said = await self.suggestions.button(chat, message, str(callback.get("data")))
+            await self.api.answer_callback_query(callback_id, said)
+            return
         if len(parts) == 2 and parts[0] == "b":
             await self.api.answer_callback_query(
                 callback_id, await self.cloud_button(parts[1], message)
@@ -1460,20 +1507,25 @@ class TelegramService:
             toast = t("toast.who")
         elif code == "back":
             await self._render(row.id, keyboard="main")
-        elif code in ("ok", "unk"):
-            toast = await self.answer(row, "right" if code == "ok" else "unsure")
+        elif code == "ok":
+            toast = await self.rate(row, useful=True)
+        elif code == "unk":  # "not sure" under an alert sent before ADR-0033
+            toast = await self.answer(row, "unsure")
         elif code == "no":
-            await self.answer(row, "wrong", keyboard="reasons")
-            toast = t("toast.why_false")
+            await self.rate(row, useful=False, keyboard="reasons")
+            toast = t("toast.why_not_useful")
         elif code == "r" and len(parts) == 4 and parts[3] in reasons.BY_CODE:
             if parts[3] == "other":
                 await self._ask(row, "reason")
                 toast = t("toast.reply_what")
             else:
-                toast = await self.answer(row, "wrong", reason=parts[3])
+                toast = await self.rate(row, useful=False, reason=parts[3])
         elif code == "rn":
             await self._render(row.id, keyboard="main")
             await safe_review(self.calibration)  # a 👎 without a reason counts too
+        elif code == "fix":
+            await self._render(row.id, keyboard="fix")
+            toast = t("toast.fix")
         elif code == "undo":
             toast = await self.take_back(row)
         elif code == "p" and len(parts) == 5 and parts[3].isdigit() and parts[4].isdigit():
@@ -1653,11 +1705,10 @@ class TelegramService:
         if answer == "wrong" and reason not in reasons.BY_CODE:
             reason = None
         if answer == "test":  # right, and staged by one of us: never a 👎 (ADR-0022)
-            return await self.answer(alert, "right", test=True)
-        verdict: say.Answer = "unsure"
-        if answer in ("right", "wrong"):
-            verdict = "right" if answer == "right" else "wrong"
-        return await self.answer(alert, verdict, reason=reason)
+            return await self.rate(alert, useful=True, test=True)
+        if answer in ("right", "wrong"):  # a question's "right" is useful, "wrong" is not
+            return await self.rate(alert, useful=answer == "right", reason=reason)
+        return await self.answer(alert, "unsure")
 
     async def _digest_for_question(self) -> str:
         chat = self._asking_chat or self.tg.recipient_chats[0]
@@ -1675,11 +1726,14 @@ class TelegramService:
         note: str | None = None,
         keyboard: str = "main",
         test: bool = False,
+        useful: bool | None = None,
     ) -> str:
         """Record one answer about the verdict: the event's feedback and review, a
         reviewed label (with the reason, when given), and the alert's buttons shrink to
         one that says what was chosen. A new answer replaces the previous one, which is
-        taken back first. Returns the short toast shown on the phone."""
+        taken back first. Returns the short toast shown on the phone. `useful`: the
+        answer is a rating (ADR-0033, `rate`); `answer` is then what it says about the
+        verdict, and `feedback` the usefulness."""
         assert message.event_id is not None
         event = await self.db.get_event(message.event_id)
         if event is None:
@@ -1690,10 +1744,14 @@ class TelegramService:
             await self._unlabel(event, data)
         verdict = alerting_verdict(event.intent, event.policy)
         policy = self._policy(event.policy or verdict.get("policy"))
-        await self.db.set_event_feedback(
-            event.id, "up" if answer == "right" else "down" if answer == "wrong" else None
-        )
+        if useful is not None:
+            feedback: str | None = "up" if useful else "down"
+        else:
+            feedback = "up" if answer == "right" else "down" if answer == "wrong" else None
+        await self.db.set_event_feedback(event.id, feedback)
         review: dict[str, Any] = {"answer": answer, "at": self._clock()}
+        if useful is not None:
+            review["useful"] = useful
         if reason:
             review["reason"] = reason
         if test:
@@ -1718,13 +1776,46 @@ class TelegramService:
             elif not same:
                 data["label_prev"] = recorded.previous
         data.update(answer=answer, reason=reason, reason_note=note)
+        if useful is not None:
+            data["useful"] = useful
+        else:
+            data.pop("useful", None)
         data.pop("mark", None)  # an answer from before the one-button keyboard
         await self.db.update_telegram_message(message.id, data=data)
         await self._render(message.id, keyboard=keyboard)
         self.status.answers += 1
-        if answer in ("right", "wrong") and keyboard == "main":
+        if (useful is not None or answer in ("right", "wrong")) and keyboard == "main":
             await safe_review(self.calibration)  # 👍/👎 may change who is woken
+        self._rated()
         return t("toast.marked", what=say.answer_button(data))
+
+    async def rate(
+        self,
+        message: TelegramMessageRow,
+        *,
+        useful: bool,
+        reason: str | None = None,
+        note: str | None = None,
+        keyboard: str = "main",
+        test: bool = False,
+    ) -> str:
+        """👍 useful / 👎 not useful, with the reason when given (ADR-0033): the rating
+        and what it says about the verdict (`vidette.preferences.ratings.correctness`:
+        right, wrong, or not known until a reason is chosen)."""
+        answer: say.Answer = correctness(useful, reason) or "unsure"
+        return await self.answer(
+            message, answer, reason=reason, note=note, keyboard=keyboard, test=test,
+            useful=useful,
+        )  # fmt: skip
+
+    def _rated(self) -> None:
+        """A rating changed: the judges' examples are read again, and a clear pattern
+        may become a proposal (in the background, never in the way of the answer)."""
+        if self.preferences is not None:
+            self.preferences.forget()
+        settings = self.config.understanding.preferences
+        if settings.enabled and settings.suggest:
+            self._background(self.suggestions.check(), "suggestions")
 
     async def take_back(self, message: TelegramMessageRow) -> str:
         """Undo the answer about the verdict: the event's feedback and review are
@@ -1739,11 +1830,13 @@ class TelegramService:
             if intent.pop("review", None) is not None:
                 await self.db.update_event(event.id, intent=intent)
         for key in (
-            "answer", "reason", "reason_note", "label_prev", "problem", "label_pending", "mark"
+            "answer", "reason", "reason_note", "label_prev", "problem", "label_pending", "mark",
+            "useful",
         ):
             data.pop(key, None)
         await self.db.update_telegram_message(message.id, data=data)
         await self._render(message.id, keyboard="main")
+        self._rated()
         return t("toast.answer_undone")
 
     async def _unlabel(self, event: EventRow, data: dict[str, Any]) -> None:
@@ -1968,7 +2061,7 @@ class TelegramService:
         thread = message.get("message_thread_id")
         if what == "reason":
             note = " ".join(text.split())[:200]
-            toast = await self.answer(row, "wrong", reason="other", note=note or None)
+            toast = await self.rate(row, useful=False, reason="other", note=note or None)
         else:
             name = " ".join(text.split())[:40]
             choice = IdentityChoice(name=None if name in ("", "-") else name, status=what)
@@ -2398,8 +2491,11 @@ class TelegramService:
                 title = self._level_title(policy, verdict.get("level"))
                 if known_only(people if isinstance(people, Mapping) else None, persons):
                     title += ", " + say.who_line(people, persons, names=self.tg.names)
+                lowered = digest_bound(row.intent)
                 if say.calibrated(row.intent) is not None:
                     title += t("digest.calibrated")
+                elif lowered is not None:  # a rule or the household's preference (ADR-0033)
+                    title += t("digest.ruled" if lowered.get("by") == "rule" else "digest.lowered")
                 # the deep look's words when there are some: more frames, plainer prose
                 description = deep.get("description") or said(verdict)
                 day.notable.append(
@@ -2475,6 +2571,7 @@ class TelegramService:
         for chat in self.tg.recipient_chats[:1]:
             quiet = await self.quiet_until(chat)
         judged = sum(1 for r in rows if r.state in ("confirmed", "dismissed"))
+        useful = await self._usefulness_lines(now)
         return say.status_text(
             now=now,
             judge=await self._judge_status() if self._judge_status else "?",
@@ -2485,4 +2582,26 @@ class TelegramService:
             quiet_until=quiet,
             latency=latency,
             judges=await self.judges_text(),
+            useful=useful,
         )
+
+    async def _usefulness_lines(self, now: float) -> list[str]:
+        """/status: the useful rate of the rated alerts, 24 h and 7 d (ADR-0033)."""
+        week_ago, day_ago = now - 7 * 86400, now - 86400
+        rated = usefulness.rated_events(await self.db.feedback_events(since_ts=week_ago))
+        recent = await self.db.list_events(since_ts=day_ago, limit=MAX_DIGEST_EVENTS)
+        lowered = sum(
+            1 for r in recent if r.state == "confirmed" and digest_bound(r.intent) is not None
+        )
+        policies = {p.name: p for p in self.config.policies}
+
+        def title(scenario: str) -> str:
+            for policy in policies.values():
+                if policy.scenario_level(scenario) is not None:
+                    return self._scenario_title(policy, scenario)
+            return scenario
+
+        return say.usefulness_lines(
+            usefulness.tally(rated, since=day_ago), usefulness.tally(rated, since=week_ago),
+            camera_name=self.camera_name, scenario_title=title, lowered=lowered,
+        )  # fmt: skip

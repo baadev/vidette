@@ -82,6 +82,7 @@ def opinion_of(judge: JudgeKind, verdict: Verdict, policy: PolicyText) -> Opinio
         persons=verdict.persons,
         rationale=(verdict.rationale or "")[:300] or None,
         model=verdict.model,
+        owner_wants=verdict.owner_wants,
     )
 
 

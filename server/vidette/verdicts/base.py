@@ -99,6 +99,22 @@ class FrameSet:
 
 
 @dataclass(frozen=True)
+class PreferenceText:
+    """Examples of what the household wants to be woken for on one camera (ADR-0033):
+    the judge's own one-line descriptions of alerts it rated, newest first, each with
+    "day" or "night". Never images, never names or plates (vidette.preferences.memory)."""
+
+    useful: tuple[str, ...] = ()
+    not_needed: tuple[str, ...] = ()
+
+    def __bool__(self) -> bool:
+        return bool(self.useful or self.not_needed)
+
+
+OwnerWants = Literal["yes", "no", "unsure"]
+
+
+@dataclass(frozen=True)
 class Case:
     """One incident to judge, with whatever media is at hand (frames or clips on disk),
     and the local face check's report when known people are enabled. `frames`: frames
@@ -115,6 +131,9 @@ class Case:
     # the second opinion of two judges (ADR-0027): only the judge that has not judged
     # this clip yet is asked (vidette.verdicts.routed)
     second_opinion: bool = False
+    # what the household rated useful or not needed on this camera (ADR-0033): told to
+    # every judge apart from the policy, which answers `owner_wants`
+    preferences: PreferenceText | None = None
 
 
 JudgeKind = Literal["cloud", "local"]
@@ -138,6 +157,7 @@ class Opinion(BaseModel):
     persons: int | None = None
     rationale: str | None = None
     model: str | None = None
+    owner_wants: OwnerWants | None = None  # with the household's examples (ADR-0033)
 
     @property
     def answered(self) -> bool:
@@ -185,6 +205,10 @@ class Verdict(BaseModel):
     household_vehicle: str | None = None
     vehicle_rule: Literal["stranger", "household"] | None = None
     named: str | None = None
+    # With the household's examples (ADR-0033): whether this event looks like one it
+    # wants to be woken for. Only ever lowers an alert to the digest, and never a
+    # protected one (vidette.preferences.guard); None when no examples were given.
+    owner_wants: OwnerWants | None = None
 
     def opinion(self, judge: JudgeKind) -> Opinion | None:
         return next((o for o in self.opinions if o.judge == judge), None)

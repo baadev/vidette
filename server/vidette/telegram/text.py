@@ -19,6 +19,7 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from vidette.people.report import IdentityBrief
+from vidette.preferences.metrics import Tally, Usefulness
 from vidette.telegram import reasons
 from vidette.telegram.i18n import month, n, ordinal, t
 from vidette.vlm.softcap import OverCap
@@ -451,8 +452,31 @@ def mark_line(answer: Answer, *, person: str | None = None, problem: str | None 
     return line
 
 
+def rating_word(data: Mapping[str, Any]) -> str:
+    """What a usefulness rating said (ADR-0033): "useful", "not useful, passers-by"."""
+    if data.get("useful") is True:
+        return t("answer.useful")
+    reason = reasons.BY_CODE.get(str(data.get("reason") or ""))
+    if reason is None:
+        return t("answer.not_useful")
+    return t("answer.not_useful_why", why=reason.short)
+
+
+def rated(data: Mapping[str, Any]) -> bool:
+    """An answer given with the useful / not useful buttons (ADR-0033)."""
+    return isinstance(data.get("useful"), bool)
+
+
+def rating_mark(data: Mapping[str, Any]) -> str:
+    """The line under an alert once it was rated: "✅ Marked: not useful, passers-by"."""
+    return t("mark.done", word=escape(rating_word(data)))
+
+
 def answer_button(data: Mapping[str, Any]) -> str:
-    """The one button left under an alert after an answer about its verdict."""
+    """What an answer about an alert said, as on a button ("👎 walked past"); since
+    ADR-0033 the alert shows it as a line and the button says "↩️ correct"."""
+    if rated(data):
+        return f"{'👍' if data.get('useful') else '👎'} {rating_word(data)}"
     answer = data.get("answer")
     if answer == "right":
         return t("kb.right")
@@ -657,11 +681,13 @@ def status_text(
     quiet_until: float | None,
     latency: str | None = None,
     judges: str | None = None,
+    useful: list[str] | None = None,
 ) -> str:
     lines = [f"📊 <b>Vidette</b> · {clock(now, now=now)}"]
     lines.append(t("status.judge", judge=escape(judge), judged=judged, unjudged=unjudged))
     if judges:
         lines.append(judges)  # already HTML (judges_text)
+    lines += useful or []  # already HTML (usefulness_lines)
     if cameras:
         lines.append(t("status.by_camera"))
         for cam in cameras:
@@ -681,6 +707,75 @@ def status_text(
     if quiet_until is not None and quiet_until > now:
         lines.append(t("status.quiet", time=clock(quiet_until, now=now)))
     return truncate("\n".join(lines))
+
+
+def usefulness_lines(
+    day: Usefulness,
+    week: Usefulness,
+    *,
+    camera_name: Callable[[str], str],
+    scenario_title: Callable[[str], str],
+    lowered: int = 0,
+) -> list[str]:
+    """/status: the useful rate of rated alerts over 24 h and 7 d, in all, by camera, by
+    scenario and by time of day (useful of rated, "2/5 · 9/31")."""
+    if not week.total.rated:
+        return []
+
+    def listing(
+        what: str,
+        today: Mapping[str, Tally],
+        seven: Mapping[str, Tally],
+        name: Callable[[str], str],
+    ) -> str:
+        keys = sorted(seven, key=lambda k: -seven[k].rated)[:4]
+        items = []
+        for key in keys:
+            short = today[key].text() if key in today else "0/0"
+            items.append(f"{escape(name(key))} {short} · {seven[key].text()}")
+        return t("status.useful_by", what=t(what), list="; ".join(items))
+
+    inferred = t("status.useful_inferred", n=week.inferred) if week.inferred else ""
+    lines = [
+        t("status.useful_head"),
+        t("status.useful_total", day=day.total.text(), week=week.total.text(), inferred=inferred),
+        listing("status.useful_cameras", day.by_camera, week.by_camera, camera_name),
+        listing("status.useful_scenarios", day.by_scenario, week.by_scenario, scenario_title),
+        listing("status.useful_times", day.by_time, week.by_time, lambda k: t(f"time.{k}")),
+    ]
+    if lowered:
+        lines.append(t("status.lowered", n=lowered))
+    return lines
+
+
+def suggestion_text(
+    *,
+    camera: str,
+    scenario: str,
+    daypart: str,
+    hours: str,
+    rated: int,
+    days: int,
+    reasons_given: Mapping[str, int],
+) -> str:
+    """A proposed digest-only rule (ADR-0033), with the evidence in one line."""
+    words = []
+    for code, count in reasons_given.items():
+        found = reasons.BY_CODE.get(code)
+        words.append(f"{found.short if found else t('reason.none.short')} {count}")
+    return t(
+        "suggest.text",
+        camera=escape(camera),
+        when=suggestion_when(daypart, hours),
+        scenario=escape(scenario),
+        rated=rated,
+        days=days,
+        reasons=escape(", ".join(words)),
+    )
+
+
+def suggestion_when(daypart: str, hours: str) -> str:
+    return t("suggest.night" if daypart == "night" else "suggest.day", hours=escape(hours))
 
 
 def live_text() -> str:

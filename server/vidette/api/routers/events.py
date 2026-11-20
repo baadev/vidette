@@ -256,8 +256,10 @@ async def event_clip(event_id: str, request: Request) -> FileResponse:
 
 @router.post("/events/{event_id}/feedback", status_code=204)
 async def event_feedback(event_id: str, body: FeedbackIn, request: Request) -> None:
-    """👍/👎 from the web app: the event's feedback and review (when it was given), then
-    calibration looks again (ADR-0020), as after an answer in Telegram."""
+    """👍/👎 from the web app: useful or not (ADR-0033), the event's feedback and review
+    (when it was given), then calibration looks again (ADR-0020) and the household's
+    examples are read again, as after an answer in Telegram. Without a reason, a 👎 says
+    nothing about whether the verdict was right."""
     runtime = _runtime(request)
     updated = await runtime.db.set_event_feedback(event_id, body.verdict)
     if not updated:
@@ -265,12 +267,16 @@ async def event_feedback(event_id: str, body: FeedbackIn, request: Request) -> N
     row = await runtime.db.get_event(event_id)
     if row is not None:
         intent = dict(row.intent or {})
-        answer = "right" if body.verdict == "up" else "wrong"
+        useful = body.verdict == "up"
         review = intent.get("review")
-        if not isinstance(review, dict) or review.get("answer") != answer:
-            intent["review"] = {"answer": answer, "at": time.time(), "by": "web"}
+        if not isinstance(review, dict) or review.get("useful") is not useful:
+            answer = "right" if useful else "unsure"
+            intent["review"] = {"answer": answer, "useful": useful, "at": time.time(), "by": "web"}
             await runtime.db.update_event(event_id, intent=intent)
     await safe_review(getattr(runtime, "calibration", None))
+    preferences = getattr(runtime, "preferences", None)
+    if preferences is not None:
+        preferences.forget()
 
 
 @router.post("/events/{event_id}/favorite", status_code=204)

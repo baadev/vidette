@@ -1,9 +1,14 @@
 """`vidette eval alerts`: the alerts the household rated, replayed through today's pipeline.
 
-Every alert the bot sent can get an answer under it (👍 right, 👎 wrong with a reason:
-one of ours, walked past, an animal, not important, the light). Those answers are the
+Every alert the bot sent can get an answer under it: since ADR-0033 👍 useful or 👎 not
+useful with one reason (the description is wrong, right but not needed, ours, an animal,
+passers-by, other); before it, 👍 right or 👎 wrong with a reason. Those answers are the
 most honest test set a deployment has: each one is an alert that really went out, and a
-person said whether it should have. This module
+person said whether it should have. Two things are read from each (vidette.preferences
+.ratings): whether the verdict was right (`truth`: useful, or right but not needed, is
+right; the description wrong, ours, an animal, passers-by, other are wrong; not useful
+without a reason is not known) and whether the alert was useful (`useful`; for answers
+given before ADR-0033 read from right and wrong, `useful_said` false). This module
 
 1. **builds the set** from a service's database (read-only): one entry per rated event,
    with its clip, the level and scenario it was sent for, and the answers (right or
@@ -14,7 +19,9 @@ person said whether it should have. This module
    with the same prompts, in a throw-away database (the real `VerdictWorker`, so nothing
    is re-implemented), then the Telegram routing (`wake`, known people);
 3. **reports** how many of the wrong alerts would still go out, how many of the right
-   ones would, the precision of what would go out, and the same per reason. With two
+   ones would, the precision of what would go out, and the same per reason; the same
+   for useful and not useful alerts; and how useful the rated alerts were, by camera,
+   scenario and time of day, over the last 24 hours, 7 days and all. With two
    judges (`understanding.judge.mode: compare`, ADR-0027) it also scores each way of
    deciding side by side: an alert from either, the cloud decides, the local model
    decides. `--opinions` does that without replaying anything, from the opinions the
@@ -27,9 +34,10 @@ source of the modules that decide): a second run with the same pipeline calls no
 the baseline without editing the config.
 
 Not replayed (said in the report): the early window of a recording (only the whole clip
-is judged), calibration steps (they come from these same answers), quiet hours, the
-recurrence rule (it needs the identity store as it was that day) and the other cameras'
-context. The database and the clips are only read.
+is judged), calibration steps and the household's examples (ADR-0033: both come from
+these same answers), quiet hours, the recurrence rule (it needs the identity store as it
+was that day) and the other cameras' context. A policy's `digest_only` rules are part of
+the policy, so they are applied. The database and the clips are only read.
 """
 
 from __future__ import annotations
@@ -52,13 +60,16 @@ from vidette.core.events import InProcessEventBus
 from vidette.core.incidents import Incident
 from vidette.db import Database, EventRow, read_events
 from vidette.events.intake import EventIntake
+from vidette.preferences import metrics as usefulness
+from vidette.preferences.guard import lowering
+from vidette.preferences.ratings import read as read_rating
 from vidette.telegram.routing import alerting_verdict, decide, known_only
 from vidette.verdicts import compare
 from vidette.verdicts.base import Judge
 
 SET_FILE = "set.json"
 SET_VERSION = 1
-Truth = Literal["right", "wrong", "disputed"]
+Truth = Literal["right", "wrong", "disputed", "unknown"]
 JudgeFactory = Callable[[VlmBackend], Judge]
 Say = Callable[[str], None]
 
@@ -75,6 +86,7 @@ _DECIDING = (
     "triage/observe.py",
     "triage/detector.py",
     "telegram/routing.py",
+    "preferences/guard.py",
     "people/check.py",
     "people/references.py",
     "cameraai/evidence.py",
@@ -95,9 +107,16 @@ class RatedAlert:
     level: str | None = None  # the level it was sent at
     label: str | None = None  # the scenario it was sent for
     camera_ai: dict[str, Any] | None = None  # what the camera's own detector said then
+    # whether it was useful (ADR-0033); None when the recipients disagreed or no answer
+    # said; `useful_said` false when read from an answer given before ADR-0033
+    useful: bool | None = None
+    useful_said: bool = False
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> RatedAlert:
+        useful = data.get("useful")
+        if not isinstance(useful, bool):  # a set built before ADR-0033: from the truth
+            useful = {"right": True, "wrong": False}.get(str(data.get("truth")))
         return cls(
             event_id=str(data["event_id"]),
             camera=str(data["camera"]),
@@ -109,13 +128,15 @@ class RatedAlert:
             level=data.get("level"),
             label=data.get("label"),
             camera_ai=data.get("camera_ai"),
+            useful=useful,
+            useful_said=data.get("useful_said") is True,
         )
 
 
-def _merge_truth(answers: Iterable[str]) -> Truth | None:
+def _merge_truth(answers: Iterable[str]) -> Truth:
     said = set(answers)
     if not said:
-        return None
+        return "unknown"
     if said == {"right"}:
         return "right"
     if said == {"wrong"}:
@@ -124,9 +145,10 @@ def _merge_truth(answers: Iterable[str]) -> Truth | None:
 
 
 def build_set(database: Path) -> list[RatedAlert]:
-    """Every alert the bot sent that got a right/wrong answer, one entry per event,
-    oldest first (read-only). Test alerts (`/test`) are left out; an answer "it was me,
-    a test" on a real alert stays a real answer."""
+    """Every alert the bot sent that got a rating (useful or not, ADR-0033) or an answer
+    (right or wrong, before it), one entry per event, oldest first (read-only). Test
+    alerts (`/test`) are left out; an answer "it was me, a test" on a real alert stays a
+    real answer."""
     if not database.is_file():
         raise FileNotFoundError(f"no database at {database}")
     conn = sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=5.0)
@@ -137,26 +159,32 @@ def build_set(database: Path) -> list[RatedAlert]:
             " WHERE kind IN ('alert', 'collapsed') AND event_id IS NOT NULL ORDER BY id"
         ).fetchall()
     answers: dict[str, list[str]] = {}
+    useful: dict[str, list[tuple[bool, bool]]] = {}  # (useful, said) per answer
     reasons: dict[str, list[str]] = {}
     levels: dict[str, str | None] = {}
     for row in rows:
         data = json.loads(row["data"] or "{}")
-        answer = data.get("answer")
-        if answer not in ("right", "wrong"):
+        rating = read_rating(data)
+        if rating is None:
             continue
         event_id = str(row["event_id"])
-        answers.setdefault(event_id, []).append(answer)
-        reason = data.get("reason")
-        if answer == "wrong" and isinstance(reason, str) and reason:
-            reasons.setdefault(event_id, []).append(reason)
+        answers.setdefault(event_id, [])
+        if rating.correct is not None:
+            answers[event_id].append("right" if rating.correct else "wrong")
+        if rating.useful is not None:
+            useful.setdefault(event_id, []).append((rating.useful, rating.said))
+        if rating.reason and (rating.correct is False or rating.useful is False):
+            reasons.setdefault(event_id, []).append(rating.reason)
         levels.setdefault(event_id, row["level"])
     events = {r.id: r for r in read_events(database) if r.id in answers}
     found: list[RatedAlert] = []
     for event_id, said in answers.items():
         row = events.get(event_id)
-        truth = _merge_truth(said)
-        if row is None or truth is None:
+        if row is None:
             continue
+        truth = _merge_truth(said)
+        rated = {u for u, _said in useful.get(event_id, [])}
+        was_useful = rated.pop() if len(rated) == 1 else None
         verdict = alerting_verdict(row.intent, row.policy)
         camera_ai = (row.intent or {}).get("camera_ai")
         found.append(
@@ -167,10 +195,12 @@ def build_set(database: Path) -> list[RatedAlert]:
                 clip=row.clip_path or row.source_ref,
                 truth=truth,
                 reasons=tuple(dict.fromkeys(reasons.get(event_id, []))),
-                answers=len(said),
+                answers=max(len(said), len(useful.get(event_id, []))),
                 level=levels.get(event_id) or verdict.get("level"),
                 label=verdict.get("label") if isinstance(verdict.get("label"), str) else None,
                 camera_ai=camera_ai if isinstance(camera_ai, dict) else None,
+                useful=was_useful,
+                useful_said=any(s for _u, s in useful.get(event_id, [])),
             )
         )
     return sorted(found, key=lambda a: a.at)
@@ -273,6 +303,14 @@ def would_wake(config: VidetteConfig, row: EventRow) -> tuple[bool, str | None]:
     people = people if isinstance(people, Mapping) and "seen" in people else None
     persons = verdict.get("persons") if isinstance(verdict.get("persons"), int) else None
     route = decide(wake, people, persons, quiet=False)
+    if route == "alert" and policy is not None:  # the policy's digest_only (ADR-0033)
+        settings = config.understanding.preferences.model_copy(update={"enabled": False})
+        found = lowering(
+            policy, verdict, people, row.camera, row.started_at, settings=settings,
+            also_protect=config.calibration.protect,
+        )  # fmt: skip
+        if found is not None and not found.get("kept"):
+            route = "digest"
     return route == "alert", route
 
 
@@ -481,6 +519,20 @@ def render_side_by_side(
             f"  {RULE_WORDS[rule.rule]:<46} {f'{rule.right_fire}/{rule.right}':<12} "
             f"{f'{rule.wrong_fire}/{rule.wrong}':<14} {precision}"
         )
+    useful = [
+        ("right" if a.useful else "wrong", p.get("cloud"), p.get("local"))
+        for a, p in scored
+        if a.useful is not None
+    ]
+    if useful:
+        lines.append(f"  {'by usefulness: who decides':<46} {'useful kept':<12} "
+                     f"{'not useful':<14} share useful")  # fmt: skip
+        for rule in compare.score_rules(useful):
+            share = "-" if rule.precision is None else f"{rule.precision:.2f}"
+            lines.append(
+                f"  {RULE_WORDS[rule.rule]:<46} {f'{rule.right_fire}/{rule.right}':<12} "
+                f"{f'{rule.wrong_fire}/{rule.wrong}':<14} {share}"
+            )
     for judge in ("cloud", "local"):
         rated = [(t, p.get(judge)) for t, p in ((a.truth, p) for a, p in scored)]
         sure = [(t, f) for t, f in rated if t in ("right", "wrong") and f is not None]
@@ -590,6 +642,13 @@ class AlertScore:
     wrong_fire: int = 0
     disputed: int = 0
     disputed_fire: int = 0
+    unknown: int = 0  # not useful, no reason: the verdict's correctness is not known
+    unknown_fire: int = 0
+    # usefulness (ADR-0033): useful alerts that would still go out, not useful ones too
+    useful: int = 0
+    useful_fire: int = 0
+    not_useful: int = 0
+    not_useful_fire: int = 0
     missing: int = 0
     calls: int = 0
     cost_usd: float = 0.0  # of the priced verdicts
@@ -598,6 +657,7 @@ class AlertScore:
     by_reason: dict[str, tuple[int, int]] = field(default_factory=dict)  # reason → (fire, all)
     lost: list[str] = field(default_factory=list)  # right alerts that would not fire
     kept_wrong: list[str] = field(default_factory=list)
+    lost_useful: list[str] = field(default_factory=list)  # useful alerts that would not fire
 
     @property
     def precision(self) -> float | None:
@@ -648,9 +708,20 @@ def score(alerts: Sequence[RatedAlert], results: Sequence[Replayed]) -> AlertSco
                 counts = reasons.setdefault(reason, [0, 0])
                 counts[0] += fires
                 counts[1] += 1
+        elif alert.truth == "unknown":
+            found.unknown += 1
+            found.unknown_fire += fires
         else:
             found.disputed += 1
             found.disputed_fire += fires
+        if alert.useful is True:
+            found.useful += 1
+            found.useful_fire += fires
+            if not fires:
+                found.lost_useful.append(alert.event_id)
+        elif alert.useful is False:
+            found.not_useful += 1
+            found.not_useful_fire += fires
     found.by_reason = {
         k: (v[0], v[1]) for k, v in sorted(reasons.items(), key=lambda kv: -kv[1][1])
     }
@@ -676,9 +747,10 @@ def render(
     found = score(alerts, results)
     by_id = {r.event_id: r for r in results}
     truths = Counter(a.truth for a in alerts)
+    unknown = f", {truths['unknown']} not known" if truths["unknown"] else ""
     lines = [
         f"rated alerts: {len(alerts)} events ({truths['right']} right, {truths['wrong']} wrong, "
-        f"{truths['disputed']} disputed)",
+        f"{truths['disputed']} disputed{unknown})",
         f"pipeline {fingerprint} · judge {judge} · {found.calls} model call(s) in these verdicts",
         *_spend(found),
         "",
@@ -695,6 +767,20 @@ def render(
         lines.append(
             f"  disputed (recipients disagreed), would fire: {found.disputed_fire}/{found.disputed}"
         )
+    if found.unknown:
+        lines.append(
+            f"  not useful, no reason (right or wrong not known), would fire: "
+            f"{found.unknown_fire}/{found.unknown}"
+        )
+    if found.useful or found.not_useful:
+        lines += [
+            "",
+            "by usefulness (ADR-0033):",
+            f"  useful alerts that would still fire:           "
+            f"{_ratio(found.useful_fire, found.useful)}",
+            f"  not useful alerts that would still fire:       "
+            f"{_ratio(found.not_useful_fire, found.not_useful)}",
+        ]
     if found.missing:
         lines.append(f"  not replayed (clip gone, error): {found.missing}")
     lines += ["", "wrong alerts by the reason given (would still fire / all):"]
@@ -703,6 +789,10 @@ def render(
     if found.lost:
         lines += ["", "RIGHT alerts that would NOT fire (must be none before a change ships):"]
         lines += [f"  {_line(a, by_id)}" for a in alerts if a.event_id in found.lost]
+    useful_lost = [e for e in found.lost_useful if e not in found.lost]
+    if useful_lost:
+        lines += ["", "USEFUL alerts that would NOT fire:"]
+        lines += [f"  {_line(a, by_id)}" for a in alerts if a.event_id in useful_lost]
     lines += ["", "every alert:"]
     lines += [f"  {_line(a, by_id)}" for a in alerts]
     pairs = [(a, by_id[a.event_id].alone if a.event_id in by_id else None) for a in alerts]
@@ -717,12 +807,63 @@ def render(
                 f"wrong {other_score.wrong_fire}/{other_score.wrong} · "
                 f"missing {other_score.missing}"
             )
+    lines += ["", *render_usefulness(alerts)]
     lines += [
         "",
-        "not replayed: early windows, calibration, quiet hours, the recurrence rule, "
-        "other cameras' context; a pre-filter `later` clip is judged as if the slot were idle",
+        "not replayed: early windows, calibration and the household's examples (both come "
+        "from these answers), quiet hours, the recurrence rule, other cameras' context; a "
+        "pre-filter `later` clip is judged as if the slot were idle",
     ]
     return "\n".join(lines) + "\n"
+
+
+def _rated(alerts: Sequence[RatedAlert]) -> list[usefulness.Rated]:
+    return [
+        usefulness.Rated(
+            camera=a.camera, scenario=a.label, at=a.at, useful=a.useful, said=a.useful_said,
+            reason=a.reasons[0] if a.reasons else None,
+        )
+        for a in alerts
+        if a.useful is not None
+    ]  # fmt: skip
+
+
+def render_usefulness(alerts: Sequence[RatedAlert], *, now: float | None = None) -> list[str]:
+    """How useful the rated alerts were (as rated, nothing replayed): in all, by camera,
+    by scenario and by time of day, over the last 24 hours, 7 days and the whole set."""
+    now = time.time() if now is None else now
+    rated = _rated(alerts)
+    spans = (
+        ("24 h", usefulness.tally(rated, since=now - 86400)),
+        ("7 d", usefulness.tally(rated, since=now - 7 * 86400)),
+        ("all", usefulness.tally(rated)),
+    )
+    whole = spans[-1][1]
+    if not whole.total.rated:
+        return ["useful rate of the rated alerts: no alert says whether it was useful"]
+    old = f"; {whole.inferred} read from old right/wrong answers" if whole.inferred else ""
+    lines = [
+        "useful rate of the rated alerts (useful/rated: 24 h · 7 d · all" + old + "):",
+        "  " + f"{'in all':<24} " + " · ".join(t.total.text() for _n, t in spans),
+    ]
+
+    def by(title: str, found: usefulness.Usefulness) -> dict[str, usefulness.Tally]:
+        return {
+            "camera": found.by_camera, "scenario": found.by_scenario, "time of day": found.by_time
+        }[title]  # fmt: skip
+
+    for title in ("camera", "scenario", "time of day"):
+        lines.append(f"  by {title}:")
+        keys = list(by(title, whole))
+        if title != "time of day":
+            keys.sort(key=lambda k: -by(title, whole)[k].rated)
+        for key in keys:
+            cells = [by(title, t)[key].text() if key in by(title, t) else "0/0" for _n, t in spans]
+            lines.append(f"    {key:<22} " + " · ".join(cells))
+    if whole.reasons:
+        said = ", ".join(f"{k} {v}" for k, v in whole.reasons.most_common())
+        lines.append(f"  not useful, why: {said}")
+    return lines
 
 
 def _spend(found: AlertScore) -> list[str]:
@@ -760,7 +901,9 @@ def _line(alert: RatedAlert, by_id: Mapping[str, Replayed]) -> str:
             + (f" [{'; '.join(result.routes)}]" if result.routes else "")
         )
     truth = alert.truth + (f"({reasons})" if reasons else "")
-    return f"{when} {alert.camera:<11} {alert.event_id} {truth:<22} sent {was:<34} now {now}"
+    if alert.useful is not None:
+        truth += " useful" if alert.useful else " not-useful"
+    return f"{when} {alert.camera:<11} {alert.event_id} {truth:<33} sent {was:<34} now {now}"
 
 
 def render_json(
@@ -770,6 +913,7 @@ def render_json(
         "fingerprint": fingerprint,
         "judge": judge,
         "score": score(alerts, results).as_json(),
+        "usefulness": usefulness.tally(_rated(alerts)).as_json(),
         "alerts": [
             {"alert": asdict(a), "replayed": asdict(r) if r is not None else None}
             for a in alerts

@@ -38,7 +38,14 @@ from vidette.people.references import (
     scene_text,
 )
 from vidette.people.report import PeopleReport, people_line
-from vidette.verdicts.base import Case, FrameSet, PolicyText, Verdict
+from vidette.verdicts.base import (
+    Case,
+    FrameSet,
+    OwnerWants,
+    PolicyText,
+    PreferenceText,
+    Verdict,
+)
 from vidette.verdicts.frames import frame_set, to_jpegs
 from vidette.verdicts.vehicles import ANSWER as VEHICLE_ANSWER
 from vidette.verdicts.vehicles import (
@@ -195,6 +202,68 @@ def levels_block(policy: PolicyText) -> str:
     return "\n".join(lines)
 
 
+# The household's examples (ADR-0033): after the clip's facts, under their own heading, so
+# that a judge never reads them as part of the policy. Kept short: every character is
+# paid on every call, and a local model's slot is small.
+PREFERENCES_HEAD = (
+    "The owner's preferences learned from feedback (alerts they rated on this camera; "
+    "examples, not rules: they never change the scenario):"
+)
+OWNER_WANTS = (
+    'owner_wants ("no" only if this event is like a "not needed" example and unlike every '
+    '"useful" one, else "yes"; "unsure" if you cannot tell)'
+)
+OWNER_WANTS_SCHEMA: dict[str, Any] = {"type": "string", "enum": ["yes", "no", "unsure"]}
+
+
+def preferences_block(preferences: PreferenceText | None, budget: int) -> str | None:
+    """The examples a judge hears, newest first, one useful and one not needed in turn
+    until `budget` characters are used; None when there is nothing to say."""
+    if not preferences or budget <= 0:
+        return None
+    useful: list[str] = []
+    needless: list[str] = []
+    used = 0
+    turns = max(len(preferences.useful), len(preferences.not_needed))
+    for index in range(turns):
+        for kind, source in ((useful, preferences.useful), (needless, preferences.not_needed)):
+            if index >= len(source):
+                continue
+            line = " ".join(source[index].split())
+            if not line or used + len(line) + 2 > budget:
+                continue
+            used += len(line) + 2
+            kind.append(line)
+    if not useful and not needless:
+        return None
+    lines = [PREFERENCES_HEAD]
+    if useful:
+        lines.append("useful: " + "; ".join(useful))
+    if needless:
+        lines.append("not needed: " + "; ".join(needless))
+    return "\n".join(lines)
+
+
+def owner_wants(value: object) -> OwnerWants | None:
+    """The judge's answer about the household's examples, or None when it gave none."""
+    said = str(value or "").strip().lower()
+    if said in ("yes", "no", "unsure"):
+        return "yes" if said == "yes" else "no" if said == "no" else "unsure"
+    return None
+
+
+def _with_owner_wants(schema: dict[str, Any]) -> dict[str, Any]:
+    """A copy of an answer schema that also asks `owner_wants`."""
+    copied = {
+        **schema,
+        "properties": dict(schema["properties"]),
+        "required": list(schema["required"]),
+    }
+    copied["properties"]["owner_wants"] = OWNER_WANTS_SCHEMA
+    copied["required"].insert(-1, "owner_wants")
+    return copied
+
+
 def _persons(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
@@ -302,6 +371,9 @@ class VlmJudge:
     # their cameras; plates go to a local model, and with `identities` (the household
     # shares with this cloud judge) plates and reference photos go too.
     vehicles: HouseholdVehicles | None = None
+    # The household's examples of useful and not needed alerts (ADR-0033), at most this
+    # many characters of them; 0: none are told, and `owner_wants` is not asked
+    preference_chars: int = 0
 
     @property
     def name(self) -> str:
@@ -342,6 +414,9 @@ class VlmJudge:
             facts += "\n" + vehicles_text(vehicles, plates=local or shared)
         if references or photos:  # before the scene, apart from it, every picture labelled
             facts += "\n" + reference_block(references, photos, len(clip))
+        examples = preferences_block(case.preferences, self.preference_chars)
+        if examples:  # after the facts, under its own heading: never part of the policy
+            facts += "\n\n" + examples
         images, captions = layout(clip, references, photos)
         sentence = "one sentence about what is visible"
         persons = (
@@ -363,6 +438,7 @@ class VlmJudge:
                 "(frames that clearly show your scenario's person, animal or vehicle, clearest "
                 "first; [] if none), "
                 + (f"{VEHICLE_ANSWER}, " if vehicles else "")
+                + (f"{OWNER_WANTS}, " if examples else "")
                 + "confidence (0 to 1)."
             )
             schema = levels_schema(policy, vehicles=bool(vehicles))
@@ -372,9 +448,12 @@ class VlmJudge:
                 f"{facts}\n\n"
                 "Answer with JSON: decision (alert, silent or unsure), label (a short "
                 f"snake_case name for what happened), description ({sentence}), "
-                "confidence (0 to 1)."
+                + (f"{OWNER_WANTS}, " if examples else "")
+                + "confidence (0 to 1)."
             )
             schema, schema_name = VERDICT_SCHEMA, "verdict"
+        if examples:
+            schema = _with_owner_wants(schema)
         calls = 0
         while True:
             try:
@@ -419,6 +498,8 @@ class VlmJudge:
             "cost_usd": answer.usd,
             "model": answer.model,
         }
+        if examples:  # only ever lowers an alert, and never a protected one (ADR-0033)
+            measured["owner_wants"] = owner_wants(answer.data.get("owner_wants"))
         if policy.levels:
             return self._level_verdict(
                 answer.data, policy, measured, frames, vehicles=vehicles, people=case.people
@@ -507,10 +588,13 @@ def vlm_judge(config: VidetteConfig, backend: VlmBackend, client: VisionClient) 
     if backend is VlmBackend.cloud and cloud is not None and cloud.share_identities:
         identities = references_for(config.people, cloud.reference_faces)
     household = config.understanding.household
+    preferences = config.understanding.preferences
+    chars = preferences.cloud_chars if backend is VlmBackend.cloud else preferences.local_chars
     return VlmJudge(
         client=client,
         frames_per_call=vlm.frames_per_call,
         language=vlm.language,
         identities=identities,
         vehicles=HouseholdVehicles(household) if household.vehicles else None,
+        preference_chars=chars if preferences.enabled else 0,
     )

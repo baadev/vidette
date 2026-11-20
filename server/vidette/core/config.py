@@ -419,6 +419,26 @@ BOT_LANGUAGE_NAMES: dict[str, str] = {"en": "English", "ru": "Russian"}
 _WINDOW_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$")
 
 
+def window_minutes(window: str, where: str) -> tuple[int, int]:
+    """A local-time window "22:00-07:00" as (start, end) minutes of the day; it may wrap
+    midnight. Raises ValueError naming `where` for anything else."""
+    match = _WINDOW_RE.match(window)
+    if match is None:
+        raise ValueError(f"{where} '{window}' must look like 22:00-07:00 (local time)")
+    h1, m1, h2, m2 = (int(g) for g in match.groups())
+    return h1 * 60 + m1, h2 * 60 + m2
+
+
+def in_window(window: tuple[int, int], minute_of_day: int) -> bool:
+    """Whether a minute of the day falls in a window; equal ends mean the whole day."""
+    start, end = window
+    if start == end:
+        return True
+    if start < end:
+        return start <= minute_of_day < end
+    return minute_of_day >= start or minute_of_day < end
+
+
 class DeepConfig(StrictModel):
     """Deep analysis (docs/deep.md, ADR-0019): a slower second look at the day's clips
     with people or vehicles, on the judge's own endpoint, one request at a time, never
@@ -725,6 +745,56 @@ class HouseholdConfig(StrictModel):
         return [vehicle for vehicle in self.vehicles if vehicle.parks_at(camera)]
 
 
+class PreferencesConfig(StrictModel):
+    """What the household finds useful, learned from its ratings
+    (docs/configuration.md#preferences, ADR-0033).
+
+    `enabled`: both judges hear a short list of examples per camera, the judge's own
+    one-line descriptions of alerts the household rated useful or not needed, apart from
+    the policy, and answer whether this event looks like one the household wants. With
+    `lower`, an alert they say the household does not want goes to the evening digest
+    instead of waking anyone; it is never dropped, and never when it is protected: a
+    scenario of a `wake: always` level, one named in `protect` or `calibration.protect`,
+    someone not recognised in the `night` window, a level the recurrence rule raised.
+    Nothing is ever raised. With `suggest`, a clear pattern (`suggest_after` ratings, none
+    useful) becomes a proposed policy rule in Telegram, applied only when the household
+    taps Apply."""
+
+    enabled: bool = False
+    lower: bool = True  # false: the judges' answer is kept on the event, nothing moves
+    examples: int = Field(default=3, ge=1, le=8)  # per kind (useful, not needed), per camera
+    recency: str = "30d"  # older ratings are not examples
+    example_chars: int = Field(default=90, ge=40, le=200)  # one description, at most
+    # every example line a judge hears, at most this many characters in all: a local
+    # model's slot is small (2048 tokens on a shared llama.cpp server), a cloud's is not
+    local_chars: int = Field(default=240, ge=0, le=2000)
+    cloud_chars: int = Field(default=900, ge=0, le=4000)
+    night: str = "21:00-07:00"  # local time: someone not recognised then is never lowered
+    protect: list[str] = Field(default_factory=list)  # scenarios or levels never lowered
+    suggest: bool = True
+    suggest_after: int = Field(default=8, ge=3, le=100)  # rated, none of them useful
+    suggest_window: str = "30d"
+
+    @model_validator(mode="after")
+    def _check(self) -> PreferencesConfig:
+        _duration(self.recency, "understanding.preferences.recency")
+        _duration(self.suggest_window, "understanding.preferences.suggest_window")
+        window_minutes(self.night, "understanding.preferences.night")
+        return self
+
+    @property
+    def recency_s(self) -> float:
+        return _duration(self.recency, "recency")
+
+    @property
+    def suggest_window_s(self) -> float:
+        return _duration(self.suggest_window, "suggest_window")
+
+    @property
+    def night_minutes(self) -> tuple[int, int]:
+        return window_minutes(self.night, "night")
+
+
 class UnderstandingConfig(StrictModel):
     vlm: VlmConfig = VlmConfig()
     judge: JudgeRouteConfig = Field(default_factory=JudgeRouteConfig)
@@ -733,6 +803,7 @@ class UnderstandingConfig(StrictModel):
     windows: WindowsConfig = Field(default_factory=WindowsConfig)
     camera_ai: CameraAiConfig = Field(default_factory=CameraAiConfig)
     household: HouseholdConfig = Field(default_factory=HouseholdConfig)
+    preferences: PreferencesConfig = Field(default_factory=PreferencesConfig)
 
     @model_validator(mode="after")
     def _deep_backend(self) -> UnderstandingConfig:
@@ -836,6 +907,35 @@ class VehicleRuleConfig(StrictModel):
     household: str | None = None
 
 
+class DigestRuleConfig(StrictModel):
+    """A verdict naming `scenario` on one of `cameras`, within `hours` (local time, may
+    wrap midnight; none: all day), goes to the evening digest instead of waking anyone
+    (ADR-0033). Written by hand, or by Vidette when the household taps Apply under a
+    suggestion. The protections of `understanding.preferences` hold for it too: someone
+    not recognised at night and a level raised by recurrence still wake. A scenario of a
+    `wake: always` level cannot be named."""
+
+    scenario: str
+    cameras: list[str] | Literal["all"] = "all"
+    hours: str | None = None
+    note: str | None = Field(default=None, max_length=200)  # why: the evidence, when added
+
+    @model_validator(mode="after")
+    def _check(self) -> DigestRuleConfig:
+        if self.hours is not None:
+            window_minutes(self.hours, f"digest_only {self.scenario}: hours")
+        return self
+
+    def covers(self, scenario: str | None, camera: str, minute_of_day: int) -> bool:
+        if scenario != self.scenario:
+            return False
+        if self.cameras != "all" and camera not in self.cameras:
+            return False
+        if self.hours is None:
+            return True
+        return in_window(window_minutes(self.hours, "hours"), minute_of_day)
+
+
 class PolicyConfig(StrictModel):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     description: str
@@ -853,6 +953,26 @@ class PolicyConfig(StrictModel):
     recurrence: RecurrenceConfig | None = None
     # Someone at one of the household's vehicles: which scenario it is (ADR-0032)
     household_vehicles: VehicleRuleConfig | None = None
+    # Scenarios that go to the digest on some cameras and hours (ADR-0033)
+    digest_only: list[DigestRuleConfig] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_digest_only(self) -> PolicyConfig:
+        for rule in self.digest_only:
+            found = self.scenario_level(rule.scenario)
+            if found is None:
+                scenarios = [s for level in self.levels.values() for s in level.scenarios]
+                raise ValueError(
+                    f"policy '{self.name}': digest_only scenario '{rule.scenario}' is not a "
+                    f"scenario of this policy ({', '.join(scenarios) or 'none: add levels'})"
+                )
+            if found[1].wake is Wake.always:
+                raise ValueError(
+                    f"policy '{self.name}': digest_only cannot name '{rule.scenario}': its "
+                    f"level '{found[0]}' wakes always; move the scenario to another level "
+                    "if it should not"
+                )
+        return self
 
     @model_validator(mode="after")
     def _check_recurrence(self) -> PolicyConfig:
@@ -1727,7 +1847,37 @@ def designed_feature_warnings(config: VidetteConfig) -> list[str]:
             "people.track_unknown is false"
         )
     warnings += _vehicle_warnings(config)
+    warnings += _preference_warnings(config)
     return warnings
+
+
+def _preference_warnings(config: VidetteConfig) -> list[str]:
+    """What the household's examples send and change (ADR-0033)."""
+    settings = config.understanding.preferences
+    if not settings.enabled:
+        return []
+    found = []
+    cloud = config.understanding.vlm.cloud
+    judges_in_cloud = config.understanding.judge.two_judges or (
+        config.understanding.vlm.backend is VlmBackend.cloud
+    )
+    if cloud is not None and judges_in_cloud and settings.cloud_chars:
+        found.append(
+            f"understanding.preferences: with every clip the cloud judge judges, {cloud.vendor} "
+            f"is sent up to {settings.cloud_chars} characters of the judge's own descriptions "
+            "of alerts you rated (no image, no name, no plate)"
+        )
+    if settings.suggest and config.notifications.telegram is None:
+        found.append(
+            "understanding.preferences.suggest: suggestions are proposed in Telegram; without "
+            "notifications.telegram none is made (the examples still work)"
+        )
+    if not settings.lower:
+        found.append(
+            "understanding.preferences.lower is false: the judges' answer is kept on each "
+            "event, no alert goes to the digest because of it"
+        )
+    return found
 
 
 def _vehicle_warnings(config: VidetteConfig) -> list[str]:

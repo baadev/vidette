@@ -102,6 +102,8 @@ from vidette.frigate.client import Frame
 from vidette.incident.mode import IncidentMode
 from vidette.people.check import CropWriter, crop_writer
 from vidette.people.report import PeopleReport
+from vidette.preferences.guard import lowering
+from vidette.preferences.memory import PreferenceMemory
 from vidette.triage.rules import RANK_LATER, TriageClass, rank, weak_boxes
 from vidette.triage.service import Triager
 from vidette.triage.track import Sighting, pack, person_track
@@ -180,6 +182,7 @@ class WorkerStatus:
     second_given: int = 0  # second opinions the local model gave (ADR-0027)
     second_alerts: int = 0  # of those, alerts the first judge had not sent
     second_missed: int = 0  # second opinions never given (too old, failed, a restart)
+    lowered: int = 0  # alerts a rule or the household's preference sent to the digest
     failed: int = 0
     last_judged_at: float | None = None
     last_error: str | None = None
@@ -238,8 +241,10 @@ class VerdictWorker:
         incidents: IncidentHint | None = None,
         alert_clip_wait_s: float = ALERT_CLIP_WAIT_S,
         camera_ai: CameraAiHint | None = None,
+        preferences: PreferenceMemory | None = None,
     ) -> None:
         self._camera_ai = camera_ai
+        self._preferences = preferences
         self._triage = triage
         self._alert_clip_wait_s = alert_clip_wait_s
         # the whole clips of alerts sent from their first seconds, not delivered yet
@@ -755,6 +760,13 @@ class VerdictWorker:
                 case = replace(
                     case, context=self._incidents.context(incident.camera, incident.started_at)
                 )
+        if self._preferences is not None and self._preferences.enabled:
+            try:  # the household's examples (ADR-0033): a hint, never in the way
+                case = replace(
+                    case, preferences=await self._preferences.for_camera(incident.camera)
+                )
+            except Exception as exc:
+                logger.warning("preferences unavailable for %s: %s", row.id, exc)
         chosen = await self._choose_frames(
             case, f"{row.id}/early" if incident.partial else row.id, frames
         )
@@ -876,6 +888,8 @@ class VerdictWorker:
             )
             if calibrated is not None:  # confirmed, but for the digest (ADR-0020)
                 intent["calibration"] = calibrated
+            elif not early_alert:  # a rule or the household's preference (ADR-0033)
+                self._lower(intent, policy, verdict, row)
             topic = "event.updated" if early_alert else "event.confirmed"
             return await self._settle(
                 row.id, EventState.confirmed, verdict.rationale, intent, policy.name, topic
@@ -1015,6 +1029,8 @@ class VerdictWorker:
             calibrated = await self._calibrated(policy, verdict, row.camera)
             if calibrated is not None:
                 intent["calibration"] = calibrated
+            else:
+                self._lower(intent, policy, verdict, row)
             self.status.confirmed += 1
             self.status.second_alerts += 1
             return await self._settle(
@@ -1234,6 +1250,26 @@ class VerdictWorker:
         )
         return None if found is None else found.record()
 
+    def _lower(
+        self, intent: dict[str, Any], policy: PolicyConfig, verdict: Verdict, row: EventRow
+    ) -> None:
+        """`intent.lowered` when a `digest_only` rule or the judge's reading of the
+        household's examples asks to send this alert to the digest (ADR-0033); with
+        `kept` when a protection keeps it waking (vidette.preferences.guard)."""
+        people = intent.get("people")
+        found = lowering(
+            policy,
+            verdict_record(policy, verdict),
+            people if isinstance(people, dict) and "seen" in people else None,
+            row.camera,
+            row.started_at,
+            settings=self._config.understanding.preferences,
+            also_protect=self._config.calibration.protect,
+        )
+        if found is not None:
+            intent["lowered"] = found
+            self.status.lowered += 0 if found.get("kept") else 1
+
     def _timeline(
         self,
         previous: dict[str, Any],
@@ -1379,13 +1415,15 @@ def verdict_record(policy: PolicyConfig, verdict: Verdict) -> dict[str, Any]:
             else {}
         ),
         # someone at one of the household's vehicles (ADR-0032): which, how the policy's
-        # rule read the person, and what the judge named when the rule replaced it
+        # rule read the person, and what the judge named when the rule replaced it; and
+        # whether the household wants this, by its examples (ADR-0033)
         **{
             key: value
             for key, value in (
                 ("household_vehicle", verdict.household_vehicle),
                 ("vehicle_rule", verdict.vehicle_rule),
                 ("named", verdict.named),
+                ("owner_wants", verdict.owner_wants),
             )
             if value is not None
         },

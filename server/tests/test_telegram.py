@@ -429,7 +429,7 @@ async def test_an_alert_is_its_text_first_then_the_best_frame_and_the_album_as_r
     assert "Тревога: критично" in text and "Дверь" in text and "незнакомец" in text
     assert "Человек открывает щиток." in text and "—" not in text
     buttons = [b["text"] for row in message["reply_markup"]["inline_keyboard"] for b in row]
-    assert buttons == ["👍 верно", "👎 ложная", "Не знаю"], "no face of a known person to name"
+    assert buttons == ["👍 полезно", "👎 не полезно"], "no face of a known person to name"
     photo = b.fake.last("sendPhoto")
     assert json.loads(photo.params["reply_parameters"])["message_id"] == 101
     assert photo.params["message_thread_id"] == str(ALERTS) and "file" in photo.files
@@ -659,17 +659,28 @@ async def test_a_test_alert_says_where_it_would_have_gone(tmp_path: Path) -> Non
 
 
 async def test_buttons_become_reviewed_labels_and_edit_the_alert(tmp_path: Path) -> None:
+    """👍 useful / 👎 not useful and one tap why (ADR-0033): each a rating on the event,
+    what it says about the verdict for `vidette eval alerts`, and a reviewed label."""
     b = await bot(tmp_path)
     event_id = await event(b, "20260115-101500")
     [row] = await alert(b, event_id)
 
     def keyboard() -> list[list[str]]:
-        markup = b.fake.last("editMessageText").params["reply_markup"]["inline_keyboard"]
-        return [[button["text"] for button in line] for line in markup]
+        markup = b.fake.last("editMessageText").params.get("reply_markup") or {}
+        return [[button["text"] for button in line] for line in markup.get("inline_keyboard", [])]
+
+    def text() -> str:
+        return str(b.fake.last("editMessageText").params["text"])
 
     def entry() -> dict[str, Any]:
         [found] = yaml.safe_load((b.root / "labels.yaml").read_text())["entries"]
         return dict(found)
+
+    async def stored() -> tuple[str | None, dict[str, Any], dict[str, Any]]:
+        found = await b.db.get_event(event_id)
+        message = await b.db.get_telegram_message(row.id)
+        assert found is not None and message is not None
+        return found.feedback, dict((found.intent or {}).get("review") or {}), message.data
 
     await b.service.handle_update(callback(b, row, "ok"))
     labels = yaml.safe_load((b.root / "labels.yaml").read_text())
@@ -677,40 +688,53 @@ async def test_buttons_become_reviewed_labels_and_edit_the_alert(tmp_path: Path)
     assert entry()["id"] == "20260115-101500" and entry()["status"] == "reviewed"
     assert entry()["scenario"] == "touching_equipment" and entry()["number"] == 1
     assert entry()["draft"]["by"].startswith("vlm-local fake-vlm (live)")
-    assert keyboard() == [["👍 верно"]], "one button says what was chosen"
-    assert b.fake.last("answerCallbackQuery").params["text"] == "Отмечено: 👍 верно"
-    feedback = await b.db.get_event(event_id)
-    assert feedback is not None and feedback.feedback == "up"
+    assert keyboard() == [["↩️ исправить"]], "one button left: correct"
+    assert "✅ Отмечено: полезно" in text(), "the rating is a line of the alert"
+    assert b.fake.last("answerCallbackQuery").params["text"] == "Отмечено: 👍 полезно"
+    feedback, review, data = await stored()
+    assert feedback == "up" and review["useful"] is True and review["answer"] == "right"
+    assert data["useful"] is True and data["answer"] == "right", "useful means right"
 
-    await b.service.handle_update(callback(b, row, "undo", update_id=2))
-    assert keyboard()[0] == ["👍 верно", "👎 ложная"], "tapping it brings the buttons back"
-    assert entry()["status"] == "draft" and "reason" not in entry(), "and takes the label back"
-    undone = await b.db.get_event(event_id)
-    assert undone is not None and undone.feedback is None
-    assert "review" not in (undone.intent or {})
+    await b.service.handle_update(callback(b, row, "fix", update_id=2))
+    assert keyboard() == [["👍 полезно", "👎 не полезно"], ["← Назад"]]
+    assert entry()["scenario"] == "touching_equipment", "the rating stands until a new one"
+    await b.service.handle_update(callback(b, row, "back", update_id=3))
+    assert keyboard() == [["↩️ исправить"]]
 
-    await b.service.handle_update(callback(b, row, "no", update_id=3))
-    assert entry()["scenario"] == "other" and entry()["status"] == "reviewed"
+    await b.service.handle_update(callback(b, row, "fix", update_id=4))
+    await b.service.handle_update(callback(b, row, "no", update_id=5))
     reasons = [text for line in keyboard() for text in line]
-    assert "Прошёл мимо" in reasons and reasons[-1] == "Без причины"
-    assert reasons[-2] == "Другое: напишу"
-    await b.service.handle_update(callback(b, row, "r:passing", update_id=4))
-    assert keyboard() == [["👎 прошёл мимо"]]
-    assert entry()["scenario"] == "passer_by" and entry()["reason"] == "passing"
-    reviewed = await b.db.get_event(event_id)
-    assert reviewed is not None and reviewed.feedback == "down"
-    assert (reviewed.intent or {})["review"]["reason"] == "passing"
+    assert reasons == [
+        "Ошибка", "Верно, но не нужно", "Свои", "Животное", "Прохожие", "Другое: напишу",
+        "Без причины",
+    ], "one quick follow-up, always in this order"  # fmt: skip
+    assert b.fake.last("answerCallbackQuery").params["text"] == "Почему не полезно? Один тап"
+    assert entry()["scenario"] == "unlabelled", "not useful, no reason yet: right or wrong unknown"
+    feedback, review, data = await stored()
+    assert feedback == "down" and review["useful"] is False and data["answer"] == "unsure"
 
-    await b.service.handle_update(callback(b, row, "r:unimportant", update_id=5))
-    assert entry()["scenario"] == "touching_equipment", "right, just not worth an alert"
+    await b.service.handle_update(callback(b, row, "r:unimportant", update_id=6))
+    assert keyboard() == [["↩️ исправить"]]
+    assert "✅ Отмечено: не полезно, не нужно" in text()
+    assert entry()["scenario"] == "touching_equipment", "right, just not needed"
     assert entry()["reason"] == "unimportant"
+    feedback, review, data = await stored()
+    assert feedback == "down" and data["answer"] == "right" and data["useful"] is False
 
-    await b.service.handle_update(callback(b, row, "r:other", update_id=6))
+    await b.service.handle_update(callback(b, row, "r:error", update_id=7))
+    assert entry()["scenario"] == "other" and entry()["reason"] == "error"
+    _feedback, review, data = await stored()
+    assert data["answer"] == "wrong" and review["reason"] == "error", "the description was wrong"
+
+    await b.service.handle_update(callback(b, row, "r:passing", update_id=8))
+    assert entry()["scenario"] == "passer_by" and entry()["reason"] == "passing"
+
+    await b.service.handle_update(callback(b, row, "r:other", update_id=9))
     question = b.fake.last("sendMessage")
     assert question.params["reply_markup"]["force_reply"] is True
     [(_chat, asked)] = list(b.service._prompts)
     reply = {
-        "update_id": 7,
+        "update_id": 10,
         "message": {
             "message_id": 999, "date": int(b.clock[0]), "chat": {"id": OWNER},
             "text": "соседи   паркуются", "reply_to_message": {"message_id": asked},
@@ -718,13 +742,31 @@ async def test_buttons_become_reviewed_labels_and_edit_the_alert(tmp_path: Path)
     }  # fmt: skip
     await b.service.handle_update(reply)
     assert entry()["reason"] == "other" and entry()["notes"] == "соседи паркуются"
-    assert keyboard() == [["👎 другое"]]
+    assert "✅ Отмечено: не полезно, другое" in text()
 
-    await b.service.handle_update(callback(b, row, "undo", update_id=8))
-    await b.service.handle_update(callback(b, row, "unk", update_id=9))
-    assert entry()["scenario"] == "unlabelled" and entry()["status"] == "reviewed"
-    assert "notes" not in entry(), "the earlier answer was taken back exactly"
-    assert keyboard() == [["🤷 не знаю"]]
+    await b.service.handle_update(callback(b, row, "fix", update_id=11))
+    await b.service.handle_update(callback(b, row, "ok", update_id=12))
+    assert entry()["scenario"] == "touching_equipment" and "notes" not in entry(), (
+        "the earlier answer was taken back exactly"
+    )
+    await b.db.close()
+
+
+async def test_an_answer_given_before_useful_keeps_its_button(tmp_path: Path) -> None:
+    """An alert rated 👎 "walked past" before ADR-0033 keeps its one button, which takes
+    the answer back; the full buttons that come back are the new ones."""
+    b = await bot(tmp_path)
+    event_id = await event(b, "20260115-101500")
+    [row] = await alert(b, event_id)
+    await b.db.update_telegram_message(row.id, data={**row.data, "answer": "wrong",
+                                                     "reason": "passing"})  # fmt: skip
+    await b.service._render(row.id)
+    markup = b.fake.last("editMessageText").params["reply_markup"]["inline_keyboard"]
+    assert [[x["text"] for x in line] for line in markup] == [["👎 прохожие"]]
+    assert "Отмечено" not in b.fake.last("editMessageText").params["text"]
+    await b.service.handle_update(callback(b, row, "undo"))
+    markup = b.fake.last("editMessageText").params["reply_markup"]["inline_keyboard"]
+    assert [x["text"] for x in markup[0]] == ["👍 полезно", "👎 не полезно"]
     await b.db.close()
 
 
@@ -772,7 +814,7 @@ async def test_this_is_one_of_us_confirms_the_face(tmp_path: Path) -> None:
 
     await b.service.handle_update(callback(b, row, "u:1", update_id=3))  # tap «👤 свой: Sam»
     markup = b.fake.last("editMessageText").params["reply_markup"]["inline_keyboard"]
-    assert markup[0][0]["text"] == "👍 верно", "taken back: the full buttons again"
+    assert markup[0][0]["text"] == "👍 полезно", "taken back: the full buttons again"
     assert store.view(store.require("sam")).confirmed == 0
     labels = yaml.safe_load((b.root / "labels.yaml").read_text())
     assert labels["entries"][0]["status"] == "draft"
@@ -861,14 +903,14 @@ async def test_status_and_the_digest(tmp_path: Path) -> None:
     await b.service.handle_update(callback(b, second, "ok", update_id=3))
     day = await b.service.day(OWNER)
     assert (day.alerts, day.wrong, day.right, day.unanswered) == (2, 1, 1, 0)
-    assert day.reasons["прошёл мимо"] == 1
+    assert day.reasons["прохожие"] == 1
 
     sent = len(b.fake.all("sendMessage"))
     assert await b.service.evening_digest(OWNER) is True, "something worth a look"
     evening = b.fake.last("sendMessage").params
     assert evening["message_thread_id"] == DIGEST and evening["disable_notification"] is True
     assert "Итог дня" in evening["text"]
-    assert "Ложные чаще всего: прошёл мимо (1)." in evening["text"]
+    assert "Не полезны чаще всего: прохожие (1)." in evening["text"]
     assert await b.service.evening_digest(OWNER) is False, "once a day, also after a restart"
     restarted = await bot(tmp_path)
     assert await restarted.service.evening_digest(OWNER) is False
