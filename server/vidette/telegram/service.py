@@ -746,7 +746,18 @@ class TelegramService:
                 cloud=self.cloud_name,
                 title=lambda label: self._scenario_title(policy, label),
             ),
+            vehicle=say.vehicle_line(
+                self.vehicle_name(verdict.get("household_vehicle")),
+                str(verdict.get("vehicle_rule") or "") or None,
+            ),
         )
+
+    def vehicle_name(self, vehicle_id: object) -> str | None:
+        """What the alert calls one of the household's vehicles (ADR-0032)."""
+        if not isinstance(vehicle_id, str):
+            return None
+        vehicles = self.config.understanding.household.vehicles
+        return next((v.name for v in vehicles if v.id == vehicle_id), None)
 
     @property
     def cloud_name(self) -> str:

@@ -27,7 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from vidette.core.config import OTHER_SCENARIO, VidetteConfig, VlmBackend
+from vidette.core.config import OTHER_SCENARIO, HouseholdVehicle, VidetteConfig, VlmBackend
 from vidette.ffmpeg import MediaToolError
 from vidette.people.references import (
     ReferenceFace,
@@ -35,10 +35,21 @@ from vidette.people.references import (
     reference_captions,
     references_for,
     references_text,
+    scene_text,
 )
-from vidette.people.report import people_line
+from vidette.people.report import PeopleReport, people_line
 from vidette.verdicts.base import Case, FrameSet, PolicyText, Verdict
 from vidette.verdicts.frames import frame_set, to_jpegs
+from vidette.verdicts.vehicles import ANSWER as VEHICLE_ANSWER
+from vidette.verdicts.vehicles import (
+    HouseholdVehicles,
+    VehicleReference,
+    apply_rule,
+    reference_text,
+    vehicle_answer,
+    vehicle_captions,
+    vehicles_text,
+)
 from vidette.vlm.client import VisionClient, VlmError
 
 logger = logging.getLogger(__name__)
@@ -147,9 +158,11 @@ def case_facts(
     return f"{facts}\n{hint}" if hint else facts
 
 
-def levels_schema(policy: PolicyText) -> dict[str, Any]:
+def levels_schema(policy: PolicyText, *, vehicles: bool = False) -> dict[str, Any]:
+    """The answer's schema for a policy with levels; `vehicles`: the household's vehicles
+    were listed, so the judge says which one a person is at (ADR-0032)."""
     scenarios = [sid for level in policy.levels for sid, _ in level.scenarios]
-    return {
+    schema: dict[str, Any] = {
         "type": "object",
         "properties": {
             "scenario": {"type": "string", "enum": [*scenarios, OTHER_SCENARIO, "unsure"]},
@@ -165,6 +178,10 @@ def levels_schema(policy: PolicyText) -> dict[str, Any]:
         ],
         "additionalProperties": False,
     }  # fmt: skip
+    if vehicles:
+        schema["properties"]["household_vehicle"] = {"type": "integer"}
+        schema["required"].insert(-1, "household_vehicle")
+    return schema
 
 
 def levels_block(policy: PolicyText) -> str:
@@ -212,14 +229,37 @@ def scene_captions(frames: int) -> list[str]:
 
 
 def layout(
-    clip: list[bytes], references: list[ReferenceFace]
+    clip: list[bytes],
+    references: list[ReferenceFace],
+    vehicles: list[VehicleReference] | None = None,
 ) -> tuple[list[bytes], list[str] | None]:
     """The images of a call and the caption before each: the clip's frames alone, or
-    the reference photos first, then the scene's frames, every picture labelled."""
-    if not references:
+    the reference photos first (the household's faces, then its vehicles, ADR-0032),
+    then the scene's frames, every picture labelled."""
+    vehicles = vehicles or []
+    if not references and not vehicles:
         return clip, None
-    images = [face.jpeg for face in references] + clip
-    return images, reference_captions(references) + scene_captions(len(clip))
+    total = len(references) + len(vehicles)
+    images = [face.jpeg for face in references] + [v.jpeg for v in vehicles] + clip
+    captions = (
+        (reference_captions(references, total=total) if references else [])
+        + vehicle_captions(vehicles, start=len(references) + 1, total=total)
+        + scene_captions(len(clip))
+    )
+    return images, captions
+
+
+def reference_block(
+    faces: list[ReferenceFace], vehicles: list[VehicleReference], frames: int
+) -> str:
+    """What the judge is told about the reference photos before the scene ("" for none)."""
+    if faces:
+        return references_text(
+            faces, frames, then=reference_text(vehicles, after_faces=True) if vehicles else ""
+        )
+    if vehicles:
+        return f"{reference_text(vehicles, after_faces=False)} {scene_text(frames)}"
+    return ""
 
 
 def _subject_numbers(value: object, count: int) -> list[int] | None:
@@ -258,6 +298,10 @@ class VlmJudge:
     # when it opted in (`understanding.vlm.cloud.share_identities`, ADR-0029); None: no
     # name and no face of anyone goes with the frames.
     identities: ReferenceFaces | None = None
+    # The household's own vehicles (ADR-0032): every judge hears their descriptions on
+    # their cameras; plates go to a local model, and with `identities` (the household
+    # shares with this cloud judge) plates and reference photos go too.
+    vehicles: HouseholdVehicles | None = None
 
     @property
     def name(self) -> str:
@@ -281,8 +325,11 @@ class VlmJudge:
             return Verdict(alert=False, abstained=True, rationale=f"no frames: {exc}")
         if not clip:
             return Verdict(alert=False, abstained=True, rationale="no frames to look at")
-        shared = self.identities is not None and endpoint.backend is not VlmBackend.local
+        local = endpoint.backend is VlmBackend.local
+        shared = self.identities is not None and not local
         references = self.identities.get() if self.identities is not None and shared else []
+        vehicles = self.vehicles.at(case.incident.camera) if self.vehicles is not None else []
+        photos = await self.vehicles.references(vehicles) if self.vehicles and shared else []
         facts = case_facts(
             case,
             len(clip),
@@ -291,14 +338,16 @@ class VlmJudge:
             timing=frames,
             share_names=shared,
         )
-        if references:  # before the scene, apart from it, every picture labelled
-            facts += "\n" + references_text(references, len(clip))
-        images, captions = layout(clip, references)
+        if vehicles:
+            facts += "\n" + vehicles_text(vehicles, plates=local or shared)
+        if references or photos:  # before the scene, apart from it, every picture labelled
+            facts += "\n" + reference_block(references, photos, len(clip))
+        images, captions = layout(clip, references, photos)
         sentence = "one sentence about what is visible"
         persons = (
             "persons (different people in the scene frames only, never the reference "
             "photos, 0 if none)"
-            if references
+            if references or photos
             else "persons (different people over all frames, 0 if none)"
         )
         if self.language:
@@ -312,9 +361,12 @@ class VlmJudge:
                 f"({sentence}), {persons}, "
                 "first_person_frame (first frame with a person, 0 if none), subject_frames "
                 "(frames that clearly show your scenario's person, animal or vehicle, clearest "
-                "first; [] if none), confidence (0 to 1)."
+                "first; [] if none), "
+                + (f"{VEHICLE_ANSWER}, " if vehicles else "")
+                + "confidence (0 to 1)."
             )
-            schema, schema_name = levels_schema(policy), "level_verdict"
+            schema = levels_schema(policy, vehicles=bool(vehicles))
+            schema_name = "level_verdict"
         else:
             text = prefix + (
                 f"{facts}\n\n"
@@ -344,7 +396,7 @@ class VlmJudge:
                     logger.info("%s: %s; retrying at %d px", self.name, exc, side)
                     try:
                         clip = await to_jpegs(frames.paths, max_side=side)
-                        images, captions = layout(clip, references)
+                        images, captions = layout(clip, references, photos)
                         continue
                     except (MediaToolError, OSError):
                         pass
@@ -368,7 +420,9 @@ class VlmJudge:
             "model": answer.model,
         }
         if policy.levels:
-            return self._level_verdict(answer.data, policy, measured, frames)
+            return self._level_verdict(
+                answer.data, policy, measured, frames, vehicles=vehicles, people=case.people
+            )
         decision = str(answer.data.get("decision", "")).lower()
         label = answer.data.get("label")
         description = answer.data.get("description")
@@ -388,10 +442,19 @@ class VlmJudge:
 
     @staticmethod
     def _level_verdict(
-        data: dict[str, Any], policy: PolicyText, measured: dict[str, Any], frames: FrameSet
+        data: dict[str, Any],
+        policy: PolicyText,
+        measured: dict[str, Any],
+        frames: FrameSet,
+        *,
+        vehicles: list[HouseholdVehicle] | None = None,
+        people: PeopleReport | None = None,
     ) -> Verdict:
         scenario = str(data.get("scenario", "")).strip().lower()
         description = data.get("description")
+        vehicle = vehicle_answer(data.get("household_vehicle"), vehicles or [])
+        if vehicle is not None:
+            measured = {**measured, "household_vehicle": vehicle}
         known = {sid for level in policy.levels for sid, _ in level.scenarios}
         if scenario not in known and scenario != OTHER_SCENARIO:
             said = "unsure" if scenario == "unsure" else f"unknown scenario '{scenario[:40]}'"
@@ -416,7 +479,7 @@ class VlmJudge:
                 ).strip("; ")[:400],
                 **measured,
             )
-        return Verdict(
+        verdict = Verdict(
             alert=level is not None and level.alerts,
             label=scenario,
             level=None if level is None else level.name,
@@ -429,20 +492,25 @@ class VlmJudge:
             rationale=str(description)[:400] if description else None,
             **measured,
         )
+        # someone at one of the household's vehicles: the policy's rule (ADR-0032)
+        return apply_rule(policy, verdict, people, shown=subject is None or bool(subject))
 
 
 def vlm_judge(config: VidetteConfig, backend: VlmBackend, client: VisionClient) -> VlmJudge:
     """The judge for `backend` as the service, `vidette telegram try` and `vidette eval
-    alerts` all build it: the config's frames and language, and for a cloud judge the
-    household's names and reference faces when it opted in (ADR-0029)."""
+    alerts` all build it: the config's frames and language, the household's vehicles
+    (ADR-0032), and for a cloud judge the household's names and reference faces when it
+    opted in (ADR-0029)."""
     vlm = config.understanding.vlm
     identities = None
     cloud = vlm.cloud
     if backend is VlmBackend.cloud and cloud is not None and cloud.share_identities:
         identities = references_for(config.people, cloud.reference_faces)
+    household = config.understanding.household
     return VlmJudge(
         client=client,
         frames_per_call=vlm.frames_per_call,
         language=vlm.language,
         identities=identities,
+        vehicles=HouseholdVehicles(household) if household.vehicles else None,
     )

@@ -45,6 +45,9 @@ class PolicyText:
     # how sure a judge must be before its alert counts (the policy's sensitivity); never
     # told to a model: two judges' opinions are weighed with it (vidette.verdicts.routed)
     min_confidence: float = 0.0
+    # the policy's household_vehicles rule (ADR-0032): (stranger, household) scenarios;
+    # never told to a model, applied to its answer (vidette.verdicts.vehicles)
+    vehicle_rule: tuple[str, str | None] | None = None
 
     def scenario_level(self, scenario: str | None) -> LevelText | None:
         return next(
@@ -65,12 +68,14 @@ def policy_text(policy: PolicyConfig) -> PolicyText:
         )
         for name, level in policy.levels.items()
     )
+    rule = policy.household_vehicles
     return PolicyText(
         policy.name,
         policy.description,
         policy.known_people,
         levels,
         min_confidence=policy.sensitivity.min_confidence,
+        vehicle_rule=None if rule is None else (rule.stranger, rule.household),
     )
 
 
@@ -172,6 +177,14 @@ class Verdict(BaseModel):
     route: str | None = None
     # With two judges (ADR-0027): what each said, the cloud's first; empty with one judge
     opinions: list[Opinion] = Field(default_factory=list)
+    # The household's own vehicles (ADR-0032): the id of the one the judge said a person
+    # touched, opened, leaned into, looked inside, sat on or hit; how the policy's
+    # household_vehicles rule read the person ("stranger": not recognised as enrolled,
+    # "household": everyone recognised); and the scenario the judge itself named when
+    # the rule replaced it (`label` is then the rule's)
+    household_vehicle: str | None = None
+    vehicle_rule: Literal["stranger", "household"] | None = None
+    named: str | None = None
 
     def opinion(self, judge: JudgeKind) -> Opinion | None:
         return next((o for o in self.opinions if o.judge == judge), None)

@@ -93,6 +93,13 @@ understanding:
   #       host: 192.0.2.20
   #       credentials_file: /config/front-door.env   # REOLINK_USER / REOLINK_PASS
   #       onboard_ai: false  # true: an animal-only clip is not judged, a person first
+  # household:             # the household's own vehicles (docs/configuration.md, ADR-0032)
+  #   vehicles:
+  #     - id: hatchback
+  #       description: white hatchback with a roof box   # what the judges are told
+  #       plate: null        # to a cloud judge only with share_identities
+  #       reference: /config/household/hatchback.jpg    # a photo of it, cut from a frame
+  #       cameras: [front_door]
 
 policies:
   # Plain language, judged by the VLM above (docs/vlm.md); measure a policy
@@ -115,6 +122,9 @@ policies:
     #     wake: unless_known
     #     scenarios:
     #       lingering_at_door: someone stays at the door with no visible errand
+    # household_vehicles:  # with understanding.household.vehicles: someone at them is
+    #   stranger: car_tampering  # this scenario unless the face check recognised them,
+    #   household: car_use       # this one when it did (docs/configuration.md)
 
 # calibration:             # 👍/👎 change who is woken (docs/calibration.md); on by default
 #   marks: 4               # 👎 for one step (no 👍 among them): a confidence bar, then digest

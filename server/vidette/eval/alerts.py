@@ -251,6 +251,7 @@ def fingerprint(config: VidetteConfig, *, judge: str) -> str:
         "triage": understanding.triage.model_dump(mode="json"),
         "windows": understanding.windows.model_dump(mode="json"),
         "camera_ai": understanding.camera_ai.model_dump(mode="json"),
+        "household": understanding.household.model_dump(mode="json"),
         "people": config.people.model_dump(mode="json", exclude={"identities"}),
         "code": _source_hash(),
     }
@@ -280,7 +281,10 @@ def _verdict_summary(row: EventRow) -> dict[str, Any] | None:
     if not verdicts:
         return None
     verdict = alerting_verdict(row.intent, row.policy)
-    keys = ("policy", "label", "level", "alert", "abstained", "confidence", "persons", "rationale")
+    keys = (
+        "policy", "label", "level", "alert", "abstained", "confidence", "persons", "rationale",
+        "household_vehicle", "vehicle_rule", "named",
+    )  # fmt: skip
     found = {k: verdict.get(k) for k in keys if k in verdict}
     plan = ((row.intent or {}).get("windows") or {}).get("plan")
     if all(isinstance(v.get("calls"), int) for v in verdicts):
@@ -748,6 +752,11 @@ def _line(alert: RatedAlert, by_id: Mapping[str, Replayed]) -> str:
             f" {verdict.get('label') or '-'}/{verdict.get('level') or '-'}"
             f" pre-filter {triage.get('class') or '-'}:{triage.get('reason') or '-'}"
             + (" known" if result.known_only else "")
+            + (
+                f" vehicle {verdict['household_vehicle']}:{verdict.get('vehicle_rule') or '-'}"
+                if verdict.get("household_vehicle")
+                else ""
+            )
             + (f" [{'; '.join(result.routes)}]" if result.routes else "")
         )
     truth = alert.truth + (f"({reasons})" if reasons else "")

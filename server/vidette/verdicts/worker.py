@@ -1378,6 +1378,17 @@ def verdict_record(policy: PolicyConfig, verdict: Verdict) -> dict[str, Any]:
             if verdict.opinions
             else {}
         ),
+        # someone at one of the household's vehicles (ADR-0032): which, how the policy's
+        # rule read the person, and what the judge named when the rule replaced it
+        **{
+            key: value
+            for key, value in (
+                ("household_vehicle", verdict.household_vehicle),
+                ("vehicle_rule", verdict.vehicle_rule),
+                ("named", verdict.named),
+            )
+            if value is not None
+        },
     }
 
 

@@ -168,6 +168,7 @@ class AlertFacts:
     late: float | None = None  # sent late: when it was due, and Telegram could not be reached
     incident: tuple[str, ...] = ()  # the other cameras' events linked to it (ADR-0022)
     opinions: str | None = None  # two judges' opinions in one line (ADR-0027)
+    vehicle: str | None = None  # "Our vehicle: …", someone at it (ADR-0032; vehicle_line())
 
 
 def alert_text(facts: AlertFacts, *, now: float) -> str:
@@ -185,6 +186,8 @@ def alert_text(facts: AlertFacts, *, now: float) -> str:
     lines.append(f"👤 {facts.who}")
     if facts.description:
         lines.append(f"💬 {escape(facts.description)}")
+    if facts.vehicle:
+        lines.append(f"🚗 {escape(facts.vehicle)}")
     if facts.opinions:
         lines.append(f"⚖️ {escape(facts.opinions)}")
     lines += [escape(line) for line in facts.incident]
@@ -200,6 +203,18 @@ def alert_text(facts: AlertFacts, *, now: float) -> str:
     if facts.mark:
         lines.append(facts.mark)
     return truncate("\n".join(lines))
+
+
+def vehicle_line(name: str | None, rule: str | None) -> str | None:
+    """The household's vehicle a person was at (ADR-0032), and how the policy's rule read
+    the person: "Our vehicle: grey hatchback · the person is not recognised as one of us"."""
+    if not name:
+        return None
+    if rule == "stranger":
+        return t("alert.vehicle_stranger", name=name)
+    if rule == "household":
+        return t("alert.vehicle_household", name=name)
+    return t("alert.vehicle", name=name)
 
 
 def incident_lines(

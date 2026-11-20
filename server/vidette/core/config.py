@@ -672,6 +672,59 @@ class JudgeRouteConfig(StrictModel):
         return self.mode != "local"
 
 
+MAX_VEHICLES = 6  # household vehicles in all; every one listed costs tokens on every call
+
+
+class HouseholdVehicle(StrictModel):
+    """One of the household's own vehicles (docs/configuration.md#household-vehicles,
+    ADR-0032). Both judges are told its description on the cameras in `cameras`; its
+    plate and reference photo go to a cloud judge only with `share_identities`."""
+
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]*$", max_length=32)  # never told to a model
+    description: str = Field(min_length=3, max_length=120)  # what the judge is told
+    title: str | None = Field(default=None, max_length=40)  # in alerts; default: description
+    plate: str | None = Field(default=None, max_length=16)
+    reference: Path | None = None  # a photo of it, cut from one of the cameras' frames
+    cameras: list[str] | Literal["all"] = "all"  # where it usually stands
+
+    @model_validator(mode="after")
+    def _check(self) -> HouseholdVehicle:
+        self.description = " ".join(self.description.split())
+        if self.plate is not None:
+            self.plate = " ".join(self.plate.split()) or None
+        if self.reference is not None:
+            self.reference = self.reference.expanduser()
+        if self.cameras != "all":
+            _check_camera_names(self.cameras, f"understanding.household.vehicles '{self.id}'")
+        return self
+
+    @property
+    def name(self) -> str:
+        """What a person reads in an alert."""
+        return self.title or self.description
+
+    def parks_at(self, camera: str) -> bool:
+        return self.cameras == "all" or camera in self.cameras
+
+
+class HouseholdConfig(StrictModel):
+    """What the household owns that the judges should know (ADR-0032): its vehicles."""
+
+    vehicles: list[HouseholdVehicle] = Field(default_factory=list, max_length=MAX_VEHICLES)
+
+    @model_validator(mode="after")
+    def _check(self) -> HouseholdConfig:
+        ids = [vehicle.id for vehicle in self.vehicles]
+        twice = sorted({i for i in ids if ids.count(i) > 1})
+        if twice:
+            raise ValueError(f"understanding.household.vehicles: id {twice} is used twice")
+        return self
+
+    def vehicles_at(self, camera: str) -> list[HouseholdVehicle]:
+        """The vehicles that usually stand in view of `camera`, in the config's order."""
+        return [vehicle for vehicle in self.vehicles if vehicle.parks_at(camera)]
+
+
 class UnderstandingConfig(StrictModel):
     vlm: VlmConfig = VlmConfig()
     judge: JudgeRouteConfig = Field(default_factory=JudgeRouteConfig)
@@ -679,6 +732,7 @@ class UnderstandingConfig(StrictModel):
     triage: TriageConfig = Field(default_factory=TriageConfig)
     windows: WindowsConfig = Field(default_factory=WindowsConfig)
     camera_ai: CameraAiConfig = Field(default_factory=CameraAiConfig)
+    household: HouseholdConfig = Field(default_factory=HouseholdConfig)
 
     @model_validator(mode="after")
     def _deep_backend(self) -> UnderstandingConfig:
@@ -767,6 +821,21 @@ class RecurrenceConfig(StrictModel):
         return _duration(self.cameras_within, "cameras_within")
 
 
+class VehicleRuleConfig(StrictModel):
+    """Someone at one of the household's vehicles (`understanding.household.vehicles`,
+    ADR-0032): when the judge says a person touched, opened, leaned into, looked inside,
+    sat on or hit one, the verdict's scenario follows who it was.
+
+    `stranger`: anyone the local face check did not recognise as someone enrolled (an
+    unreadable face, a familiar neighbour and a judge that saw more people than were
+    recognised included): a verdict below this scenario's level is raised to it.
+    `household`: everyone the judge counted was recognised as enrolled: a verdict that
+    named `stranger` is lowered to this one. Both are scenarios of this policy."""
+
+    stranger: str
+    household: str | None = None
+
+
 class PolicyConfig(StrictModel):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     description: str
@@ -782,6 +851,8 @@ class PolicyConfig(StrictModel):
     levels: dict[str, LevelConfig] = Field(default_factory=dict)
     # Repeated presence of the same unknown face raises the level (docs/people.md, ADR-0014)
     recurrence: RecurrenceConfig | None = None
+    # Someone at one of the household's vehicles: which scenario it is (ADR-0032)
+    household_vehicles: VehicleRuleConfig | None = None
 
     @model_validator(mode="after")
     def _check_recurrence(self) -> PolicyConfig:
@@ -791,6 +862,21 @@ class PolicyConfig(StrictModel):
                 f"policy '{self.name}': recurrence.raise_to '{self.recurrence.raise_to}' is not "
                 f"a level of this policy ({names})"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _check_vehicle_rule(self) -> PolicyConfig:
+        rule = self.household_vehicles
+        if rule is None:
+            return self
+        scenarios = [s for level in self.levels.values() for s in level.scenarios]
+        for key, scenario in (("stranger", rule.stranger), ("household", rule.household)):
+            if scenario is not None and scenario not in scenarios:
+                found = ", ".join(scenarios) or "none: add levels first"
+                raise ValueError(
+                    f"policy '{self.name}': household_vehicles.{key} '{scenario}' is not a "
+                    f"scenario of this policy ({found})"
+                )
         return self
 
     @model_validator(mode="after")
@@ -1640,7 +1726,52 @@ def designed_feature_warnings(config: VidetteConfig) -> list[str]:
             f"policies {recurring}: recurrence has no effect while people.enabled or "
             "people.track_unknown is false"
         )
+    warnings += _vehicle_warnings(config)
     return warnings
+
+
+def _vehicle_warnings(config: VidetteConfig) -> list[str]:
+    """What the household's vehicles change and send (ADR-0032), and when nothing."""
+    vehicles = config.understanding.household.vehicles
+    ruled = [p.name for p in config.policies if p.household_vehicles is not None]
+    found: list[str] = []
+    if ruled and not vehicles:
+        found.append(
+            f"policies {ruled}: household_vehicles has no effect while "
+            "understanding.household.vehicles is empty"
+        )
+    if not vehicles:
+        return found
+    if not ruled:
+        found.append(
+            "understanding.household.vehicles: the judges are told about them and say which "
+            "one a person is at, but no policy has household_vehicles, so no verdict changes"
+        )
+    elif not config.people.enabled and any(
+        p.household_vehicles and p.household_vehicles.household for p in config.policies
+    ):
+        found.append(
+            f"policies {ruled}: household_vehicles.household needs the face check "
+            "(people.enabled); without it everyone at a household vehicle is a stranger"
+        )
+    for vehicle in vehicles:
+        if vehicle.reference is not None and not vehicle.reference.is_file():
+            found.append(
+                f"understanding.household.vehicles '{vehicle.id}': reference "
+                f"{vehicle.reference} does not exist; no photo of it is sent"
+            )
+    cloud = config.understanding.vlm.cloud
+    if cloud is not None:
+        if cloud.share_identities:
+            photos = sum(1 for v in vehicles if v.reference is not None)
+            what = f"their descriptions, plates and {photos} reference photo(s)"
+        else:
+            what = "their descriptions (never a plate or a photo: share_identities is off)"
+        found.append(
+            f"understanding.household.vehicles: with every clip of their cameras the cloud "
+            f"judge judges, {cloud.vendor} is sent {what} (docs/cloud-judge.md)"
+        )
+    return found
 
 
 def _share_warnings(config: VidetteConfig) -> list[str]:
