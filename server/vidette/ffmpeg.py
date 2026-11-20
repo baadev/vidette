@@ -7,6 +7,15 @@ with an install hint when the binary is missing instead of failing obscurely.
 
 Every command is argument-vector only (no shell), reads nothing from stdin and has a
 timeout, so a broken file can never hang a tool.
+
+Reading a clip decodes it with the machine's video decoder when there is one
+(`hwaccel_name`: VideoToolbox on a Mac; `VIDETTE_HWACCEL` chooses another or `none`).
+On a test deployment's 4K H.265 clips this read key-frame thumbnails four times as fast
+and whole clips about twice as fast as the CPU did, and left the CPU to the detectors.
+A command that fails with it runs once more without it (`run_decode`); after a few
+failures in a row the decoder is not asked again until the process restarts. Several
+frames of one clip are extracted side by side (`EXTRACT_AT_ONCE`): each seek decodes
+from its key frame on its own, so they do not wait for each other.
 """
 
 from __future__ import annotations
@@ -14,12 +23,23 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import math
+import os
 import shutil
+import sys
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_TIMEOUT_S = 60.0
+HWACCEL_ENV = "VIDETTE_HWACCEL"  # auto (default), none, or an ffmpeg -hwaccel name
+HW_FAILURES_OFF = 3  # this many hardware-decoded runs failing in a row: software from then on
+EXTRACT_AT_ONCE = 4  # frames of one clip extracted side by side
+
 
 
 class MediaToolError(Exception):
@@ -54,6 +74,90 @@ async def run(
         await proc.wait()
         raise MediaToolError(f"{Path(args[0]).name} timed out after {timeout:.0f} s") from None
     return proc.returncode or 0, stdout, stderr.decode("utf-8", errors="replace")
+
+
+# --- hardware decoding ----------------------------------------------------------------------
+
+
+@dataclass
+class HwDecode:
+    """How hardware decoding went in this process (`run_decode`)."""
+
+    runs: int = 0  # commands run with the hardware decoder
+    fallbacks: int = 0  # of those, failed and run again on the CPU
+    failing: int = 0  # failures in a row
+    off: str | None = None  # why it is no longer asked (HW_FAILURES_OFF failures in a row)
+
+
+HW = HwDecode()
+
+
+def hwaccel_name() -> str | None:
+    """The hardware decoder clips are read with: `VIDETTE_HWACCEL` when set (`none` for
+    the CPU), else VideoToolbox on macOS, else None (the CPU)."""
+    value = os.environ.get(HWACCEL_ENV, "auto").strip().lower()
+    if value in ("", "auto"):
+        return "videotoolbox" if sys.platform == "darwin" else None
+    if value in ("none", "off", "no", "false", "0", "cpu", "software"):
+        return None
+    return value
+
+
+def decode_args() -> list[str]:
+    """`-hwaccel <name>` for an ffmpeg input that is a video, or nothing (the CPU decodes):
+    no decoder configured, or it failed `HW_FAILURES_OFF` times in a row."""
+    name = hwaccel_name()
+    return [] if name is None or HW.off is not None else ["-hwaccel", name]
+
+
+async def run_decode(
+    build: Callable[[list[str]], list[str]], *, timeout: float = DEFAULT_TIMEOUT_S
+) -> tuple[int, bytes, str]:
+    """`run` for a command that decodes a video: `build(decode_args())` first, and when
+    that fails with a hardware decoder, `build([])` once more on the CPU. Files written
+    by the failed run are overwritten (every command here writes with -y)."""
+    hw = decode_args()
+    rc, stdout, stderr = await run(build(hw), timeout=timeout)
+    if not hw:
+        return rc, stdout, stderr
+    HW.runs += 1
+    if rc == 0:
+        HW.failing = 0
+        return rc, stdout, stderr
+    HW.fallbacks += 1
+    HW.failing += 1
+    why = stderr.strip()[-160:]
+    if HW.failing >= HW_FAILURES_OFF and HW.off is None:
+        HW.off = why or f"exit code {rc}"
+        logger.warning(
+            "hardware decoding (%s) failed %d times in a row; clips are decoded on the CPU "
+            "until the next start: %s", hw[-1], HW.failing, HW.off,
+        )  # fmt: skip
+    else:
+        logger.info("hardware decoding (%s) failed, decoding on the CPU: %s", hw[-1], why)
+    return await run(build([]), timeout=timeout)
+
+
+async def at_once[T](
+    jobs: Sequence[Callable[[], Awaitable[T]]], limit: int = EXTRACT_AT_ONCE
+) -> list[T | BaseException]:
+    """Run `jobs` with at most `limit` at a time; results (or the exception each raised)
+    in the order of `jobs`. Every job runs to its end: none is left behind half done."""
+    gate = asyncio.Semaphore(max(1, limit))
+
+    async def one(job: Callable[[], Awaitable[T]]) -> T:
+        async with gate:
+            return await job()
+
+    return list(await asyncio.gather(*(one(job) for job in jobs), return_exceptions=True))
+
+
+def first_error[T](results: Sequence[T | BaseException]) -> list[T]:
+    """The results of `at_once`, or the first exception any job raised, raised."""
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    return [r for r in results if not isinstance(r, BaseException)]
 
 
 @dataclass(frozen=True)
@@ -213,10 +317,11 @@ async def extract_frame(
     steps.append(scale_filter(max_side))
     filters = ",".join(steps)
     no_autorotate = [] if turn is None else ["-noautorotate"]
-    rc, _, stderr = await run(
-        [
-            binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-            *no_autorotate, "-ss", f"{max(0.0, at_s):.3f}", "-i", str(video),
+    ffmpeg = binary("ffmpeg")
+    rc, _, stderr = await run_decode(
+        lambda hw: [
+            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            *hw, *no_autorotate, "-ss", f"{max(0.0, at_s):.3f}", "-i", str(video),
             "-frames:v", "1", "-vf", filters, "-q:v", "3", str(out),
         ],
         timeout=30,
@@ -229,13 +334,14 @@ async def extract_frame(
 async def extract_frames(
     video: Path, times: list[float], out_dir: Path, *, max_side: int = 1280, rotation: int = 0
 ) -> list[Path]:
-    """Numbered JPEGs (1.jpg, 2.jpg, …) at the given instants."""
-    return [
-        await extract_frame(
-            video, at, out_dir / f"{index}.jpg", max_side=max_side, rotation=rotation
-        )
+    """Numbered JPEGs (1.jpg, 2.jpg, …) at the given instants, `EXTRACT_AT_ONCE` at a
+    time; MediaToolError (the first one) when any of them could not be extracted."""
+    jobs = [
+        partial(extract_frame, video, at, out_dir / f"{index}.jpg", max_side=max_side,
+                rotation=rotation)
         for index, at in enumerate(times, start=1)
-    ]
+    ]  # fmt: skip
+    return first_error(await at_once(jobs))
 
 
 async def sample_frames(
@@ -248,10 +354,11 @@ async def sample_frames(
         return []
     rate = min(fps, max_frames / info.duration_s)
     out_dir.mkdir(parents=True, exist_ok=True)
-    rc, _, stderr = await run(
-        [
-            binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-            "-i", str(video), "-vf", f"fps={rate:.4f},{scale_filter(max_side)}",
+    ffmpeg = binary("ffmpeg")
+    rc, _, stderr = await run_decode(
+        lambda hw: [
+            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            *hw, "-i", str(video), "-vf", f"fps={rate:.4f},{scale_filter(max_side)}",
             "-frames:v", str(max_frames), "-q:v", "2", str(out_dir / "%03d.jpg"),
         ],
         timeout=120,
