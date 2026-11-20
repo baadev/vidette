@@ -167,11 +167,17 @@ Every request counts against the day's budget, including failed ones (providers 
 them).
 
 A server with a small context per request rejects the call before the model sees it
-(`HTTP 400 … exceeds the available context size`); the judge then tries once more with the
-frames 20 % smaller, and abstains if that fails too. Every first attempt that fails costs a
-call and leaves the judge with the smaller frames, so fit the first one. Where the tokens
-go, measured on a llama-server with 2048 tokens per slot and a Qwen3 vision model (about
-32 × 32 px per image token, four frames):
+(`HTTP 400 … exceeds the available context size`), or, when the prompt fits but leaves
+too little room, answers until the slot is full and the JSON is cut off. The local judge
+keeps room for the answer
+([ADR-0036](architecture/adr/0036-a-candidate-waits-for-nothing-it-does-not-need.md)):
+the server counts every prompt, and from the last one counted on the same camera the
+judge picks the largest frames (from `max_image_side` down to 384 px) that leave 220
+tokens free; below that it leaves out the other cameras' hint and the household's
+examples, never a rule. A refusal or a cut-off answer teaches it the slot's size and is
+asked once more at the size that fits (20 % smaller when nothing was measured yet), then
+it abstains. Where the tokens go, measured on a llama-server with 2048 tokens per slot
+and a Qwen3 vision model (about 32 × 32 px per image token, four frames):
 
 | Part | Tokens |
 |---|---|
@@ -183,7 +189,8 @@ go, measured on a llama-server with 2048 tokens per slot and a Qwen3 vision mode
 
 Keep the policy's words short (each scenario said once; the judge reads the whole list on
 every call), then lower `max_image_side` until the first attempt fits with room for the
-answer (about 100 tokens). Fewer `frames_per_call` is the last resort: it removes moments,
+answer (100 to 220 tokens: a description in Russian takes about twice what one in
+English does). Fewer `frames_per_call` is the last resort: it removes moments,
 not pixels. Command-line tools keep their count in `~/.local/state/vidette/vlm-usage.json`; the
 server keeps its own in its database.
 

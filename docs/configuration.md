@@ -590,6 +590,7 @@ camera is announced the first time an event for it arrives.
 |---|---|---|
 | `VIDETTE_CONFIG` | `/config/vidette.yaml` | config file path (missing file: starts with defaults and a warning) |
 | `VIDETTE_WEB_DIST` | `/app/web-dist` | built web app directory |
+| `VIDETTE_HWACCEL` | `auto` | the video decoder clips are read with (`ffmpeg -hwaccel`): `auto` is VideoToolbox on macOS and the CPU elsewhere; `none` for the CPU, or an ffmpeg name such as `vaapi`. A command that fails with it runs again on the CPU; three failures in a row turn it off until the next start ([ADR-0036](architecture/adr/0036-a-candidate-waits-for-nothing-it-does-not-need.md)) |
 
 `vidette serve --env-file PATH` (repeatable) reads `KEY=VALUE` lines before the config
 is loaded, for `${VAR}`s such as a bot token: plain assignments, not shell (`;` and `$`

@@ -43,3 +43,4 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0032](0032-the-household-s-own-vehicles.md) | The household's own vehicles: the judges know them, and a policy rule says who may touch them | accepted, amends 0029 and 0030 |
 | [0033](0033-useful-or-not-and-what-it-teaches.md) | Useful or not, and what it teaches: examples for the judges, a digest at most, rules on a tap | accepted, amends 0013 and 0020 |
 | [0034](0034-one-person-one-identity-per-clip.md) | One person, one identity per clip: faces follow the person's track, and a face too small to recognise again starts no identity | accepted, amends 0012, 0013, 0014 and 0016 |
+| [0036](0036-a-candidate-waits-for-nothing-it-does-not-need.md) | A candidate waits for nothing it does not need: two lanes, the video decoder, room in the local slot | accepted, amends 0021, 0022 and 0027 |

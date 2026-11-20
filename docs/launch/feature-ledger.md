@@ -607,6 +607,7 @@ the product; they are not selling points.
 
 | What | Since | Why silent |
 |---|---|---|
+| A person's clip never waits behind the local model; clips read by the video decoder; room for the local model's answer ([ADR-0036](../architecture/adr/0036-a-candidate-waits-for-nothing-it-does-not-need.md)) | 2026-11-21 | Speed is table stakes: every NVR answers in seconds. Worth a number in the README's status block once a week of live timelines measures it, not a feature. |
 | Cameras added from the web app, camera health, the setup checklist | 2026-11-20 | Table stakes: every recorder adds cameras in its UI (Frigate 0.17+ has a camera wizard). The quickstart points to it as usage. |
 | Camera tags for clips (`devices:`, picture quality) | 2026-11-20 | Dataset hygiene for `vidette eval`. |
 | Pruning: a new clip beats an old one nobody needs | 2026-11-20 | A fix: a full folder should never stop a camera. |

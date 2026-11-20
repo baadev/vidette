@@ -440,8 +440,12 @@ Every event keeps when each stage happened (`intent.timeline`, epoch seconds): t
 camera woke (`requested`, the recording session opened) or the motion gate opened
 (`motion`), the `first_frame`, `person_seen` (the first frame the judge saw a person in),
 the early window written and picked up, the clip `closed` and `picked_up`, the judge
-queued, started and finished (`early_` ones for the early window), and the alert's
-`sent_at` with its message. `/status` shows it for the last alert:
+queued, the pre-filter's look (`prefilter_started`, `prefilter_finished`), the judge
+started, `judge_prepared` (frames, face check and windows ready), `judge_answered` (the
+model's verdicts in) and finished (`early_` ones for the early window, each with its own
+queue time), and the alert's `sent_at` with its message
+([ADR-0036](architecture/adr/0036-a-candidate-waits-for-nothing-it-does-not-need.md)).
+`/status` shows it for the last alert:
 
 ```
 ⏱ Where the time went

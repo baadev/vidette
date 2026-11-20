@@ -505,6 +505,23 @@ released; no images published from it; the last release is v0.1.3.
 - `server/uv.lock`; CI installs from it (`--locked`).
 
 ### Changed
+- **A candidate's verdict waits for nothing it does not need**
+  ([ADR-0036](docs/architecture/adr/0036-a-candidate-waits-for-nothing-it-does-not-need.md)).
+  On a test deployment the cloud's verdict on a clip with a person came 67 s (median) and
+  190 s (90th percentile) after the motion started, 20 and 118 s of it waiting for one
+  judge loop that also ran the local model's 40 to 60 s calls on other clips. With two
+  judges the worker now has two lanes: candidates never wait behind a local verdict; one
+  event is never judged in both; the face check takes one clip at a time, the cloud
+  lane's first; a long clip's windows go to a cloud model side by side, decided in the
+  same order. Clips are decoded by the machine's video decoder (VideoToolbox on macOS,
+  `VIDETTE_HWACCEL` for another or `none`; a failure runs again on the CPU), frames are
+  extracted four at a time, and the judge reuses what the pre-filter read of the clip.
+  Replayed on eight 4K H.265 and 1080p clips: the pre-filter's look 6.1 → 2.9 s, the
+  judge's frames 2.7 → 0.5 s, the face check 7.0 → 3.7 s, a 34-s clip's person track
+  10.7 → 7.2 s (medians). Simulated on ten hours of the deployment's arrivals: 32 s
+  (median) and 74 s (90th percentile), of which 19 and 39 s are the clip still recording;
+  early windows 37 → 22 s. The timeline adds `prefilter_started`/`_finished`,
+  `judge_prepared` and `judge_answered`; an early window keeps its own queue time.
 - The buttons under an alert ask "useful / not useful" instead of "right / false
   alarm", and "not sure" is gone; the reasons under 👎 are six, in a fixed order (the
   older ones still read). The digest counts useful and not useful ratings. The web app's
@@ -594,6 +611,12 @@ released; no images published from it; the last release is v0.1.3.
   Setup pages. Dependencies `numpy` and `onnxruntime`.
 
 ### Fixed
+- **The local model's answers were cut off for lack of room** (ADR-0036): its 2048-token
+  slot holds the prompt and the answer, prompts of 1817 to 1943 tokens left too little
+  for a description in Russian, and 8 % of its answers ended mid-JSON as abstentions
+  after 35 s each. The judge now measures (the server counts every prompt) and sends the
+  largest frames that leave 220 tokens free, the optional text left out before a rule
+  ever is; a refusal or a cut-off answer is asked once more at the size that fits.
 - A long clip's person track had the wrong times past 150 frames (a clip over 150 s):
   `person_track` now spaces them as the frames were taken.
 - A test of the preferences memory failed at night (it used the wall clock).
