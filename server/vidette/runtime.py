@@ -40,6 +40,7 @@ from typing import Any
 
 from vidette.auth.service import AuthService
 from vidette.calibration.service import Calibrator
+from vidette.cameraai.watcher import CameraAiWatcher
 from vidette.clipfolder import ClipFolderSource
 from vidette.core.config import VidetteConfig, VlmBackend, load_config
 from vidette.core.events import InProcessEventBus
@@ -159,6 +160,10 @@ class AppRuntime:
                 detector=self.triage.detector if self.triage is not None else None,
                 work_dir=config.storage.media_dir, model=self._incident_model,
             )  # fmt: skip
+        # the cameras' own detectors as evidence (ADR-0024): asked only when configured
+        self.camera_ai: CameraAiWatcher | None = None
+        if config.understanding.camera_ai.cameras:
+            self.camera_ai = CameraAiWatcher(config.understanding.camera_ai, emit=self.emit)
         self.verdicts = VerdictWorker(
             config,
             self.bus,
@@ -173,6 +178,7 @@ class AppRuntime:
             triage=self.triage,
             slot_idle=self._slot_idle,
             incidents=self.incidents,
+            camera_ai=self.camera_ai,
         )
         self.telegram: TelegramService | None = None
         telegram = config.notifications.telegram
@@ -414,6 +420,8 @@ class AppRuntime:
         self.notifier.start()  # sync: spawns one consumer task per notification rule
         self.mqtt.start()  # sync too; no-op unless integrations.mqtt.enabled
         self.intake.start()  # incidents → event rows, state observed
+        if self.camera_ai is not None:
+            self.camera_ai.start()  # the cameras' own detectors, asked every second
         if self.incidents is not None:
             self.incidents.start()  # alerts → incident mode and links (ADR-0022)
         self.verdicts.start()  # closed incidents → confirmed / dismissed (VLM judge)
@@ -438,6 +446,8 @@ class AppRuntime:
                 await merge
         if self.deep is not None:
             stops.append(("deep analysis", self.deep.stop))
+        if self.camera_ai is not None:
+            stops.append(("camera AI", self.camera_ai.stop))
         if self.clip_folders is not None:
             stops.append(("clip folders", self.clip_folders.stop))
         if self.frigate_source is not None:

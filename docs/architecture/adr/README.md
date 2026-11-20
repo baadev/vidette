@@ -32,3 +32,4 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0021](0021-pre-filter-before-the-judge.md) | A pre-filter before the live judge: a local detector decides what waits for the model | accepted, amends 0019; amended by 0022 |
 | [0022](0022-incidents-across-cameras.md) | Incidents across cameras: nothing woken is dropped, long clips are judged around the person, an alert names the other cameras | accepted, amends 0011, 0013, 0014, 0017 and 0021; amended by 0023 |
 | [0023](0023-same-person-by-look-needs-a-person-and-a-second-opinion.md) | "Probably the same person" by clothes needs two sure people, a plausible gap and the model's yes | accepted, amends 0022 |
+| [0024](0024-camera-onboard-ai-as-evidence.md) | A camera's own detector is evidence for the pre-filter, never a verdict | accepted, amends 0021 |

@@ -236,6 +236,7 @@ def fingerprint(config: VidetteConfig, *, judge: str) -> str:
         "vlm": understanding.vlm.model_dump(mode="json"),
         "triage": understanding.triage.model_dump(mode="json"),
         "windows": understanding.windows.model_dump(mode="json"),
+        "camera_ai": understanding.camera_ai.model_dump(mode="json"),
         "people": config.people.model_dump(mode="json", exclude={"identities"}),
         "code": _source_hash(),
     }
@@ -267,7 +268,11 @@ def _verdict_summary(row: EventRow) -> dict[str, Any] | None:
     verdict = alerting_verdict(row.intent, row.policy)
     keys = ("policy", "label", "level", "alert", "abstained", "confidence", "persons", "rationale")
     found = {k: verdict.get(k) for k in keys if k in verdict}
-    found["calls"] = sum(int(v.get("vlm_calls") or 0) for v in verdicts)
+    plan = ((row.intent or {}).get("windows") or {}).get("plan")
+    if isinstance(plan, list) and plan:
+        found["calls"] = len(plan)  # one call per window judged
+    else:
+        found["calls"] = sum(1 for v in verdicts if v.get("model") or v.get("latency_s"))
     return found
 
 
@@ -351,16 +356,20 @@ class Replayer:
                 return backend
 
             at = (incident.ended_at or incident.started_at) + 1.0
+            stored_ai = (row.intent or {}).get("camera_ai")
             worker = VerdictWorker(
                 self._config, bus, db, emit=_no_emit, backend=resolver,
                 judges=self._shared_judge, media_dir=folder / "media",
                 clock=lambda: at, people=self._people,
                 triage=self._triager(row.started_at),
+                camera_ai=_StoredCameraAi(
+                    self._config, stored_ai if isinstance(stored_ai, dict) else None
+                ),
             )  # fmt: skip
             started = time.monotonic()
-            if worker.has_triage:
-                await worker.triage(incident)
-            await worker.handle(incident)
+            klass = await worker.triage(incident) if worker.has_triage else None
+            if klass is None or klass.value != "skip":  # `later`: as if the slot were idle
+                await worker.handle(incident)
             seconds = time.monotonic() - started
             replayed = await db.get_event_by_source(incident.source, incident.source_id)
         finally:
@@ -395,6 +404,28 @@ class Replayer:
             calls=int(verdict.get("calls") or 0) if verdict else 0,
             seconds=round(seconds, 1),
         )
+
+
+class _StoredCameraAi:
+    """The camera's own detector as the service recorded it on the event: a replay
+    cannot ask a camera about the past. Applied as the config says (`onboard_ai`)."""
+
+    def __init__(self, config: VidetteConfig, record: dict[str, Any] | None) -> None:
+        self._settings = config.understanding.camera_ai
+        self._record = record
+
+    def uses(self, camera: str) -> bool:
+        found = self._settings.cameras.get(camera)
+        return found is not None and found.onboard_ai
+
+    @property
+    def animal_max_person(self) -> float:
+        return self._settings.animal_max_person
+
+    async def evidence(
+        self, camera: str, started_at: float, ended_at: float | None
+    ) -> dict[str, Any] | None:
+        return self._record
 
 
 ReplayOne = Callable[[RatedAlert], Awaitable[Replayed]]
@@ -582,7 +613,7 @@ def render(
     lines += [
         "",
         "not replayed: early windows, calibration, quiet hours, the recurrence rule, "
-        "other cameras' context",
+        "other cameras' context; a pre-filter `later` clip is judged as if the slot were idle",
     ]
     return "\n".join(lines) + "\n"
 

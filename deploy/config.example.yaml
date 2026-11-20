@@ -59,6 +59,12 @@ understanding:
   # triage:                # a local detector first: people judged now, empty clips
   #   enabled: true        # skipped (docs/prefilter.md); `vidette triage models` once
   #   vehicles: now        # now | later
+  # camera_ai:             # the cameras' own detectors as evidence (docs/camera-ai.md)
+  #   cameras:
+  #     front_door:
+  #       host: 192.0.2.20
+  #       credentials_file: /config/front-door.env   # REOLINK_USER / REOLINK_PASS
+  #       onboard_ai: false  # true: an animal-only clip is not judged, a person first
 
 policies:
   # Plain language, judged by the VLM above (docs/vlm.md); measure a policy

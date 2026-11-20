@@ -477,11 +477,70 @@ class WindowsConfig(StrictModel):
         return _duration(getattr(self, key), key)
 
 
+class CameraAiCamera(StrictModel):
+    """One camera whose own detector Vidette asks (docs/camera-ai.md). Listed, it is asked
+    and what it said is kept on its events; `onboard_ai: true` also lets it change what
+    is judged (ADR-0024). Credentials come from a KEY=VALUE file, never from here."""
+
+    kind: Literal["reolink"] = "reolink"
+    host: str  # the camera's address on the LAN
+    port: int | None = Field(default=None, ge=1, le=65535)
+    https: bool = True
+    verify_tls: bool = False  # cameras ship self-signed certificates
+    channel: int = Field(default=0, ge=0)
+    credentials_file: Path  # chmod 600, with the two keys below
+    username_key: str = "REOLINK_USER"
+    password_key: str = "REOLINK_PASS"
+    onboard_ai: bool = False  # true: its detector changes what is judged; false: only kept
+
+    @model_validator(mode="after")
+    def _check(self) -> CameraAiCamera:
+        if not self.host or "/" in self.host or "@" in self.host:
+            raise ValueError("camera_ai host: an address or name only (no scheme, no user)")
+        self.credentials_file = self.credentials_file.expanduser()
+        return self
+
+
+class CameraAiConfig(StrictModel):
+    """The cameras' own detectors as evidence (docs/camera-ai.md, ADR-0024)."""
+
+    cameras: dict[str, CameraAiCamera] = Field(default_factory=dict)
+    poll_every: str = "1s"  # how often each camera is asked
+    keep: str = "15m"  # how much of its answers is kept for clips that arrive late
+    pad: str = "3s"  # answers this long before and after a clip count for it
+    # A clip the camera saw only an animal in is not judged when the pre-filter's best
+    # person score stays below this (with onboard_ai: true)
+    animal_max_person: float = Field(default=0.35, ge=0.05, le=0.95)
+
+    @model_validator(mode="after")
+    def _check(self) -> CameraAiConfig:
+        _check_camera_names(list(self.cameras), "understanding.camera_ai.cameras")
+        if _duration(self.poll_every, "understanding.camera_ai.poll_every") < 0.2:
+            raise ValueError("understanding.camera_ai.poll_every must be at least 0.2s")
+        if _duration(self.keep, "understanding.camera_ai.keep") < 60:
+            raise ValueError("understanding.camera_ai.keep must be at least 1m")
+        _duration(self.pad, "understanding.camera_ai.pad")
+        return self
+
+    @property
+    def poll_every_s(self) -> float:
+        return _duration(self.poll_every, "poll_every")
+
+    @property
+    def keep_s(self) -> float:
+        return _duration(self.keep, "keep")
+
+    @property
+    def pad_s(self) -> float:
+        return _duration(self.pad, "pad")
+
+
 class UnderstandingConfig(StrictModel):
     vlm: VlmConfig = VlmConfig()
     deep: DeepConfig = Field(default_factory=DeepConfig)
     triage: TriageConfig = Field(default_factory=TriageConfig)
     windows: WindowsConfig = Field(default_factory=WindowsConfig)
+    camera_ai: CameraAiConfig = Field(default_factory=CameraAiConfig)
 
     @model_validator(mode="after")
     def _deep_backend(self) -> UnderstandingConfig:

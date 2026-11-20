@@ -11,6 +11,13 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **The cameras' own detectors as evidence** ([docs/camera-ai.md](docs/camera-ai.md),
+  [ADR-0024](docs/architecture/adr/0024-camera-onboard-ai-as-evidence.md)): cameras listed
+  under `understanding.camera_ai.cameras` (Reolink HTTP API for now; credentials from a
+  file) are asked every second what their onboard detector sees, and each clip keeps
+  what it said (`intent.camera_ai`). With `onboard_ai: true` (off by default) the
+  pre-filter judges first a clip in which the camera saw a person, and does not judge one
+  in which it saw only an animal while its own detector found nobody.
 - **`vidette eval alerts`** ([docs/eval.md](docs/eval.md#replaying-the-alerts-the-household-rated)):
   the alerts the household rated in Telegram become a set (`~/vidette-data/eval-alerts`,
   no chat ids), each clip is replayed through today's pipeline (pre-filter, windows, face

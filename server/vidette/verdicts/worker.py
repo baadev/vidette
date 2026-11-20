@@ -76,6 +76,7 @@ from typing import Any, Protocol
 from pydantic import ValidationError
 
 from vidette.calibration.service import Calibrator
+from vidette.cameraai.evidence import camera_rule
 from vidette.core.config import PolicyConfig, Sensitivity, VidetteConfig, VlmBackend, Wake
 from vidette.core.events import EventState, InProcessEventBus, Subscription
 from vidette.core.incidents import Incident
@@ -126,6 +127,19 @@ class IncidentHint(Protocol):
     def active(self, at: float | None = None) -> IncidentMode | None: ...
 
     def context(self, camera: str, at: float) -> str | None: ...
+
+
+class CameraAiHint(Protocol):
+    """The cameras' own detectors (vidette.cameraai.watcher.CameraAiWatcher)."""
+
+    def uses(self, camera: str) -> bool: ...
+
+    @property
+    def animal_max_person(self) -> float: ...
+
+    async def evidence(
+        self, camera: str, started_at: float, ended_at: float | None
+    ) -> dict[str, Any] | None: ...
 
 
 class FrameSource(Protocol):
@@ -189,7 +203,9 @@ class VerdictWorker:
         slot_idle: SlotIdle | None = None,
         incidents: IncidentHint | None = None,
         alert_clip_wait_s: float = ALERT_CLIP_WAIT_S,
+        camera_ai: CameraAiHint | None = None,
     ) -> None:
+        self._camera_ai = camera_ai
         self._triage = triage
         self._alert_clip_wait_s = alert_clip_wait_s
         # the whole clips of alerts sent from their first seconds, not delivered yet
@@ -468,6 +484,21 @@ class VerdictWorker:
                     {"class": klass.value, "why": f"early window: {previous.get('why')}",
                      "reason": "early_" + str(previous.get("reason") or "now")}
                 )  # fmt: skip
+        camera_ai = await self._camera_evidence(incident)
+        if camera_ai is not None:
+            intent["camera_ai"] = camera_ai
+            hint = self._camera_ai
+            rule = None
+            if hint is not None and hint.uses(incident.camera):
+                rule = camera_rule(
+                    camera_ai, decision.facts.person, animal_max_person=hint.animal_max_person
+                )
+            if rule is not None and rule.klass != klass.value:
+                # the camera's own detector (ADR-0024): a person it saw is judged first;
+                # an animal and nobody, by both detectors, is not judged
+                record["camera"] = {"class": klass.value, "why": record.get("why")}
+                klass = TriageClass(rule.klass)
+                record.update({"class": klass.value, "why": rule.why, "reason": rule.reason})
         summary = None
         if klass is TriageClass.skip and not incident.partial and not intent.get("verdicts"):
             summary = f"not judged: {decision.why}"
@@ -491,6 +522,19 @@ class VerdictWorker:
             klass.value, record["why"], observation.seconds,
         )  # fmt: skip
         return klass
+
+    async def _camera_evidence(self, incident: Incident) -> dict[str, Any] | None:
+        """What the camera's own detector said during the clip; None without one. Never
+        in the way of a verdict."""
+        if self._camera_ai is None:
+            return None
+        try:
+            return await self._camera_ai.evidence(
+                incident.camera, incident.started_at, incident.ended_at
+            )
+        except Exception as exc:
+            logger.info("camera AI evidence for %s: %s", incident.camera, exc)
+            return None
 
     async def _sent_early(self, incident: Incident) -> bool:
         """Whether this whole clip belongs to an alert already sent from its first
@@ -715,6 +759,10 @@ class VerdictWorker:
             intent["people"] = previous["people"]
         if windowed is not None:
             intent["windows"] = windowed
+        if self._triage is None:  # with the pre-filter, it kept the evidence already
+            camera_ai = await self._camera_evidence(incident)
+            if camera_ai is not None:
+                intent["camera_ai"] = camera_ai
         if chosen is not None:
             intent["frames"] = [{"path": str(path), "t": at} for path, at in chosen.timed()]
             if chosen.health is not None:
@@ -975,7 +1023,9 @@ class VerdictWorker:
         triage = stored.get("triage")
         if triage is not None:
             intent["triage"] = triage
-        for key in ("incident", "review"):  # written meanwhile by the incident and the bot
+        # written meanwhile by the incident and the bot; the camera's detector by the
+        # pre-filter
+        for key in ("incident", "review", "camera_ai"):
             if key in stored and key not in intent:
                 intent[key] = stored[key]
         return intent
