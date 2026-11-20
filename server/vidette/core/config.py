@@ -289,6 +289,11 @@ class CloudVlmConfig(StrictModel):
     effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
     max_retries: int = Field(default=2, ge=0, le=5)
     prices: VlmPrices = VlmPrices()
+    # Opt-in (docs/cloud-judge.md, ADR-0029): the judge is told the names of the people
+    # enrolled in people.dir and shown up to `reference_faces` of their reference face
+    # crops each (6 in all) with every clip it judges. Off: no name, no face ever goes.
+    share_identities: bool = False
+    reference_faces: int = Field(default=2, ge=0, le=2)
 
     @model_validator(mode="after")
     def _check(self) -> CloudVlmConfig:
@@ -1460,6 +1465,7 @@ def designed_feature_warnings(config: VidetteConfig) -> list[str]:
             )
         if vlm.cloud.api == "anthropic":
             warnings += _anthropic_warnings(vlm.cloud)
+        warnings += _share_warnings(config)
     route = config.understanding.judge
     if route.two_judges and vlm.cloud is not None:
         both = (
@@ -1469,9 +1475,9 @@ def designed_feature_warnings(config: VidetteConfig) -> list[str]:
         )
         warnings.append(
             f"understanding.judge.mode: {route.mode} sends the frames of clips with "
-            f"{', '.join(route.candidates)} to {vlm.cloud.vendor}; {both}; names of known "
-            f"people never go; when the two disagree, {_DECIDES_SAYS[route.decides]} "
-            "(docs/cloud-judge.md)"
+            f"{', '.join(route.candidates)} to {vlm.cloud.vendor}; {both}; "
+            + ("" if vlm.cloud.share_identities else "names of known people never go; ")
+            + f"when the two disagree, {_DECIDES_SAYS[route.decides]} (docs/cloud-judge.md)"
         )
         if not config.understanding.triage.enabled:
             warnings.append(
@@ -1552,6 +1558,30 @@ def designed_feature_warnings(config: VidetteConfig) -> list[str]:
             "people.track_unknown is false"
         )
     return warnings
+
+
+def _share_warnings(config: VidetteConfig) -> list[str]:
+    """What the opt-in `share_identities` sends (ADR-0029), and when it has nothing to."""
+    cloud = config.understanding.vlm.cloud
+    if cloud is None or not cloud.share_identities:
+        return []
+    faces = (
+        f"up to {cloud.reference_faces} reference face crop(s) of each (6 in all)"
+        if cloud.reference_faces
+        else "no face crop (reference_faces: 0)"
+    )
+    found = [
+        f"understanding.vlm.cloud.share_identities: with every clip the cloud judge judges, "
+        f"{cloud.vendor} is sent the names of the people enrolled in {config.people.dir} "
+        f"and {faces}; never a stranger's identity, an embedding or a whole photo "
+        "(docs/cloud-judge.md)"
+    ]
+    if not config.people.enabled:
+        found.append(
+            "understanding.vlm.cloud.share_identities: people.enabled is false, so there "
+            "is nobody to share and the cloud judge hears no name"
+        )
+    return found
 
 
 def _anthropic_warnings(cloud: CloudVlmConfig) -> list[str]:

@@ -76,6 +76,7 @@ _DECIDING = (
     "triage/detector.py",
     "telegram/routing.py",
     "people/check.py",
+    "people/references.py",
     "cameraai/evidence.py",
 )
 

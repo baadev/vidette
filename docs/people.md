@@ -244,7 +244,8 @@ pass; alone it proves no intent.
 ```
 
 A cloud judge hears the same counts and camera names, never a crop, an embedding or a
-name you gave. A policy's `recurrence` rule raises a verdict that named a scenario of a
+name you gave (also with `share_identities`, which shares only the household's own names
+and enrolled crops: [cloud-judge.md](cloud-judge.md#when-the-household-shares-its-own-identities-opt-in)). A policy's `recurrence` rule raises a verdict that named a scenario of a
 lower level (a `passer_by` at a `never` level, say) to `raise_to` when the same identity
 was seen `sightings` times within `within`, or on `cameras` cameras within
 `cameras_within`. An identity you marked suspicious raises on any sighting; familiar and
@@ -390,3 +391,8 @@ and angle match much better than selfies).
   goes.
 - Pointing cameras at public space and recognizing faces is regulated in many places;
   enroll only people who agreed, and check local rules.
+- Known people stay on your machine unless you turn on
+  `understanding.vlm.cloud.share_identities` (off by default, ADR-0029): then the cloud
+  judge is told the enrolled people's names and shown up to 2 of their enrolled face
+  crops each with every clip it judges
+  ([what leaves the house](cloud-judge.md#when-the-household-shares-its-own-identities-opt-in)).

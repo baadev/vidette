@@ -73,6 +73,8 @@ understanding:
     #   max_calls_per_day: 3000
     #   max_usd_per_day: 2.00                 # a hard stop; then the local model judges
     #   prices: {usd_per_mtok_in: 0, usd_per_mtok_out: 0}   # yours, from the price page
+    #   share_identities: false  # opt-in: enrolled names + up to 2 face crops each to the
+    #   reference_faces: 2       # judge (6 in all); docs/cloud-judge.md, ADR-0029
   # judge:                 # keep the local model, send only clips with a person to the
   #   mode: cloud          # cloud one (needs triage), or `compare`: both judge them;
   #   decides: either      # either | cloud | local: who wins a disagreement

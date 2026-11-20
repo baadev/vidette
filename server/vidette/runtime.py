@@ -71,7 +71,7 @@ from vidette.telegram.service import TelegramService
 from vidette.triage.service import Triager
 from vidette.verdicts.base import Judge
 from vidette.verdicts.routed import RoutedJudge, routed
-from vidette.verdicts.vlm import VlmJudge
+from vidette.verdicts.vlm import vlm_judge
 from vidette.verdicts.worker import VerdictWorker
 from vidette.vlm.budget import KeyedLedger, MetaLedger
 from vidette.vlm.client import VisionClient
@@ -358,8 +358,7 @@ class AppRuntime:
         endpoint = endpoint_for(self.config, backend)
         client = make_client(endpoint, ledger=self.vlm_ledger, gate=self.gate_for(endpoint))
         self._vlm_clients.append(client)
-        vlm = self.config.understanding.vlm
-        return VlmJudge(client=client, frames_per_call=vlm.frames_per_call, language=vlm.language)
+        return vlm_judge(self.config, backend, client)
 
     def _make_deep(self) -> DeepWorker:
         """Deep analysis (ADR-0019) on the judge's own endpoint, its calls counted apart."""

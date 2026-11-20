@@ -123,6 +123,36 @@ its own version, the Python version, the operating system and the CPU architectu
 request. What Anthropic keeps and for how long is set by its terms for API customers: read
 them before you turn this on.
 
+### When the household shares its own identities (opt-in)
+
+`understanding.vlm.cloud.share_identities: true` ([ADR-0029](architecture/adr/0029-cloud-judge-may-know-the-household.md),
+off by default) is for a household that wants the judge to tell its own people from
+strangers when the cameras are too far for the local face check to read a face. With it
+on, each call of the cloud judge (not deep analysis, the assistant or the "same person"
+check) also carries:
+
+- the names of the people the face check recognized in the clip ("recognized Sam (0.62)"
+  instead of "1 person the household enrolled as known");
+- after the clip's frames, the names of the people enrolled in `people.dir` and
+  `reference_faces` (default 2, at most 2) of their reference face crops each, at most 6
+  in all: the aligned 112 × 112 JPEG crops cut from the photos you enrolled, the largest
+  face first, one of everyone before anyone's second; and one line telling the judge
+  which images are whose and that its frame numbers count the clip's frames only.
+
+| | Off (default) | `share_identities: true` |
+|---|---|---|
+| the clip's frames, at most `frames_per_call` | sent | sent |
+| names of the household (enrolled people) | never | sent |
+| reference face crops of the household | never | up to 2 each, 6 in all |
+| crops confirmed from footage, whole photos, embeddings | never | never |
+| anything of a stranger: an identity's name, crop or embedding | never | never |
+| the database, chat ids, a video | never | never |
+
+Six crops add about 100 to 150 image tokens a call. `reference_faces: 0` shares the names
+the face check found and no face. `vidette validate` says what goes when it is on.
+Faces are biometric data: enroll only people who agreed, and check whether your country
+asks more of you before you send them to a vendor.
+
 ## What it costs
 
 Estimates, not bills: token counts worked out from the frames and prompts of a test
