@@ -31,8 +31,9 @@ do not resurrect it on this line. See [ROADMAP.md](ROADMAP.md) for what exists.
    suspicion or policy (opt-in exceptions: ADR-0022's clothing colours, only for
    "probably the same person" next to an alert, never stored, never a reason to alert;
    ADR-0029's `share_identities`, the enrolled household's names and a few reference
-   crops to the cloud judge, off by default), and uncertain matches never suppress. Do
-   not add "just a version check" HTTP calls.
+   crops to the cloud judge, off by default, and with it ADR-0032's plates and photos of
+   the household's own vehicles), and uncertain matches never suppress. Do not add "just
+   a version check" HTTP calls.
 5. **Security defaults do not weaken.** No default credentials, auth on by default, webhooks
    signed, secrets never logged, config files never contain bootstrap passwords. See
    [docs/architecture/security-model.md](docs/architecture/security-model.md).

@@ -188,6 +188,8 @@ understanding:
     window: 20s                   # one window covers at most this much of their presence
     max_windows: 3                # windows around the person (1 to 6); the usual frames too
     track_every: 1s               # the detector looks at a frame this often
+  household:                      # what the household owns: below, ADR-0032
+    vehicles: []                  # its own vehicles, at most 6
 ```
 
 The v0.1 keys `provider` and `send` are rejected with a pointer here. `vidette validate`
@@ -202,6 +204,36 @@ and `escalate` are rejected with their replacement (`cloud_for: candidates` → 
 cloud`, `escalate: true` → `decides: cloud`).
 `cloud.share_identities` (off by default, ADR-0029) is the one way names and faces reach a
 cloud judge: [what leaves the house](cloud-judge.md#what-leaves-the-house).
+
+### Household vehicles
+
+The household's own vehicles, so the judges can tell them from the other cars in view
+([ADR-0032](architecture/adr/0032-the-household-s-own-vehicles.md)). Keep this in your own
+config file: plates and photos are yours, not the repository's.
+
+```yaml
+understanding:
+  household:
+    vehicles:
+      - id: hatchback             # [a-z0-9_], unique; never told to a model
+        description: white hatchback with a roof box   # what the judges are told
+        title: white hatchback    # in alerts; default: the description
+        plate: null               # optional; to a cloud judge only with share_identities
+        reference: ~/vidette-data/household/vehicles/hatchback.jpg  # optional photo of it
+        cameras: [front_door]     # where it usually stands; default all
+```
+
+On a clip from one of its `cameras`, both judges are told the vehicles that stand there,
+numbered ("Household vehicles …: 1: white hatchback with a roof box"), and a policy with
+levels gets one more answer field, `household_vehicle`: the number of the vehicle a person
+touches, opens, leans into, looks inside, sits on or hits (also when parking), 0 for none.
+The verdict keeps the vehicle's `id`. A plate is told to a local model; a cloud judge hears
+it, and sees the `reference` photos (shrunk to 384 px, after the household's face crops in
+the labelled block before the scene), only with `cloud.share_identities`
+([what leaves the house](cloud-judge.md#the-households-vehicles)). Cut the photo from a
+frame of the camera that sees the vehicle; a missing or unreadable one is left out and
+`vidette validate` says so. Nothing changes until a policy says what an interaction means
+(`household_vehicles`, [below](#someone-at-the-households-vehicles)).
 
 ## `policies`
 
@@ -270,6 +302,30 @@ A policy with levels may raise a verdict when the same unknown face keeps coming
 
 Only a verdict that named a scenario of a lower level is raised; `other`, an abstention
 and anything at or above `raise_to` stay as the judge said.
+
+### Someone at the household's vehicles
+
+With [household vehicles](#household-vehicles) listed, a policy with levels can say what it
+means when the judge names one of them
+([ADR-0032](architecture/adr/0032-the-household-s-own-vehicles.md)):
+
+```yaml
+    household_vehicles:
+      stranger: car_tampering     # anyone the face check did not recognise as enrolled
+      household: car_use          # everyone recognised (optional)
+```
+
+The person is the household only when the local face check recognised everyone the judge
+counted as someone enrolled and saw no other face; a face too small to read, a familiar
+neighbour or a second, unrecognised person make it a stranger (an uncertain match never
+silences an alert). A stranger's verdict below the `stranger` scenario's level is raised to
+it, if the judge pointed at a frame that shows it; the household's verdict that named
+`stranger` is lowered to `household`. Anything else the policy alerts on (a car hit while
+parking, say) still counts whoever does it, and a verdict without a household vehicle is
+left as the judge said. The alert says which vehicle and how the person was read ("🚗 Our
+vehicle: white hatchback · the person is not recognised as one of us"). Both are scenarios
+of this policy; `vidette validate` warns when the rule has no vehicles to work on, and when
+`household` is set while `people.enabled` is false (then nobody is recognised).
 
 ## `calibration`
 

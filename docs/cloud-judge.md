@@ -115,11 +115,13 @@ same words and frames the local judge would get:
 - the local face check's line without names: "1 person the household enrolled as known",
   how many faces matched nobody, how many frames had no clear face, and the anonymous
   identities' counts ([people.md](people.md)); during incident mode, one line naming the
-  camera and the scenario of the alert minutes before.
+  camera and the scenario of the alert minutes before;
+- on the cameras where they stand, the descriptions of the household's own vehicles
+  ([below](#the-households-vehicles)), without their plates.
 
 Never: a name of a known or familiar person, a reference photo, a face crop or embedding,
-a video, the database, a chat id, or the frames of a clip that is neither a candidate nor
-a local alert. A test (`tests/test_cloud_judge.py`) pins the names, the reference photo and
+a vehicle's plate or photo, a video, the database, a chat id, or the frames of a clip that
+is neither a candidate nor a local alert. A test (`tests/test_cloud_judge.py`) pins the names, the reference photo and
 the frames (only the clip's, at most `frames_per_call`); a dry run of the rated alerts sent
 no enrolled name in any of its 50 requests. Anthropic's SDK adds, as it does for everyone,
 its own version, the Python version, the operating system and the CPU architecture to each
@@ -154,12 +156,31 @@ check) also carries:
 | reference face crops of the household | never | up to 2 each, 6 in all |
 | crops confirmed from footage, whole photos, embeddings | never | never |
 | anything of a stranger: an identity's name, crop or embedding | never | never |
+| the household's vehicles: descriptions, on their cameras | sent | sent |
+| the household's vehicles: plates and reference photos | never | sent |
 | the database, chat ids, a video | never | never |
 
 Six crops add about 100 to 150 image tokens a call. `reference_faces: 0` shares the names
 the face check found and no face. `vidette validate` says what goes when it is on.
 Faces are biometric data: enroll only people who agreed, and check whether your country
 asks more of you before you send them to a vendor.
+
+### The household's vehicles
+
+With `understanding.household.vehicles` listed ([configuration](configuration.md#household-vehicles),
+[ADR-0032](architecture/adr/0032-the-household-s-own-vehicles.md)), every judge hears, on a
+clip from a camera where they stand, one line with their descriptions, numbered, and says
+in `household_vehicle` which one a person is at. A cloud judge hears the plates only with
+`share_identities`, and only then sees each vehicle's `reference` photo: shrunk to 384 px,
+after the household's face crops in the same labelled block before the scene, each after a
+line such as "Reference photo 4 of 5: household vehicle 1, white hatchback with a roof box
+(taken earlier, not in the scene)". With no face to share, the vehicles' photos stand
+alone. A photo is about 150 to 200 image tokens a call on those cameras. A local model
+hears the plates and never gets the photos (its slot has no room for them).
+
+Who was at the vehicle is never the cloud judge's call: a policy's `household_vehicles`
+rule reads the local face check, and an unreadable face is never assumed to be one of the
+household ([configuration](configuration.md#someone-at-the-households-vehicles)).
 
 ## What it costs
 

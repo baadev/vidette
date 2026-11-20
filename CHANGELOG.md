@@ -11,6 +11,21 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **The household's own vehicles** ([docs/configuration.md](docs/configuration.md#household-vehicles),
+  [ADR-0032](docs/architecture/adr/0032-the-household-s-own-vehicles.md)):
+  `understanding.household.vehicles` lists them (a description in the judge's words, an
+  optional title, plate and reference photo, the cameras where each stands). On those
+  cameras both judges are told them in one numbered line and answer `household_vehicle`:
+  which one a person touches, opens, leans into, looks inside, sits on or hits. A policy's
+  `household_vehicles: {stranger, household}` turns that into a scenario by who it was:
+  anyone the local face check did not recognise as enrolled (an unreadable face included)
+  is raised to `stranger`, the recognised household is lowered to `household`; other cars
+  stay as before. The alert says "🚗 Our vehicle: … · the person is not recognised as one of
+  us"; the verdict keeps the vehicle, how the rule read the person and what the judge
+  named. A plate goes to a local model; plates and the reference photos (384 px, after the
+  household's faces in the labelled block before the scene) go to a cloud judge only with
+  `share_identities`. `vidette validate` says what goes and when the rule has nothing to
+  work on; `vidette eval alerts` replays it.
 - **Labelling one clip at a time in the bot** ([docs/label.md](docs/label.md#in-telegram-one-clip-at-a-time)):
   `/label` (or `/разметка`) sends the drafts waiting for review one message each: a
   video of at most 15 s around the moment (H.264, short side at most 720 px, no sound,
