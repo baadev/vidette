@@ -539,12 +539,13 @@ def render_side_by_side(
         right = sum(1 for t, f in sure if f == (t == "right"))
         lines.append(f"  the {judge} judge alone was right about {right} of {len(sure)}")
     disagree = [
-        a for a, p in scored if p.get("cloud") is not None and p.get("cloud") != p.get("local")
-    ]
+        (a, p)
+        for a, p in scored
+        if p.get("cloud") is not None and p.get("cloud") != p.get("local")
+    ]  # pairs, never a dict keyed by alert: an alert holds a dict and cannot be a key
     if disagree:
         lines.append("  where they disagreed:")
-        for alert in disagree:
-            p = dict(scored)[alert]
+        for alert, p in disagree:
             when = time.strftime("%d.%m %H:%M", time.localtime(alert.at))
             said = ", ".join(f"{j} {'alert' if p.get(j) else 'quiet'}" for j in ("cloud", "local"))
             lines.append(f"    {when} {alert.camera:<11} {alert.event_id} {alert.truth:<8} {said}")

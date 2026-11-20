@@ -37,6 +37,7 @@ from vidette.eval.alerts import (
     build_set,
     read_set,
     render,
+    render_side_by_side,
     render_usefulness,
     score,
     would_wake,
@@ -634,3 +635,21 @@ def test_eval_routing_applies_digest_only_rules(tmp_path: Path) -> None:
     assert would_wake(config, critical) == (True, "alert")
     assert isinstance(RatedAlert.from_json({"event_id": "x", "camera": "c", "at": 1.0,
                                             "truth": "right"}).useful, bool)  # fmt: skip
+
+
+def test_opinions_side_by_side_lists_disagreements_and_scores_usefulness() -> None:
+    """`--opinions` on alerts that carry the camera's own detector (a dict): it used to
+    crash when the two judges disagreed (an alert was used as a dict key)."""
+    alerts = [
+        RatedAlert("e1", "street", NOON, None, "right", camera_ai={"people": True},
+                   useful=True),
+        RatedAlert("e2", "street", NOON + 60, None, "right", reasons=("unimportant",),
+                   camera_ai={"people": False}, useful=False),
+    ]  # fmt: skip
+    pairs: list[tuple[RatedAlert, dict[str, bool | None] | None]] = [
+        (alerts[0], {"cloud": True, "local": False}),
+        (alerts[1], {"cloud": True, "local": True}),
+    ]
+    text = "\n".join(render_side_by_side(pairs, source="test"))
+    assert "where they disagreed:" in text and "e1" in text.split("where they disagreed:")[1]
+    assert "by usefulness: who decides" in text
