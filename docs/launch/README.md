@@ -7,6 +7,7 @@
 
 | File | For |
 |---|---|
+| [feature-ledger.md](feature-ledger.md) | What to lead with: every user-facing feature, how rare it is, who asked for it, its tier |
 | [show-hn.md](show-hn.md) | Hacker News, "Show HN" |
 | [reddit-selfhosted.md](reddit-selfhosted.md) | r/selfhosted |
 | [reddit-homeassistant.md](reddit-homeassistant.md) | r/homeassistant |
@@ -15,6 +16,11 @@
 
 ## Rules for every text
 
+- **Lead with the headline tier of the [feature ledger](feature-ledger.md)**, in its
+  order: alerts you can answer, answers that change what wakes you within a floor, the
+  meter, the cloud only where it pays. `list` features go in the body; `silent` ones
+  (cameras in the web app, the setup checklist, fixes) stay out. Plain-language rules
+  are what Vidette is, not what makes it rare: say so before a commenter does.
 - **Honest status first.** v0.2 is a development line with no published images, running
   on one test deployment. Say so in the first screen of every post.
 - **No number without its source.** The only accuracy figures that exist are in
@@ -42,6 +48,8 @@ Repository:
 - [ ] The three screenshots under `docs/assets/screens/` exist, come from a staged setup
       with synthetic cameras, and show no real address, name or picture
 - [ ] README status block and feature table match [ROADMAP.md](../../ROADMAP.md)
+- [ ] The [feature ledger](feature-ledger.md) was reviewed less than a month ago, and its
+      headline entries were re-checked against the other projects that week
 - [ ] Decide what the posts link to: the `v0.2` branch as it is, or a tagged v0.2.0 with
       images ([draft notes](../releases/v0.2.0.md)). If there is no release, every post
       says "run it from a checkout"
@@ -67,11 +75,16 @@ Posting:
 - [ ] The maintainer is free for the next several hours after each post
 - [ ] Known weak points have honest answers ready: accuracy is not measured at scale;
       a shared local model is slow; face recognition on small faces often fails; there
-      is no mobile app, only Telegram and the web app
+      is no mobile app, only Telegram and the web app; a cloud judge, when turned on,
+      sends frames of the clips with a person to a vendor and costs money (estimate in
+      [cloud-judge.md](../cloud-judge.md#what-it-costs)); Agent DVR and Frigate already
+      cover parts of what we lead with (the ledger says which)
 
 ## After launch
 
 - Turn every repeated question into a docs fix or an FAQ entry.
+- When a commenter names a project that already does a headline feature, check it and
+  update the ledger's entry and tier the same day.
 - Camera reports go through the
   [camera compatibility form](https://github.com/baadev/vidette/issues/new/choose).
 - Do not edit a post to hide a mistake; add a correction.

@@ -86,7 +86,7 @@ numbers with the set's size, and nothing better than them.
 | First published numbers: `vidette eval` on the real set, VLM judge vs the baselines | 🚧 first numbers on a test deployment's reviewed set, 32 clips with 3 positives ([docs/eval.md](docs/eval.md#first-numbers-on-a-test-deployment)); too few positives for a recall figure |
 | Release v0.2.0 with its own images (v0.1.x images untouched) | 📐 |
 
-## Product polish *(branch `product-polish`, not merged)*
+## Product polish *(built on `product-polish`, merged into `v0.2` on 2026-11-20)*
 
 The plan and its order: [docs/product-plan.md](docs/product-plan.md).
 

@@ -1,8 +1,15 @@
 # Cameras in the web app
 
-> 🚧 New on the `product-polish` line. Tested against a fake RTSP camera and run end to end
-> on a synthetic one (find, test, save, record, events, health); not yet run on a real
-> camera, and not available in the Docker image, which ships without ffmpeg.
+> 🚧 Merged into `v0.2` on 2026-11-20 (it was built on the `product-polish` line). Tested
+> against a fake RTSP camera and run end to end on a synthetic one (find, test, save,
+> record, events, health); not yet run on a real camera, and not available in the Docker
+> image, which ships without ffmpeg.
+
+| Cameras and their health | Adding a camera | First-run checklist |
+|---|---|---|
+| <img src="assets/screens/cameras.png" width="270" alt="The Cameras page: each camera with its status, last clip and any problem in plain language"> | <img src="assets/screens/add-camera.png" width="270" alt="Adding a camera: cameras found on the network, login, a test snapshot and a name"> | <img src="assets/screens/setup.png" width="270" alt="The setup checklist shown on first run"> |
+
+<sub>Taken from a staged setup with synthetic cameras.</sub>
 
 A camera that has no recorder of its own (no Frigate in front of it) can be added from the
 **Cameras** page instead of a terminal: Vidette finds it on the home network, checks the

@@ -5,7 +5,7 @@ runs Frigate already, so lead with that.
 
 ## Title
 
-`A layer on top of Frigate: write alert rules in plain language, a local vision model decides which review items notify (open source, early)`
+`A layer on top of Frigate that decides which review items wake you, learns from your 👍/👎 within limits, and measures itself (open source, early)`
 
 ## Body
 
@@ -13,9 +13,27 @@ I am the author. If you run Frigate with Home Assistant, you probably have the s
 notification problem I had: detection is accurate, and the phone still buzzes for the
 courier and for every person who walks past.
 
-Vidette is an attempt at the layer above detection. It keeps Frigate doing what it is
-good at and adds one decision: does this review item deserve an alert, under a rule I
-wrote in my own words?
+Frigate 0.17+ can already describe a review item and give it a threat level, and the
+description shows in its notification. Deciding who gets woken by it is left to you: a pull request
+to filter notifications by threat level was closed in October, with the maintainer
+suggesting doing that outside Frigate, in HA or over MQTT, for now
+([PR 24804](https://github.com/blakeblackshear/frigate/pull/24804)). Vidette is one such
+outside layer. It keeps Frigate doing what it is good at and adds one decision, with its
+own judge: does this review item deserve an alert, under a rule I wrote in my own words?
+
+**What is different from a GenAI blueprint**
+
+- **Your answers count.** Every alert in the built-in Telegram bot has 👍 / 👎, and a 👎
+  asks why. Repeated 👎 on one scenario of one camera make it a step quieter (first it
+  needs the judge to be sure, then it goes to an evening digest), said in one line with
+  an Undo; scenarios at your critical level never go quiet.
+- **It measures itself.** `vidette eval --judge frigate-genai` runs Frigate's own summary
+  as a baseline next to the policy judge on your labelled clips, so you can see whether
+  the extra layer earns its place. `vidette eval alerts` replays the alerts you rated
+  through new settings before you switch them on.
+- **Local first.** The judge is a model on your network (Ollama, llama.cpp, vLLM). A
+  cloud model is opt-in, only for clips with a person, with the local model as the
+  fallback and a daily cap that asks you in Telegram before spending more.
 
 **How it fits**
 
@@ -25,8 +43,6 @@ wrote in my own words?
 - You write a policy with levels. Example: *critical*, someone tries a door, window or
   gate (always wake); *elevated*, a person who stops at the house and stays (quiet when
   everyone is known); *none*, passers-by (digest only).
-- A vision-language model on your network (Ollama, llama.cpp, vLLM) names one scenario
-  per incident. Only confirmed events notify.
 
 **Getting it into Home Assistant**
 
@@ -36,12 +52,7 @@ wrote in my own words?
 - A dedicated Home Assistant sensor is designed, not built. An add-on is being explored,
   not promised.
 - The richest alert today is the built-in Telegram bot: frames that show the subject,
-  the clip, what the judge saw, and 👍 / 👎 buttons that feed back into the policy.
-
-**Frigate's GenAI summaries.** Frigate 0.17+ can describe a review item and rate it.
-Vidette does not compete with that; it scores it. `vidette eval --judge frigate-genai`
-runs Frigate's own summary as a baseline next to the policy judge on your labelled
-clips, so you can see whether the extra layer earns its place in your setup.
+  the clip, what the judge saw, and the answer buttons.
 
 **Honest status.** A development line, no published images, run from a checkout. The
 Frigate path is tested on fixtures built from Frigate's documented payloads; the test
@@ -52,8 +63,8 @@ the first numbers are from 32 reviewed clips with 3 positives, and they are in t
 with their intervals.
 
 **Privacy.** The judge is a local model, or a cloud one only if you opt in. No
-telemetry, no account. Face
-recognition is opt-in, local, and only for people who agreed to be enrolled.
+telemetry, no account. Face recognition is opt-in, local, and only for people who agreed
+to be enrolled.
 
 Repo and docs: https://github.com/baadev/vidette
 Frigate setup: https://github.com/baadev/vidette/blob/v0.2/docs/frigate.md
@@ -64,5 +75,8 @@ parse. That is the most useful report right now.
 ## Notes for the poster
 
 - Do not claim an add-on or HACS integration exists.
+- Do not suggest Vidette reads Frigate's threat level: it judges the review item itself.
+- Re-check PR 24804 and Frigate's latest release notes on the day: if Frigate now routes
+  notifications by threat level, rewrite the second paragraph.
 - If a Frigate maintainer comments, the standing offer in the roadmap applies: the
   policy layer could go upstream if it fits there.

@@ -5,7 +5,7 @@ Disclose that you are the author in the first line.
 
 ## Title
 
-`Vidette: write your camera alert rules in plain language, a local vision model judges each clip (open source, early)`
+`Vidette: camera alerts you can answer in Telegram, your answers tune what wakes you, and it measures its own accuracy (open source, early)`
 
 ## Body
 
@@ -17,29 +17,37 @@ decides which incidents become an alert. You write a policy in plain language ("
 when someone tries to get in; ignore passers-by, couriers, cats and headlights"), a
 vision-language model on your own machine judges each incident against it, and the alert
 arrives in Telegram with the frames that show the subject, the clip and a sentence on
-what happened.
+what happened. Judging clips with a vision model is not new any more (Frigate's GenAI
+summaries, LLM Vision); the parts below are why I built this.
+
+**What you get**
+
+- **Alerts you can answer.** 👍 / 👎 under every alert; a 👎 asks why. Every answer is
+  stored as a labelled clip, and one tap takes it back.
+- **Answers that change what wakes you, within a floor.** Repeated 👎 on one scenario of
+  one camera make it a step quieter, said in one line with an Undo; one 👍 brings it
+  back; scenarios you marked critical never go quiet.
+- **It measures itself.** `vidette eval`: precision, recall and false alarms per day on
+  your own labelled clips, with confidence intervals, next to baselines. `vidette eval
+  alerts` replays the alerts you rated through new settings and lists every right alert
+  a change would lose.
+- **Local first, the cloud only where it pays.** The judge is a local model by default.
+  Optionally only clips with a person go to a cloud model, the local one is the fallback,
+  and at the day's spend cap the bot asks before spending more. (A few days old.)
+- Also: policy levels (critical always wakes; elevated stays quiet for people the local
+  face check knows), questions to the bot ("where else was this person?"), events on
+  several cameras linked into one incident.
 
 **What it is not.** It is not an NVR. Frigate does recording, detection and review, and
 Vidette is designed to sit on top of it: it reads Frigate's review items over MQTT and
 its HTTP API, read-only. For cameras Frigate cannot use (battery cameras, mostly) there
 is a small recorder that keeps motion clips in a folder.
 
-**What you get**
-
-- Alerts with an explanation, and 👍 / 👎 buttons. A 👎 asks why. Answers are stored as
-  labels, and repeated 👎 on one scenario of one camera make it quieter, with an undo.
-- Policy levels: critical always wakes, elevated stays quiet for people the local face
-  check knows, the rest goes to an evening digest.
-- A bot you can ask: "where else was this person?", "what happened at the gate after 9?"
-- Events on other cameras within a few minutes linked into one incident.
-- `vidette eval`: precision, recall and false alarms per day on your own labelled clips,
-  with confidence intervals, next to baselines.
-
 **Self-hosting details**
 
 - One Python process (FastAPI, SQLite), a small React web app, Apache-2.0.
 - The judge is any OpenAI-compatible vision model: Ollama, llama.cpp, vLLM. A cloud
-  backend exists and is opt-in.
+  backend (OpenAI-compatible, or Claude) is opt-in, with a daily dollar cap.
 - No telemetry, no account, no version check, no default credentials.
 - Telegram uses long polling: no webhook, no open port. Telegram is still a cloud
   service, and the docs list what passes through it.
@@ -71,3 +79,5 @@ write first. Both tell me where it breaks.
 - Images: the drawn alert illustration from the README, labelled as an illustration. No
   screenshots of real alerts.
 - If someone asks for Docker images: the answer is "with v0.2.0", and no date.
+- If someone names a project that already does one of the bold points, thank them, check
+  it, and update the [feature ledger](feature-ledger.md).
