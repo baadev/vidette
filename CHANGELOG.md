@@ -613,7 +613,7 @@ released; no images published from it; the last release is v0.1.3.
 ### Fixed
 - **The local model's answers were cut off for lack of room** (ADR-0036): its 2048-token
   slot holds the prompt and the answer, prompts of 1817 to 1943 tokens left too little
-  for a description in Russian, and 8 % of its answers ended mid-JSON as abstentions
+  for a description in Russian, and 4 % of its answers ended mid-JSON as abstentions
   after 35 s each. The judge now measures (the server counts every prompt) and sends the
   largest frames that leave 220 tokens free, the optional text left out before a rule
   ever is; a refusal or a cut-off answer is asked once more at the size that fits.

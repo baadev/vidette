@@ -3,7 +3,7 @@ the slot's context, so a prompt that leaves no room fails twice over: refused ou
 when it is larger than the slot (HTTP 400, a retry with smaller frames), or answered
 until the slot is full, the JSON cut off mid-sentence, and the call wasted. On a test
 deployment, with a 2048-token slot, four frames at 576 px and a Russian description,
-prompts of 1817 to 1943 tokens left 105 to 230 tokens for the answer and 8 % of the
+prompts of 1817 to 1943 tokens left 105 to 230 tokens for the answer and 4 % of the
 local model's answers were cut off (about 35 s of the shared slot each).
 
 `SlotBudget` measures instead of guessing: every answer says how many tokens its prompt

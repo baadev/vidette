@@ -39,7 +39,7 @@ Three findings:
    was used only by the collectors' motion branch.
 3. **The local model's slot was too full to answer.** Its slot holds 2048 tokens for the
    prompt and the answer together; prompts were 1817 to 1943 tokens, and a Russian
-   description did not fit in what was left: 34 of about 440 local answers (8 %) were cut
+   description did not fit in what was left: 34 of about 800 local answers (4 %) were cut
    off mid-JSON and became abstentions after 35 s each. The 400 refusals of larger
    prompts (a retry with smaller frames, ADR-0015) had become rare after the vehicles
    line was shortened.
