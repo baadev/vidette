@@ -166,6 +166,7 @@ class AlertFacts:
     stream_note: str | None = None  # "The recording paused…" (stream_note())
     late: float | None = None  # sent late: when it was due, and Telegram could not be reached
     incident: tuple[str, ...] = ()  # the other cameras' events linked to it (ADR-0022)
+    opinions: str | None = None  # two judges' opinions in one line (ADR-0027)
 
 
 def alert_text(facts: AlertFacts, *, now: float) -> str:
@@ -183,6 +184,8 @@ def alert_text(facts: AlertFacts, *, now: float) -> str:
     lines.append(f"👤 {facts.who}")
     if facts.description:
         lines.append(f"💬 {escape(facts.description)}")
+    if facts.opinions:
+        lines.append(f"⚖️ {escape(facts.opinions)}")
     lines += [escape(line) for line in facts.incident]
     if facts.stream_note:
         lines.append(f"📼 {escape(facts.stream_note)}")
@@ -243,6 +246,78 @@ def incident_lines(
             line += t("incident.missed")
         lines.append(line)
     return lines
+
+
+def opinions_line(
+    opinions: object, *, cloud: str, title: Callable[[str | None], str]
+) -> str | None:
+    """Two judges in one plain line (ADR-0027): "Claude: passer-by · local: at the door",
+    or "Claude and local: at the door" when they agree; None unless both are there.
+    `title` names a scenario; an opinion still coming, never given or unsure says so."""
+    if not isinstance(opinions, list):
+        return None
+    found = {o.get("judge"): o for o in opinions if isinstance(o, Mapping)}
+    first, second = found.get("cloud"), found.get("local")
+    if first is None or second is None:
+        return None
+
+    def says(opinion: Mapping[str, Any]) -> tuple[str, bool]:
+        if opinion.get("pending"):
+            return t("opinion.thinking"), False
+        if opinion.get("error"):
+            return t("opinion.no_answer"), False
+        if opinion.get("abstained"):
+            return t("opinion.unsure"), False
+        label = opinion.get("label")
+        return title(label if isinstance(label, str) else None), True
+
+    (cloud_says, cloud_said), (local_says, local_said) = says(first), says(second)
+    if cloud_said and local_said and cloud_says == local_says:
+        return t("opinion.agree", cloud=cloud, what=cloud_says)
+    return t("opinion.pair", cloud=cloud, cloud_says=cloud_says, local_says=local_says)
+
+
+@dataclass(frozen=True)
+class JudgesWindow:
+    """One period of the two judges' record for /status (vidette.verdicts.compare)."""
+
+    period: str  # "last 24 h"
+    clips: int
+    agree: int
+    only_cloud: int
+    only_local: int
+    unpaired: int
+
+
+def judges_text(
+    windows: list[JudgesWindow],
+    *,
+    cloud: str,
+    rated: int = 0,
+    cloud_right: int = 0,
+    local_right: int = 0,
+) -> str:
+    """The /status block of the two judges: agreement per period, then the marks."""
+    lines = [t("judges.title")]
+    for window in windows:
+        if not window.clips:
+            lines.append(t("judges.empty", period=window.period))
+            continue
+        line = t(
+            "judges.window", period=window.period, compared=window.clips - window.unpaired,
+            agree=window.agree, cloud=escape(cloud), only_cloud=window.only_cloud,
+            only_local=window.only_local,
+        )  # fmt: skip
+        if window.unpaired:
+            line += t("judges.unpaired", n=window.unpaired)
+        lines.append(line)
+    if rated:
+        marks = t(
+            "judges.ratings", rated=rated, cloud=escape(cloud), cloud_right=cloud_right,
+            local_right=local_right,
+        )  # fmt: skip
+        lines.append(marks)
+    return "\n".join(lines)
 
 
 def _short(text: str, limit: int = 110) -> str:
@@ -563,9 +638,12 @@ def status_text(
     last_alert: str | None,
     quiet_until: float | None,
     latency: str | None = None,
+    judges: str | None = None,
 ) -> str:
     lines = [f"📊 <b>Vidette</b> · {clock(now, now=now)}"]
     lines.append(t("status.judge", judge=escape(judge), judged=judged, unjudged=unjudged))
+    if judges:
+        lines.append(judges)  # already HTML (judges_text)
     if cameras:
         lines.append(t("status.by_camera"))
         for cam in cameras:

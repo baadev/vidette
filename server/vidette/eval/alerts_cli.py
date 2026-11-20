@@ -5,6 +5,8 @@
     vidette eval alerts --config serve.yaml --judge stub      # no model: the pre-filter only
     vidette eval alerts --config serve.yaml --cloud-judge claude-haiku-5-5
         # the local model filters, Claude judges the candidates (docs/cloud-judge.md)
+    vidette eval alerts --config serve.yaml --rebuild --opinions
+        # no replay: the two judges' opinions the service kept (mode compare), side by side
 
 The set (`set.json`) and the cached replays live in `--dir` (default
 `~/vidette-data/eval-alerts`), outside any repository: they hold event ids, clip paths
@@ -31,8 +33,10 @@ from vidette.eval.alerts import (
     build_set,
     fingerprint,
     read_set,
+    recorded_pairs,
     render,
     render_json,
+    render_side_by_side,
     replay_all,
     write_set,
 )
@@ -79,10 +83,17 @@ def parser() -> argparse.ArgumentParser:
     )  # fmt: skip
     p.add_argument(
         "--cloud-judge", metavar="MODEL", default=None,
-        help="route like understanding.judge.cloud_for: candidates, with this Anthropic model "
-        "as the cloud judge (e.g. claude-haiku-5-5); the config's cloud section is used when "
-        f"it is the anthropic preset, else one is added with the key in {DEFAULT_KEY_FILE}. "
-        "--set applies after it (prices, effort, max_image_side)",
+        help="route like understanding.judge.mode: cloud (or compare, when the config says "
+        "so), with this Anthropic model as the cloud judge (e.g. claude-haiku-5-5); the "
+        "config's cloud section is used when it is the anthropic preset, else one is added "
+        f"with the key in {DEFAULT_KEY_FILE}. --set applies after it (prices, effort, "
+        "max_image_side, understanding.judge.mode=compare)",
+    )  # fmt: skip
+    p.add_argument(
+        "--opinions", action="store_true",
+        help="replay nothing: score the cloud and the local judge side by side from the "
+        "opinions the service kept on each rated alert (understanding.judge.mode: compare), "
+        "and each way of deciding (either, cloud decides, local decides); no model is called",
     )  # fmt: skip
     p.add_argument("--refresh", action="store_true", help="replay again, ignoring the cache")
     p.add_argument("--only", action="append", default=[], help="these event ids only")
@@ -129,7 +140,8 @@ def _cloud_judge(path: Path, model: str) -> dict[str, object]:
     """`--cloud-judge MODEL` as config overrides: the candidates routed to Anthropic."""
     base, _warnings = load_config_with(path, {})
     cloud = base.understanding.vlm.cloud
-    found: dict[str, object] = {"understanding.judge.cloud_for": "candidates"}
+    mode = "compare" if base.understanding.judge.mode == "compare" else "cloud"
+    found: dict[str, object] = {"understanding.judge.mode": mode}
     if cloud is not None and cloud.api == "anthropic":
         found["understanding.vlm.cloud.model"] = model
     else:
@@ -211,6 +223,12 @@ def run(argv: list[str]) -> int:
         return 2
     if args.only:
         alerts = [a for a in alerts if a.event_id in set(args.only)]
+    if args.opinions:
+        from vidette.db import read_events
+
+        pairs = recorded_pairs(config, alerts, read_events(database))
+        print("\n".join(render_side_by_side(pairs, source="opinions kept live")))
+        return 0
     judge_key = "stub" if args.judge == "stub" else _judge_key(config)
     print_ = _stderr
     stamp = fingerprint(config, judge=judge_key)
@@ -254,8 +272,10 @@ def _judge_key(config: VidetteConfig) -> str:
     if vlm.backend is VlmBackend.cloud and vlm.cloud is not None:
         return f"cloud:{vlm.cloud.resolved_model}"
     local = f"local:{Path(vlm.local.model).name}"
-    if config.understanding.judge.cloud_for == "candidates" and vlm.cloud is not None:
-        return f"{local}, candidates cloud:{vlm.cloud.resolved_model}"
+    route = config.understanding.judge
+    if route.two_judges and vlm.cloud is not None:
+        both = "candidates both" if route.mode == "compare" else "candidates"
+        return f"{local}, {both} cloud:{vlm.cloud.resolved_model}, {route.decides} decides"
     return local
 
 

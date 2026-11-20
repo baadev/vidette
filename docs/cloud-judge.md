@@ -2,7 +2,8 @@
 
 Status: 🚧 built and tested against a stub Anthropic client (no network, no key); not yet
 run with a real key, so no accuracy or cost on real footage is claimed here. Decision
-record: [ADR-0026](architecture/adr/0026-cloud-judge-for-candidates.md).
+records: [ADR-0026](architecture/adr/0026-cloud-judge-for-candidates.md) (the cloud judge)
+and [ADR-0027](architecture/adr/0027-two-judges-who-decides.md) (modes, and who decides).
 
 A local vision model is free and private, and on a test deployment it lost real alerts:
 replayed through `vidette eval alerts`, it would still send 1 of the 4 alerts the
@@ -10,7 +11,58 @@ household marked right, and 7 of the 21 they marked wrong. This mode keeps the l
 model for everything it is good enough for and sends a cloud model only the clips that
 can become alerts.
 
-## How a clip is routed
+## Modes, and who decides
+
+Two keys under `understanding.judge` say how the two judges work together:
+
+| `mode` | Clips with a person (candidates) | Other clips |
+|---|---|---|
+| `local` (default) | the local model | the local model; nothing goes to a cloud |
+| `cloud` | the cloud | the local model; its alerts are checked by the cloud |
+| `compare` | both: the cloud's verdict at once, the local model's in its own time | as in `cloud` |
+
+| `decides` | When both judged a clip and disagree |
+|---|---|
+| `either` (default) | an alert from either one goes out, and the alert shows both opinions |
+| `cloud` | the cloud's verdict stands: its "no" stops the local model's alert |
+| `local` | the local model's verdict stands: its "no" stops the cloud's alert |
+
+A judge that decides but has no opinion (it gave no answer, or could not tell) leaves the
+clip to the other. `decides: local` makes a candidate wait for the local model, with the
+cloud asked at the same moment; with `either` and `cloud` nothing waits for it.
+
+**A trial, then a choice.** `mode: compare` with `decides: either` sends every alert
+either judge believes in and keeps both opinions on every candidate. After a week,
+`vidette eval alerts --opinions` (below) scores what each way of deciding would have done
+with the alerts the household rated. If "cloud decides" keeps every right alert and drops
+wrong ones, switch to `decides: cloud`, then to `mode: cloud` to free the local model.
+
+### In `compare`: the second opinion
+
+The cloud answers a candidate in seconds; the local model on a shared server takes tens
+of seconds, more when it is busy. So the cloud's verdict counts at once (the alert goes
+out, or the clip is dismissed) and the local model's opinion follows:
+
+- the clip waits in a queue of its own, one at a time, alerts first, then the newest, with
+  the same frames, windows and face check the cloud had; every call goes through the
+  local model's slot and pace like any other;
+- when it answers, the event keeps both opinions (`intent.verdicts[].opinions`) and
+  - an alert already sent is edited: "local: still thinking" becomes its answer (a
+    higher level buzzes once more);
+  - with `decides: either`, a clip the cloud dismissed or could not tell becomes a late
+    alert when the local model alerts;
+- an opinion that does not come within 15 minutes of the clip, fails, or is lost to a
+  restart is kept as "no answer".
+
+Early windows (the first seconds of a recording) are judged by the cloud alone; their
+whole clip gets both opinions.
+
+**What it costs the local model:** every candidate again, as before the cloud judge (on
+the test deployment about 790 clips a day, 1.4 calls each). Clips the local model judges
+alone may wait for one second-opinion call in the shared slot; the pre-filter's `later`
+clips and deep analysis get less of it.
+
+## How a clip is routed (`mode: cloud`)
 
 ```mermaid
 flowchart LR
@@ -20,10 +72,10 @@ flowchart LR
     pre -- skip --> none[not judged]
     cloud -- answered --> v1[its verdict]
     cloud -- "no answer" --> local
-    local -- "an alert, escalate: true" --> check[cloud checks it]
+    local -- "an alert" --> check[cloud checks it]
     local -- "no alert" --> v2[its verdict]
-    check -- answered --> v3[the cloud's verdict]
-    check -- "no answer or unsure" --> v4[the local alert stands]
+    check -- "answered, decides: cloud" --> v3[the cloud's verdict]
+    check -- "no answer, unsure, or decides: either" --> v4[the local alert stands]
 ```
 
 - **Candidates** are clips the [pre-filter](prefilter.md) judges first for one of
@@ -32,8 +84,9 @@ flowchart LR
   is a local detector; it decides before any model is asked. Without it no clip is a
   candidate and the cloud only checks local alerts.
 - **Everything else** goes to the local model as before. A local alert on such a clip (a
-  car scratched while someone parks, say) is checked by the cloud first when `escalate`
-  is on (the default).
+  car scratched while someone parks, say) is checked by the cloud first, and `decides`
+  says whether the cloud's "no" stops it (`cloud`) or the alert goes out with both
+  opinions (`either`, the default).
 - **No answer from the cloud never loses a clip.** No key, no SDK, no network, a timeout,
   a refusal by the vendor's safety system, the day's call or dollar budget spent: the
   local model judges instead, the verdict says so (`route: local: cloud timeout`), the log
@@ -150,7 +203,8 @@ it, the local model judges until midnight.
            usd_per_mtok_cache_read: 0.01
            usd_per_mtok_cache_write: 0.125
      judge:
-       cloud_for: candidates
+       mode: compare                   # both judge clips with people; or cloud
+       decides: either                 # an alert from either; or cloud / local
    ```
 
 `vidette validate` then says what leaves the house, and whether the key file or the SDK is
@@ -175,6 +229,49 @@ that is the same on every call, is marked for Anthropic's prompt cache: within f
 minutes of the last call it is billed at the cache price.
 
 ## What you see
+
+With both opinions on an event (`mode: compare`, or a local alert the cloud checked), the
+alert gets one line after the judge's description, with each scenario's title:
+
+```
+💬 A person pulls the handle of the side door
+⚖️ Claude: passer-by · local: at the door
+```
+
+`Claude and local: at the door` when they agree; `local: still thinking` until its answer
+comes (the alert is edited then), `no answer` or `can't tell` when there is none. In
+Russian: `Claude: прохожий · локальная: у двери`. The cloud is "Claude" for Anthropic's
+models, else "cloud". With one judge there is no line.
+
+The bot's /status gets a block for the last 24 hours and 7 days: how many clips were
+compared, how often the two agreed, how often only the cloud or only the local model said
+alert, how many got no second opinion, and the household's 👍/👎 split by whose call they
+agreed with:
+
+```
+⚖️ Two judges
+last 24 h: 131 clips compared, agreed on 120; an alert only from Claude 3, only from the local model 8; no second opinion 4
+last 7 days: …
+Your marks (7, 7 days): Claude right 5, local 3
+```
+
+(The numbers here are made up.) The judge line adds, in `compare`, how many second
+opinions were given, are waiting and never came.
+
+`vidette eval alerts --opinions` scores the two judges side by side without calling a
+model, from the opinions kept on each rated alert:
+
+```bash
+vidette eval alerts --config serve.yaml --rebuild --opinions
+```
+
+It prints, for each way of deciding (either, cloud decides, local decides), the right
+alerts kept, the wrong ones still firing and the precision, each judge's count of rated
+alerts it alone got right, and the alerts where they disagreed. Only alerts that went
+out can be rated, so a clip neither judge alerted on is not in it. A replay with the
+config in `compare` (`--set understanding.judge.mode=compare`) prints the same table.
+
+Also:
 
 - The service log, one line per call (the format; the numbers here are made up):
   `claude claude-haiku-5-5: 4420 tokens in (1060 from cache, 0 to cache), 240 out, 4 image(s), $0.00047, 2.1 s, end_turn`.

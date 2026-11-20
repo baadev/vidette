@@ -124,10 +124,19 @@ vidette eval alerts --config serve.yaml --judge stub                  # no model
 vidette eval alerts --config serve.yaml \
   --set understanding.windows.enabled=false                           # measure a variant
 vidette eval alerts --config serve.yaml --cloud-judge claude-haiku-5-5   # cloud for people
+vidette eval alerts --config serve.yaml --rebuild --opinions          # two judges, no replay
 ```
 
-`--cloud-judge MODEL` replays with the routing of [cloud-judge.md](cloud-judge.md): the
-local model as the judge, the clips with a person sent to that Anthropic model. It uses
+`--opinions` replays nothing and calls no model: with `understanding.judge.mode: compare`
+([cloud-judge.md](cloud-judge.md#modes-and-who-decides)) every candidate keeps both judges'
+opinions, and this scores each way of deciding on the rated alerts that have both:
+an alert from either, the cloud decides, the local model decides (right alerts kept, wrong
+ones still firing, precision), how many each judge alone got right, and where they
+disagreed. A replay with the config in `compare` adds the same table to its report.
+
+`--cloud-judge MODEL` replays with the routing of [cloud-judge.md](cloud-judge.md)
+(`mode: cloud`, or `compare` when the config says so): the local model as the judge, the
+clips with a person sent to that Anthropic model. It uses
 the config's `understanding.vlm.cloud` when that is the anthropic preset, else adds one
 that reads the key from `~/.config/vidette/anthropic.key`; `--set` lines after it set its
 prices or `effort`. The report then says who judged each verdict (cloud, local, the local

@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import (
@@ -596,20 +596,46 @@ NOW_REASONS = frozenset(
 )  # fmt: skip
 
 
-class JudgeRouteConfig(StrictModel):
-    """Which clips the cloud judges while the local model is the judge (docs/cloud-judge.md,
-    ADR-0026): `none`, every clip goes to the selected backend as before; `candidates`,
-    a clip the pre-filter judges first for one of `candidates` (a person, by default) goes
-    to understanding.vlm.cloud, every other clip to the local model, and with `escalate`
-    a local alert on such a clip is checked by the cloud before anyone is woken. When the
-    cloud cannot answer (no key, no network, its budget spent, an error), the local model
-    judges instead and the log says so: a clip is never left unjudged for it."""
+JudgeMode = Literal["local", "cloud", "compare"]
+Decides = Literal["either", "cloud", "local"]
+# `understanding.judge` keys of ADR-0026 replaced by ADR-0027, and what to write instead
+_RENAMED_JUDGE_KEYS = {
+    "cloud_for": "mode (cloud_for: candidates → mode: cloud; none → mode: local)",
+    "escalate": "decides (escalate: true → decides: cloud; false → decides: either)",
+}
 
-    cloud_for: Literal["none", "candidates"] = "none"
+
+class JudgeRouteConfig(StrictModel):
+    """Who judges which clip while the local model is the judge, and who decides when
+    two judges disagree (docs/cloud-judge.md, ADR-0026, ADR-0027).
+
+    `mode`: `local`, every clip goes to the local model and nothing to a cloud; `cloud`,
+    a clip the pre-filter judges first for one of `candidates` (a person, by default) goes
+    to understanding.vlm.cloud, every other clip to the local model; `compare`, both judge
+    every candidate (the local model in its own time: the cloud's verdict never waits for
+    it). In `cloud` and `compare` a local alert on any other clip is checked by the cloud.
+
+    `decides`, when both judged and they disagree: `either`, an alert from either one goes
+    out and the alert shows both opinions (nobody silences the other); `cloud` or `local`,
+    that judge's verdict stands (its "no" stops the other's alert), unless it gave none.
+    When the cloud cannot answer (no key, no network, its budget spent, an error), the
+    local model judges instead and the log says so: a clip is never left unjudged."""
+
+    mode: JudgeMode = "local"
+    decides: Decides = "either"
     candidates: list[str] = Field(
         default_factory=lambda: ["person", "possible_person", "light_motion", "camera_person"]
     )
-    escalate: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _renamed(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            old = sorted(set(data) & set(_RENAMED_JUDGE_KEYS))
+            if old:
+                hints = "; ".join(f"{key} became {_RENAMED_JUDGE_KEYS[key]}" for key in old)
+                raise ValueError(f"understanding.judge: {hints} (ADR-0027)")
+        return data
 
     @model_validator(mode="after")
     def _check(self) -> JudgeRouteConfig:
@@ -620,6 +646,11 @@ class JudgeRouteConfig(StrictModel):
                 f"judging a clip first; use some of {sorted(NOW_REASONS)}"
             )
         return self
+
+    @property
+    def two_judges(self) -> bool:
+        """Whether a cloud judge works next to the local one (`cloud` or `compare`)."""
+        return self.mode != "local"
 
 
 class UnderstandingConfig(StrictModel):
@@ -636,10 +667,10 @@ class UnderstandingConfig(StrictModel):
             raise ValueError(
                 "understanding.deep.backend is cloud but understanding.vlm has no cloud: section"
             )
-        if self.judge.cloud_for != "none" and self.vlm.cloud is None:
+        if self.judge.two_judges and self.vlm.cloud is None:
             raise ValueError(
-                f"understanding.judge.cloud_for is {self.judge.cloud_for} but understanding.vlm "
-                "has no cloud: section; add one (docs/cloud-judge.md)"
+                f"understanding.judge.mode is {self.judge.mode} but understanding.vlm has no "
+                "cloud: section; add one (docs/cloud-judge.md)"
             )
         return self
 
@@ -1392,6 +1423,13 @@ class VidetteConfig(StrictModel):
 # --- honesty: designed-but-not-implemented warnings -------------------------------------------
 
 
+_DECIDES_SAYS = {
+    "either": "an alert from either one goes out, with both opinions",
+    "cloud": "the cloud's verdict stands",
+    "local": "the local model's verdict stands",
+}
+
+
 def designed_feature_warnings(config: VidetteConfig) -> list[str]:
     """One warning per configured feature that is not working yet, with where it lands.
 
@@ -1423,17 +1461,22 @@ def designed_feature_warnings(config: VidetteConfig) -> list[str]:
         if vlm.cloud.api == "anthropic":
             warnings += _anthropic_warnings(vlm.cloud)
     route = config.understanding.judge
-    if route.cloud_for == "candidates" and vlm.cloud is not None:
+    if route.two_judges and vlm.cloud is not None:
+        both = (
+            "the local model judges them too, in its own time"
+            if route.mode == "compare"
+            else ("the local model judges every other clip")
+        )
         warnings.append(
-            f"understanding.judge.cloud_for: candidates sends the frames of clips with "
-            f"{', '.join(route.candidates)} to {vlm.cloud.vendor} while the local model is "
-            "the judge; names of known people never go (docs/cloud-judge.md)"
+            f"understanding.judge.mode: {route.mode} sends the frames of clips with "
+            f"{', '.join(route.candidates)} to {vlm.cloud.vendor}; {both}; names of known "
+            f"people never go; when the two disagree, {_DECIDES_SAYS[route.decides]} "
+            "(docs/cloud-judge.md)"
         )
         if not config.understanding.triage.enabled:
             warnings.append(
-                "understanding.judge.cloud_for: candidates needs understanding.triage to tell "
+                f"understanding.judge.mode: {route.mode} needs understanding.triage to tell "
                 "candidates; without it the cloud only checks the local model's alerts"
-                + ("" if route.escalate else ", and escalate is false: it judges nothing")
             )
     if config.policies and vlm.backend is VlmBackend.none:
         warnings.append(

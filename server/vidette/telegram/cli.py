@@ -173,6 +173,8 @@ async def _try(config: VidetteConfig, clip: Path) -> int:
             media_dir=config.storage.media_dir, max_age_s=math.inf, people=people,
         )  # fmt: skip
         judged = await worker.handle(incident)
+        if await worker.drain_second_opinions():  # both judges (ADR-0027): the test shows both
+            judged = await db.get_event(row.id)
         row = judged or await db.get_event(row.id)
         assert row is not None
         print(f"verdict  {row.state}: {row.summary or 'no summary'}")

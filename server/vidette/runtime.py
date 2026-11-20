@@ -246,17 +246,25 @@ class AppRuntime:
         return line
 
     async def _cloud_line(self, backend: VlmBackend) -> str:
-        """The cloud judge of the candidates (ADR-0026), today: calls, estimated spend,
-        and how often it could not answer since the start; "" when nothing is routed."""
+        """The cloud judge of the candidates (ADR-0026, ADR-0027), today: calls, estimated
+        spend, how often it could not answer since the start, and with both judging the
+        local model's second opinions; "" when nothing is routed."""
         cloud = self.config.understanding.vlm.cloud
         route = self.config.understanding.judge
-        if backend is not VlmBackend.local or route.cloud_for == "none" or cloud is None:
+        if backend is not VlmBackend.local or not route.two_judges or cloud is None:
             return ""
         today = await self.vlm_ledger.today(VlmBackend.cloud.value)
         usd = f"${today.usd:.2f}" if cloud.prices.is_set else t("judge.cloud_usd_unknown")
         line = t(
             "judge.cloud", model=cloud.resolved_model, calls=today.calls, usd=usd,
         )  # fmt: skip
+        if route.mode == "compare":
+            worker = self.verdicts.status
+            line += t("judge.compare", decides=t(f"judge.decides.{route.decides}"))
+            line += t(
+                "judge.second", given=worker.second_given, missed=worker.second_missed,
+                waiting=self.verdicts.second_backlog,
+            )  # fmt: skip
         status = self.routed.status if self.routed is not None else None
         if status is not None and status.fallbacks:
             line += t(
@@ -338,8 +346,8 @@ class AppRuntime:
         return client
 
     def _make_judge(self, backend: VlmBackend) -> Judge:
-        """The judge for the chosen backend; with `understanding.judge.cloud_for:
-        candidates` and the local model chosen, the local and the cloud one routed by the
+        """The judge for the chosen backend; with `understanding.judge.mode` cloud or
+        compare and the local model chosen, the local and the cloud one routed by the
         pre-filter (vidette.verdicts.routed)."""
         judge = routed(self.config, backend, self._vlm_judge)
         if isinstance(judge, RoutedJudge):
@@ -379,7 +387,11 @@ class AppRuntime:
             media_dir=self.config.storage.media_dir,
             emit=self.emit,
             endpoint=endpoint,
-            live_busy=lambda: self.verdicts.working or self.verdicts.urgent > 0,
+            live_busy=lambda: (
+                self.verdicts.working
+                or self.verdicts.urgent > 0
+                or self.verdicts.second_backlog > 0
+            ),
         )
 
     async def _identity_merges(self) -> None:

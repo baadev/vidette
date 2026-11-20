@@ -714,6 +714,17 @@ class Database:
             rows = await cur.fetchall()
         return [_event(row) for row in rows]
 
+    async def events_with_opinions(self, *, since_ts: float, limit: int = 20000) -> list[EventRow]:
+        """Events that started after `since_ts` whose verdicts keep two judges' opinions
+        (ADR-0027), newest first."""
+        async with self._db.execute(
+            "SELECT * FROM events WHERE started_at > ? AND instr(intent, '\"opinions\"') > 0"
+            " ORDER BY started_at DESC, id DESC LIMIT ?",
+            (since_ts, limit),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_event(row) for row in rows]
+
     async def count_events_by_state(self) -> dict[str, int]:
         """Event counts per lifecycle state (metrics endpoint)."""
         async with self._db.execute(
@@ -1106,6 +1117,21 @@ class Database:
         ) as cur:
             rows = await cur.fetchall()
         return [_telegram_message(row) for row in rows]
+
+    async def telegram_answers(self, *, since: float) -> dict[str, list[str]]:
+        """The answers (right / wrong) under alerts sent since `since`, per event: one per
+        recipient who answered."""
+        async with self._db.execute(
+            "SELECT event_id, json_extract(data, '$.answer') AS answer FROM telegram_messages"
+            " WHERE kind IN ('alert', 'collapsed') AND event_id IS NOT NULL AND created_at >= ?"
+            " AND json_extract(data, '$.answer') IN ('right', 'wrong') ORDER BY id",
+            (since,),
+        ) as cur:
+            rows = await cur.fetchall()
+        found: dict[str, list[str]] = {}
+        for row in rows:
+            found.setdefault(str(row["event_id"]), []).append(str(row["answer"]))
+        return found
 
     async def telegram_alerted_events(self, chat_id: int, *, since: float) -> set[str]:
         """Events this chat already heard about as an alert (sent or collapsed)."""

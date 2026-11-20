@@ -197,7 +197,10 @@ def test_the_anthropic_preset_needs_no_key_at_start_and_has_its_own_defaults() -
                                               "api_key_file": "/k"}}}}, "anthropic preset only"),
         ({"understanding": {"vlm": {"cloud": {"preset": "gemini", "api_key": "k",
                                               "effort": "low"}}}}, "anthropic preset only"),
-        ({"understanding": {"judge": {"cloud_for": "candidates"}}}, "no cloud: section"),
+        ({"understanding": {"judge": {"mode": "cloud"}}}, "no cloud: section"),
+        ({"understanding": {"judge": {"mode": "compare"}}}, "no cloud: section"),
+        ({"understanding": {"judge": {"cloud_for": "candidates"}}}, "cloud_for became mode"),
+        ({"understanding": {"judge": {"escalate": False}}}, "escalate became decides"),
         ({"understanding": {"vlm": {"cloud": {"preset": "anthropic"}},
                             "judge": {"candidates": ["persons"]}}}, "not pre-filter reasons"),
         ({"understanding": {"vlm": {"cloud": {"preset": "anthropic"}}},
@@ -216,7 +219,7 @@ def test_validate_says_what_leaves_and_what_is_missing(tmp_path: Path) -> None:
             "understanding": {
                 "vlm": {"backend": "local",
                         "cloud": {"preset": "anthropic", "api_key_file": str(key_file)}},
-                "judge": {"cloud_for": "candidates"},
+                "judge": {"mode": "cloud"},
             }
         }
     )  # fmt: skip
@@ -424,13 +427,17 @@ async def test_candidates_go_to_the_cloud_and_other_clips_to_the_local_model() -
 async def test_a_local_alert_on_another_clip_is_checked_by_the_cloud() -> None:
     local = FakeJudge("vlm-local", lambda _c: said("car_tampering", alert=True, cost=0.0))
     cloud = FakeJudge("vlm-cloud", lambda _c: said("passer_by", alert=False, cost=0.0008))
-    judge = RoutedJudge(local, cloud, frozenset({"person"}))
+    judge = RoutedJudge(local, cloud, frozenset({"person"}), decides="cloud")
     verdict = await judge.judge(a_case(CAR), POLICY)
     assert not verdict.alert and verdict.label == "passer_by"
     assert verdict.route == "cloud: checked a local alert (car_tampering)"
     assert verdict.vlm_calls == 2 and verdict.cost_usd == pytest.approx(0.0008)
-    quiet = RoutedJudge(local, cloud, frozenset({"person"}), escalate=False)
-    assert (await quiet.judge(a_case(CAR), POLICY)).alert and len(cloud.seen) == 1
+    assert [(o.judge, o.alert) for o in verdict.opinions] == [("cloud", False), ("local", True)]
+    # decides: either (the default): the cloud's "no" does not stop the local alert
+    either = RoutedJudge(local, cloud, frozenset({"person"}))
+    kept_alert = await either.judge(a_case(CAR), POLICY)
+    assert kept_alert.alert and kept_alert.label == "car_tampering" and len(cloud.seen) == 2
+    assert kept_alert.route == "local: cloud check disagreed (passer_by)"
     unsure = FakeJudge("vlm-cloud", lambda _c: Verdict(alert=False, abstained=True))
     kept = await RoutedJudge(local, unsure, frozenset()).judge(a_case(CAR), POLICY)
     assert kept.alert and kept.route == "local: cloud check unsure"
@@ -467,7 +474,7 @@ def test_the_router_is_built_only_for_the_local_backend_with_candidates() -> Non
     plain = cloud_config()
     assert isinstance(routed(plain, VlmBackend.local, make), FakeJudge)
     on = plain.model_copy(deep=True)
-    on.understanding.judge.cloud_for = "candidates"
+    on.understanding.judge.mode = "cloud"
     judge = routed(on, VlmBackend.local, make)
     assert isinstance(judge, RoutedJudge) and judge.candidates == frozenset(
         {"person", "possible_person", "light_motion", "camera_person"}
@@ -546,7 +553,7 @@ async def test_the_worker_routes_by_the_pre_filter_and_keeps_the_route(tmp_path:
     cfg = alerts_config(tmp_path)
     data = cfg.model_dump(mode="json", exclude_none=True)
     data["understanding"]["vlm"]["cloud"] = {"preset": "anthropic", "prices": PRICES}
-    data["understanding"]["judge"] = {"cloud_for": "candidates"}
+    data["understanding"]["judge"] = {"mode": "cloud"}
     cfg = VidetteConfig.model_validate(data)
     db = Database(cfg.storage.database)
     await db.connect()

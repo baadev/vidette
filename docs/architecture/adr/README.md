@@ -34,4 +34,5 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0023](0023-same-person-by-look-needs-a-person-and-a-second-opinion.md) | "Probably the same person" by clothes needs two sure people, a plausible gap and the model's yes | accepted, amends 0022 |
 | [0024](0024-camera-onboard-ai-as-evidence.md) | A camera's own detector is evidence for the pre-filter, never a verdict | accepted, amends 0021 |
 | [0025](0025-cameras-managed-from-the-web-app.md) | Cameras added from the web app; the server supervises their recorders | proposed |
-| [0026](0026-cloud-judge-for-candidates.md) | Local filters, a cloud model judges the candidates | accepted, amends 0009 and 0021 |
+| [0026](0026-cloud-judge-for-candidates.md) | Local filters, a cloud model judges the candidates | accepted, amends 0009 and 0021; amended by 0027 |
+| [0027](0027-two-judges-who-decides.md) | Two judges: who judges which clip, and who decides when they disagree | accepted, amends 0026 |

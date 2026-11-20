@@ -139,10 +139,12 @@ understanding:
       effort: null                # anthropic only: low (its default) | medium | high | …
       prices: {}                  # set them, or cost reports say "unknown"; anthropic
                                   # also usd_per_mtok_cache_read / _cache_write
-  judge:                          # who judges which clip: docs/cloud-judge.md, ADR-0026
-    cloud_for: none               # none | candidates: clips with a person go to vlm.cloud
+  judge:                          # who judges which clip: docs/cloud-judge.md, ADR-0027
+    mode: local                   # local | cloud: clips with a person go to vlm.cloud |
+                                  # compare: both judge them (the local model in its own time)
+    decides: either               # when both judged and disagree: either (an alert from
+                                  # either goes out, both opinions shown) | cloud | local
     candidates: [person, possible_person, light_motion, camera_person]  # pre-filter reasons
-    escalate: true                # a local alert on any other clip is checked by the cloud
   deep:                           # deep analysis: docs/deep.md, ADR-0019
     enabled: false
     backend: local                # local | cloud: one of the endpoints above
@@ -188,10 +190,12 @@ The v0.1 keys `provider` and `send` are rejected with a pointer here. `vidette v
 warns when a cloud section exists (frames would go to that vendor when it is selected)
 and when its prices are missing; for the anthropic preset also when its SDK is not
 installed (`vidette[anthropic]`) or its key file is missing or readable by others. None of
-these stops the service: with `judge.cloud_for: candidates` the local model judges what the
-cloud cannot; with `backend: cloud` the judge abstains, as for any failed call.
-`judge.cloud_for: candidates` needs a `cloud:` section and, to tell candidates, `triage`;
-`assistant.backend: cloud` cannot use the anthropic preset.
+these stops the service: with `judge.mode: cloud` or `compare` the local model judges what
+the cloud cannot; with `backend: cloud` the judge abstains, as for any failed call.
+`judge.mode: cloud` and `compare` need a `cloud:` section and, to tell candidates, `triage`;
+`assistant.backend: cloud` cannot use the anthropic preset. The ADR-0026 keys `cloud_for`
+and `escalate` are rejected with their replacement (`cloud_for: candidates` → `mode:
+cloud`, `escalate: true` → `decides: cloud`).
 
 ## `policies`
 

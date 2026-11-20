@@ -74,7 +74,9 @@ understanding:
     #   max_usd_per_day: 2.00                 # a hard stop; then the local model judges
     #   prices: {usd_per_mtok_in: 0, usd_per_mtok_out: 0}   # yours, from the price page
   # judge:                 # keep the local model, send only clips with a person to the
-  #   cloud_for: candidates  # cloud one (needs triage); docs/cloud-judge.md
+  #   mode: cloud          # cloud one (needs triage), or `compare`: both judge them;
+  #   decides: either      # either | cloud | local: who wins a disagreement
+  #                        # (docs/cloud-judge.md)
   # deep:                  # a second look at the day's clips, one request at a time
   #   enabled: true        # (docs/deep.md); never replaces the live verdict
   #   window: "01:00-07:00"  # every free moment of the slot; a turn by day when starved
