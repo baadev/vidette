@@ -41,6 +41,7 @@ from typing import Any
 
 import httpx
 
+from vidette import testmode
 from vidette.clipfolder import clip_incident
 from vidette.core.config import DeepConfig, PolicyConfig, VidetteConfig
 from vidette.core.incidents import Incident
@@ -479,7 +480,9 @@ class DeepWorker:
             "policies": per_policy,
             "seconds": seconds,
         }
-        if overall in REVIEW and self.deep.label_disputes and row.clip_path:
+        # an event of test mode was staged: its clip is no draft for a dataset
+        staged = testmode.is_test(row.intent)
+        if overall in REVIEW and self.deep.label_disputes and row.clip_path and not staged:
             record["review"] = await self._propose(row, policies, lead, per_policy)
         return record
 

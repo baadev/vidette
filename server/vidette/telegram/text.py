@@ -185,6 +185,7 @@ class AlertFacts:
     who: str
     alert: bool = True  # False only for a test of an event that is not an alert
     test: bool = False
+    test_mode: float | None = None  # an event of test mode: when the test ends
     note: str | None = None  # e.g. why a test went to the alerts topic
     extra: tuple[str, ...] = ()  # collapsed later events
     mark: str | None = None  # "✅ Marked: false alarm"
@@ -201,6 +202,8 @@ def alert_text(facts: AlertFacts, *, now: float) -> str:
     lines = []
     if facts.test:
         lines.append(t("alert.test"))
+    if facts.test_mode is not None:  # test mode: the household counted as strangers
+        lines.append(t("alert.test_mode", time=clock(facts.test_mode, now=now)))
     if facts.alert:
         lines.append(t("alert.title", icon=icon, level=escape(facts.level_title)))
     else:
@@ -706,6 +709,7 @@ def status_text(
     latency: str | None = None,
     judges: str | None = None,
     useful: list[str] | None = None,
+    test_until: float | None = None,
 ) -> str:
     lines = [f"📊 <b>Vidette</b> · {clock(now, now=now)}"]
     lines.append(t("status.judge", judge=escape(judge), judged=judged, unjudged=unjudged))
@@ -730,6 +734,8 @@ def status_text(
         lines.append(latency)
     if quiet_until is not None and quiet_until > now:
         lines.append(t("status.quiet", time=clock(quiet_until, now=now)))
+    if test_until is not None and test_until > now:
+        lines.append(t("status.test_mode", time=clock(test_until, now=now)))
     return truncate("\n".join(lines))
 
 

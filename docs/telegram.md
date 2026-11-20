@@ -132,7 +132,8 @@ always` level.
 nobody, and the judge's count of people no larger than the known ones. No face check, a
 face too small to tell, or a second person whose face never turned to the camera all
 wake someone. An `unless_known` event that went to the digest is still confirmed: it is
-listed there with who it was.
+listed there with who it was. During a [test](#test-mode) (`/test`) nobody is recognized
+for this: the household's staged tests wake like a stranger.
 
 The judge never sees the wake rules, only the scenarios and whether each level is an
 alert. The bot's `language` (`en` by default, `ru`) is also the language the judge writes
@@ -426,6 +427,7 @@ To the digest by your marks or rules, 24 h: 3
 | `/status` | cameras, events and alerts today (and ⚠️ when a camera's collector lost clips in the last 24 h or is not recording for the disk, [collect.md](collect.md#clips-that-were-not-kept)), the last alert and where its time went, the judge (with the [pre-filter](prefilter.md) on, how many clips it put first in line, only when idle, and not judged; with a paid [cloud judge](cloud-judge.md#when-the-days-cap-is-reached), whether it is switched off or over its cap today, and a button to switch it on again); then today's digest so far | every allowed chat (the digest: recipients) |
 | `/live` | says that live view will be part of the Vidette app itself; no links to a separate restreamer | every allowed chat |
 | `/quiet` | quiet for `quiet_for` (1 h): `always` levels still alert, the rest is in the digest; `/quiet off` ends it | per chat |
+| `/test` | [test mode](#test-mode) for 15 minutes: the household counts as strangers on every camera; `/test 60` for an hour, `/test stop` ends it; `/тест` works too | every allowed chat; alerts go to the recipients as usual |
 | `/tuning` | what your 👍/👎 changed ([calibration.md](calibration.md)), one Undo button per change | every allowed chat |
 | `/label` | drafts waiting for review, one clip at a time: a short video, the model's guess, buttons ok / alert / courier / ours / animal / other; each answer is a reviewed label, the next clip follows, ↩️ under an answer corrects it for 48 h ([label.md](label.md#in-telegram-one-clip-at-a-time)); `/разметка` works too | the first allowed chat (`review.chats`) |
 | `/help` | what the bot does | every allowed chat |
@@ -433,6 +435,48 @@ To the digest by your marks or rules, 24 h: 3
 
 Commands are answered in the topic they were sent in. Commands older than 10 minutes
 (sent while the service was down) are ignored; button presses are not.
+
+### Test mode
+
+`known_people: quiet`, an `unless_known` level and the
+[household-vehicles rule](configuration.md#household-vehicles) keep the household's own
+comings and goings from waking anyone. They also keep quiet the test that matters most:
+one of you trying the door, the gate or a car to see whether Vidette wakes someone.
+`/test` lifts that for a while:
+
+```
+🧪 Test mode until 21:15: our own people wake you like strangers, on every camera. These
+alerts come marked and stay out of the numbers. It ends by itself.
+                                                     [🧪 60 min] [⏹ Stop]
+```
+
+For 15 minutes (`/test 60`, or the button, for an hour; again while on: that long from
+now), every event that **starts** in the window is judged and routed as if the face check
+had recognized nobody enrolled:
+
+- the judge hears the household as readable faces that match nobody enrolled, sees no
+  reference photo of them ([share_identities](cloud-judge.md), ADR-0029) and is not told
+  a policy's `known_people: quiet` rule;
+- the household-vehicles rule reads them as strangers, so one of you at your own car is
+  its `stranger` scenario;
+- an `unless_known` level wakes, and a learned preference cannot send a test at night to
+  the digest ([what the ratings teach](#what-the-ratings-teach));
+- a face too small to tell and a familiar neighbour count as they always do, and so do
+  `/quiet`, calibration and `digest_only` rules: a test wakes exactly as a stranger would.
+
+The alert gets one more line, first: `🧪 Test mode until 21:15`, and still says who the
+face check recognized. The event keeps `intent.test_mode` (`{since, until}`), and its
+rating is a staged test's: never a label in the clip's dataset, an example for the judges,
+a suggestion, a calibration mark, a deep-analysis draft or a number in `/status` and
+`vidette eval alerts`. A clip that started in the window and is judged after it ends is
+still part of the test.
+
+It ends by itself, and the bot says so once, in one line, where it was started:
+`🧪 Test mode is over, back to normal.` (with a button for another 15 minutes). `/test
+stop` ends it early; its reply is the only message. The window lives in the database
+(`test_mode` in the meta table), so a restart keeps it; a test that ended while the
+service was down is announced when it is back, up to an hour late, after that only
+noted. `/status` shows `🧪 Test mode until 21:15` while it is on.
 
 ### Where the time went
 

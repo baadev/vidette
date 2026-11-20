@@ -25,7 +25,7 @@ from typing import Any, Literal
 from vidette.core.config import DigestRuleConfig, PolicyConfig, VidetteConfig
 from vidette.db import EventRow
 from vidette.preferences.guard import is_night, protected, rule_covering
-from vidette.preferences.ratings import NOT_NEEDED_EXAMPLE, read
+from vidette.preferences.ratings import NOT_NEEDED_EXAMPLE, of_event
 from vidette.telegram.routing import alerting_verdict
 
 META_PREFIX = "preferences.suggestion:"
@@ -113,8 +113,7 @@ def find(config: VidetteConfig, rows: Iterable[EventRow], *, now: float) -> list
     for row in rows:
         if row.started_at < since or row.state != "confirmed":
             continue
-        review = (row.intent or {}).get("review")
-        rating = read(review if isinstance(review, Mapping) else None, row.feedback)
+        rating = of_event(row.intent, row.feedback)
         if rating is None or rating.test or rating.useful is None:
             continue
         verdict = alerting_verdict(row.intent, row.policy)

@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
+from vidette import testmode
 from vidette.core.config import PolicyConfig, VidetteConfig, Wake
 from vidette.db import EventRow
 from vidette.telegram.routing import alerting_verdict, decide
@@ -140,10 +141,12 @@ def rating_split(
     config: VidetteConfig, rows: Iterable[EventRow], answers: Mapping[str, Sequence[str]]
 ) -> RatingSplit:
     """A judge was right about an alert rated right when it alone would have sent it,
-    and about one rated wrong when it alone would not have. Disputed answers and verdicts
-    without both opinions are left out."""
+    and about one rated wrong when it alone would not have. Disputed answers, verdicts
+    without both opinions and the events of test mode (vidette.testmode) are left out."""
     split = RatingSplit()
     for row in rows:
+        if testmode.is_test(row.intent):
+            continue
         truth = merge_truth(answers.get(row.id) or ())
         found = pair(row)
         if truth not in ("right", "wrong") or found is None:

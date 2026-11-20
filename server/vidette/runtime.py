@@ -76,6 +76,7 @@ from vidette.preferences.memory import PreferenceMemory
 from vidette.telegram import i18n
 from vidette.telegram.i18n import t
 from vidette.telegram.service import TelegramService
+from vidette.testmode import TestMode
 from vidette.triage.service import Triager
 from vidette.verdicts.base import Judge
 from vidette.verdicts.routed import RoutedJudge, routed
@@ -166,6 +167,8 @@ class AppRuntime:
             asks=config.asks_over_budget,
         )
         self.vlm_ledger = SwitchedLedger(MetaLedger(self.db), self.cloud_switch)
+        # `/test` in the bot: for a while the household counts as strangers (vidette.testmode)
+        self.test_mode = TestMode(self.db)
         self._vlm_clients: list[VisionClient] = []
         self._incident_clients: list[VisionClient] = []  # one per backend (ADR-0023)
         # one model slot per server for everything in this process (ADR-0019)
@@ -221,6 +224,7 @@ class AppRuntime:
             incidents=self.incidents,
             camera_ai=self.camera_ai,
             preferences=self.preferences,
+            test_mode=self.test_mode,
         )
         self.telegram: TelegramService | None = None
         telegram = config.notifications.telegram
@@ -240,6 +244,7 @@ class AppRuntime:
                 cloud=self.cloud_switch,
                 preferences=self.preferences,
                 config_path=config_path,
+                test_mode=self.test_mode,
             )
         self.deep: DeepWorker | None = None
         if config.understanding.deep.enabled:
@@ -541,6 +546,7 @@ class AppRuntime:
     async def start(self, *, workers: bool = True) -> None:
         await self.db.connect()
         await self.cloud_switch.load()  # the paid model's off switch survives restarts
+        await self.test_mode.load()  # so does a test going on (`/test`)
         await self.cameras.load()  # their folders join the incident sources
         if not workers:
             return

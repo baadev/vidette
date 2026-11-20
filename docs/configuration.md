@@ -292,8 +292,12 @@ policies:
 ```
 
 `known_people: quiet` tells the judge that people the local face check recognized as
-known never need an alert by themselves; anyone else is judged as usual. `vidette
-validate` warns when it is set while `people.enabled` is false.
+known never need an alert by themselves; anyone else is judged as usual. It is told to the
+judge of a policy without [levels](#levels); with levels, a level's `wake: unless_known`
+says it for that level. `vidette validate` warns when it is set while `people.enabled` is
+false. During [test mode](telegram.md#test-mode) (`/test` in the bot, 15 or 60 minutes)
+it is ignored on every policy, and the household counts as strangers wherever who wakes
+is decided; faces too small to tell count as they always do.
 
 ### Levels
 

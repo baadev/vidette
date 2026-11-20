@@ -22,8 +22,10 @@ not useful, which is what calibration (ADR-0020) and the digest count.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
+
+from vidette import testmode
 
 Correctness = Literal["right", "wrong"]
 
@@ -64,6 +66,17 @@ def correctness(useful: bool, reason: str | None) -> Correctness | None:
     if reason is None:
         return None
     return "right" if reason in RIGHT_BUT_NOT_NEEDED else "wrong"
+
+
+def of_event(intent: Mapping[str, Any] | None, feedback: str | None) -> Rating | None:
+    """The rating kept on an event (`intent.review`, then the `feedback` column). An
+    event of test mode (vidette.testmode) is a staged test's, whatever was answered and
+    wherever (the bot, the web app)."""
+    review = (intent or {}).get("review")
+    rating = read(review if isinstance(review, Mapping) else None, feedback)
+    if rating is not None and not rating.test and testmode.is_test(intent):
+        return replace(rating, test=True)
+    return rating
 
 
 def read(review: Mapping[str, Any] | None, feedback: str | None = None) -> Rating | None:

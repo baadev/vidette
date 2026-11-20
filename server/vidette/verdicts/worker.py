@@ -75,6 +75,11 @@ through it once before the policies are judged. The report rides along to the ju
 (names for a local model only) and is kept in the event's `intent.people`, with face
 crops under `media_dir/faces/<event id>/` for the web app's confirm buttons. A failed
 face check never blocks the verdict: it is recorded and the judge runs without it.
+
+Test mode (vidette.testmode, `/test` in the bot): an event that started during a test is
+judged with the household as strangers (the judge's facts, no reference photos of them,
+no `known_people: quiet` rule; so the household-vehicles rule and the preference guard
+read them too) and keeps `intent.test_mode`; the face check's own report is kept as it is.
 """
 
 from __future__ import annotations
@@ -90,6 +95,7 @@ from typing import Any, Protocol
 
 from pydantic import ValidationError
 
+from vidette import testmode
 from vidette.calibration.service import Calibrator
 from vidette.cameraai.evidence import camera_rule
 from vidette.core.config import PolicyConfig, Sensitivity, VidetteConfig, VlmBackend, Wake
@@ -247,7 +253,9 @@ class VerdictWorker:
         alert_clip_wait_s: float = ALERT_CLIP_WAIT_S,
         camera_ai: CameraAiHint | None = None,
         preferences: PreferenceMemory | None = None,
+        test_mode: testmode.TestMode | None = None,
     ) -> None:
+        self._test_mode = test_mode  # `/test`: the household counts as strangers
         self._camera_ai = camera_ai
         self._preferences = preferences
         self._triage = triage
@@ -690,6 +698,15 @@ class VerdictWorker:
                 return row
         return None
 
+    def _staged(self, incident: Incident, row: EventRow) -> dict[str, Any] | None:
+        """`intent.test_mode` when the event started during a test (`/test`), or its early
+        window was judged as one; None otherwise."""
+        window = self._test_mode.covering(incident.started_at) if self._test_mode else None
+        if window is not None:
+            return window.record()
+        kept = testmode.record(row.intent)
+        return dict(kept) if kept is not None else None
+
     async def _case(self, incident: Incident, row: EventRow, frames: int) -> Case:
         if incident.media:
             return Case(incident=incident, media=tuple(Path(m) for m in incident.media))
@@ -756,6 +773,7 @@ class VerdictWorker:
         started = self._clock()
         judge = self._judge(backend)
         frames = self._config.understanding.vlm.frames_per_call
+        staged = self._staged(incident, row)
         case = await self._case(incident, row, frames)
         triage = (row.intent or {}).get("triage")
         if isinstance(triage, dict):  # which judge a routed clip goes to (ADR-0026)
@@ -795,12 +813,17 @@ class VerdictWorker:
             else:
                 case = replace(case, people=report)
                 people = report.model_dump(mode="json")
+        if staged is not None:  # test mode: the household counts as strangers
+            case = replace(case, household_unknown=True)
+            if report is not None:
+                case = replace(case, people=testmode.household_unknown(report))
         judged_case = case  # what every judge is given (a second opinion too)
         windowed: dict[str, Any] | None = None
         results: list[tuple[PolicyConfig, Verdict]] = []
         for policy in policies:
             if planned is None:
-                verdict = await judge.judge(case, policy_text(policy))
+                text = policy_text(policy, test_mode=case.household_unknown)
+                verdict = await judge.judge(case, text)
             else:
                 verdict, shown, windowed = await self._judge_windows(judge, case, policy, planned)
                 chosen = shown
@@ -826,6 +849,8 @@ class VerdictWorker:
             intent["people"] = previous["people"]
         if windowed is not None:
             intent["windows"] = windowed
+        if staged is not None:
+            intent[testmode.KEY] = staged
         if self._triage is None:  # with the pre-filter, it kept the evidence already
             camera_ai = await self._camera_evidence(incident)
             if camera_ai is not None:
@@ -998,7 +1023,7 @@ class VerdictWorker:
             if not pending_local(first):
                 results.append((policy, first))
                 continue
-            text = policy_text(policy)
+            text = policy_text(policy, test_mode=case.household_unknown)
             if job.planned is None:
                 second = await judge.judge(case, text)
             else:
@@ -1213,7 +1238,7 @@ class VerdictWorker:
         (the one with the last sighting). Returns the verdict (with every window's calls
         and costs added up), the frames it was given, and what is kept on the event."""
         track, windows, sets = planned
-        text: PolicyText = policy_text(policy)
+        text: PolicyText = policy_text(policy, test_mode=case.household_unknown)
         judged: list[tuple[int, Verdict]] = []
         held_back = 0
         for index, frames in enumerate(sets):
@@ -1303,12 +1328,12 @@ class VerdictWorker:
     ) -> None:
         """`intent.lowered` when a `digest_only` rule or the judge's reading of the
         household's examples asks to send this alert to the digest (ADR-0033); with
-        `kept` when a protection keeps it waking (vidette.preferences.guard)."""
-        people = intent.get("people")
+        `kept` when a protection keeps it waking (vidette.preferences.guard). In test
+        mode the household counts as strangers here too."""
         found = lowering(
             policy,
             verdict_record(policy, verdict),
-            people if isinstance(people, dict) and "seen" in people else None,
+            testmode.alerting_people(intent),
             row.camera,
             row.started_at,
             settings=self._config.understanding.preferences,

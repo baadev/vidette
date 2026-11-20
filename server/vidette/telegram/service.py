@@ -13,6 +13,8 @@
     getUpdates (long poll) ─▶ only `allowed_chats`
         /status /live /quiet /help    commands, answered where they were asked
         /label                        drafts reviewed one clip at a time (review.py)
+        /test                         15 or 60 minutes when the household counts as
+                                      strangers (vidette.testmode); its end said once
         button presses                👍 useful, 👎 not useful (one tap why), "Who is it?",
                                       ↩️ correct: the event's feedback and rating, a
                                       reviewed label in the clip's dataset, people confirm;
@@ -48,6 +50,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import ValidationError
 
+from vidette import testmode
 from vidette.assistant.agent import Assistant, clean_answer
 from vidette.assistant.tools import Tools
 from vidette.calibration.service import Calibrator, Change, safe_review
@@ -133,8 +136,9 @@ REFRESH_TOPICS = frozenset({"event.updated", "event.dismissed"})  # the whole cl
 EARLY_MARK = ".early"  # a clip path inside a dataset's early windows
 MAX_DIGEST_EVENTS = 5000
 _FAILURE_EMIT_EVERY = 10
-COMMANDS = ("status", "live", "quiet", "tuning", "label", "help")  # `cmd.<name>` in the catalog
+COMMANDS = ("status", "live", "quiet", "test", "tuning", "label", "help")  # `cmd.<name>`
 QUIET_OFF_WORDS = frozenset({"off", "stop", "выкл", "стоп"})  # /quiet off, in any language
+TEST_END_SAY_S = 3600.0  # a test that ended while the service was down: said this late at most
 UNJUDGED_REASONS = (  # what a verdict's summary says → `unjudged.<key>` in the catalog
     ("context size", "context"),
     ("timeout", "timeout"),
@@ -149,6 +153,16 @@ UNJUDGED_REASONS = (  # what a verdict's summary says → `unjudged.<key>` in th
     ("no frames", "no_frames"),
     ("switched off", "off"),
 )
+
+
+def _test_keyboard(*actions: str) -> dict[str, Any]:
+    """Test mode's buttons in one row: "15", "60" (minutes from now) and "stop"."""
+    return {
+        "inline_keyboard": [
+            [{"text": t(f"kb.test_{action}"), "callback_data": f"tm:{action}"}
+             for action in actions]
+        ]
+    }  # fmt: skip
 
 
 def _cloud_keyboard(*actions: str) -> dict[str, Any]:
@@ -236,6 +250,7 @@ class TelegramService:
         cloud: CloudSwitch | None = None,
         preferences: PreferenceMemory | None = None,
         config_path: Path | None = None,
+        test_mode: testmode.TestMode | None = None,
     ) -> None:
         telegram = config.notifications.telegram
         if telegram is None:
@@ -256,6 +271,9 @@ class TelegramService:
         if cloud is not None and config.asks_over_budget:
             cloud.ask = self.ask_over_cap
         self._identities = identities
+        # `/test`: the household counts as strangers for a while (shared with the worker)
+        self.test_mode = test_mode if test_mode is not None else testmode.TestMode(db, clock=clock)
+        self._test_changed = asyncio.Event()  # started or stopped: the end is due anew
         self._incidents = incidents  # the other cameras' events linked to an alert
         # name prompts waiting for a reply: (chat, prompt message id) → (alert row, face,
         # status). In memory: after a restart the person taps the button again.
@@ -316,6 +334,7 @@ class TelegramService:
             asyncio.create_task(self._digests(), name="telegram:digest"),
             asyncio.create_task(self._resend(), name="telegram:resend"),
             asyncio.create_task(self.review.offer_loop(), name="telegram:review-offer"),
+            asyncio.create_task(self._test_mode_loop(), name="telegram:test-mode"),
         ]
 
     async def stop(self) -> None:
@@ -632,8 +651,7 @@ class TelegramService:
         verdict = alerting_verdict(row.intent, row.policy)
         policy = self._policy(row.policy or verdict.get("policy"))
         wake = policy.wake_for(verdict.get("label")) if policy is not None else Wake.unless_quiet
-        people = (row.intent or {}).get("people")
-        people = people if isinstance(people, Mapping) and "seen" in people else None
+        people = testmode.alerting_people(row.intent)  # a test: the household as strangers
         persons = verdict.get("persons") if isinstance(verdict.get("persons"), int) else None
         calibrated = say.calibrated(row.intent)
         lowered = digest_bound(row.intent)
@@ -752,6 +770,7 @@ class TelegramService:
             + (t("who.raised") if was_raised(policy, verdict) else ""),
             alert=row.state == EventState.confirmed.value,
             test=bool(data.get("test")),
+            test_mode=testmode.until(row.intent),
             note=data.get("note"),
             extra=tuple(data.get("extra") or ()),
             mark=self._mark(data),
@@ -1445,6 +1464,8 @@ class TelegramService:
             )
             await self.db.set_meta(QUIET_KEY.format(chat=chat), repr(until or 0.0))
             await self.api.send_message(chat, say.quiet_text(until, now=now), thread_id=thread)
+        elif command in testmode.COMMAND_WORDS:
+            await self.test_command(chat, thread, rest)
         elif command == "tuning":
             await self.send_tuning(chat, thread=thread)
         elif command in LABEL_WORDS:
@@ -1481,6 +1502,11 @@ class TelegramService:
         if len(parts) == 2 and parts[0] == "b":
             await self.api.answer_callback_query(
                 callback_id, await self.cloud_button(parts[1], message)
+            )
+            return
+        if len(parts) == 2 and parts[0] == "tm":
+            await self.api.answer_callback_query(
+                callback_id, await self.test_button(parts[1], message)
             )
             return
         if len(parts) == 3 and parts[0] == "c" and parts[1].isdigit() and parts[2] == "undo":
@@ -1754,7 +1780,8 @@ class TelegramService:
             review["useful"] = useful
         if reason:
             review["reason"] = reason
-        if test:
+        staged = testmode.is_test(event.intent)  # an event of test mode: never a label
+        if test or staged:
             review["test"] = True  # staged by one of us: right, and kept apart in the numbers
         if note:
             review["note"] = note
@@ -1763,7 +1790,7 @@ class TelegramService:
         await self.db.update_event(event.id, intent=intent)
         data.pop("problem", None)
         data.pop("label_pending", None)
-        if self.tg.labels and event.clip_path:
+        if self.tg.labels and event.clip_path and not staged:
             found = reasons.BY_CODE.get(reason or "")
             recorded = await self._label(
                 event, verdict, policy, answer, reason=reason,
@@ -2235,6 +2262,115 @@ class TelegramService:
                 await self._failed("paid model button", exc)
         return toast
 
+    # --- test mode (vidette.testmode) -------------------------------------------------------
+
+    def _test_on(self, window: testmode.Window) -> tuple[str, dict[str, Any]]:
+        """The line that says a test is on, and its buttons: the other length, and stop."""
+        now = self._clock()
+        other = "15" if window.until - now > 16 * 60 else "60"
+        text = t("testmode.on", time=say.clock(window.until, now=now))
+        return text, _test_keyboard(other, "stop")
+
+    async def _start_test(self, minutes: int, chat: int, thread: int | None) -> testmode.Window:
+        window = await self.test_mode.start(minutes, chat=chat, thread=thread)
+        self._test_changed.set()
+        logger.info("test mode on until %s (%d min): the household counts as strangers",
+                    say.clock(window.until), minutes)  # fmt: skip
+        return window
+
+    async def _stop_test(self) -> tuple[str, dict[str, Any] | None]:
+        stopped = await self.test_mode.stop()
+        self._test_changed.set()
+        if stopped is None:
+            return t("testmode.not_on"), _test_keyboard("15", "60")
+        logger.info("test mode stopped early")
+        return t("testmode.stopped"), None
+
+    async def test_command(self, chat: int, thread: int | None, words: str) -> None:
+        """`/test` (or its word in the bot's language, `testmode.COMMAND_WORDS`): on for 15
+        minutes; `/test 60` for an hour; `/test stop`."""
+        choice = testmode.minutes_from(words)
+        markup: dict[str, Any] | None
+        if choice == "stop":
+            text, markup = await self._stop_test()
+        elif choice is None or isinstance(choice, int):
+            window = await self._start_test(choice or testmode.MINUTES[0], chat, thread)
+            text, markup = self._test_on(window)
+        else:
+            text, markup = t("testmode.usage"), _test_keyboard("15", "60")
+        await self.api.send_message(chat, text, thread_id=thread, reply_markup=markup)
+
+    async def test_button(self, action: str, message: Mapping[str, Any]) -> str | None:
+        """The buttons under test mode's messages: on for 15 or 60 minutes from now, or
+        stop. The pressed message says what is in force now."""
+        chat = (message.get("chat") or {}).get("id")
+        message_id = message.get("message_id")
+        thread = message.get("message_thread_id")
+        if not isinstance(chat, int):
+            return t("toast.gone")
+        markup: dict[str, Any] | None
+        if action in ("15", "60"):
+            window = await self._start_test(
+                int(action), chat, thread if isinstance(thread, int) else None
+            )
+            text, markup = self._test_on(window)
+            toast = t("toast.test_on", time=say.clock(window.until, now=self._clock()))
+        elif action == "stop":
+            text, markup = await self._stop_test()
+            toast = t("toast.test_off")
+        else:
+            return t("toast.gone")
+        if isinstance(message_id, int):
+            try:
+                await self.api.edit_message_text(chat, message_id, text, reply_markup=markup)
+            except TelegramError as exc:  # the switch is set; only the words did not change
+                await self._failed("test mode button", exc)
+        return toast
+
+    async def end_test_mode(self) -> float | None:
+        """Once a test is over, say so in one line, once, in the chat it was started from
+        (with a button to start another); a test that ended while the service was down,
+        up to TEST_END_SAY_S late, after that it is only marked as said. Returns how long
+        until there may be something to say (None: not before a test starts or stops)."""
+        window = self.test_mode.window
+        now = self._clock()
+        if window is None or window.said_end:
+            return None
+        if now < window.until:
+            return window.until - now
+        recent = now - window.until <= TEST_END_SAY_S
+        if window.chat is not None and self.allowed(window.chat) and recent:
+            try:
+                await self.api.send_message(
+                    window.chat, t("testmode.ended"), thread_id=window.thread,
+                    reply_markup=_test_keyboard("15"),
+                )  # fmt: skip
+            except TelegramError as exc:
+                await self._failed("test mode end", exc)
+                if exc.transient:
+                    return RESEND_RETRY_S[0]  # said when Telegram takes it
+        await self.test_mode.end_said()
+        logger.info("test mode ended by itself")
+        return None
+
+    async def _test_mode_loop(self) -> None:
+        while True:
+            self._test_changed.clear()
+            try:
+                wait = await self.end_test_mode()
+            except Exception as exc:  # the loop survives anything
+                await self._failed("test mode", exc)
+                wait = 60.0
+            changed = asyncio.ensure_future(self._test_changed.wait())
+            waiting: set[asyncio.Future[Any]] = {changed}
+            if wait is not None:
+                waiting.add(asyncio.ensure_future(self._sleep(max(1.0, wait))))
+            try:
+                await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for task in waiting:
+                    task.cancel()
+
     # --- calibration (ADR-0020) -------------------------------------------------------------
 
     def _calibration_what(self, policy: str, scenario: str, camera: str) -> str:
@@ -2570,6 +2706,7 @@ class TelegramService:
         quiet = None
         for chat in self.tg.recipient_chats[:1]:
             quiet = await self.quiet_until(chat)
+        testing = self.test_mode.active()
         judged = sum(1 for r in rows if r.state in ("confirmed", "dismissed"))
         useful = await self._usefulness_lines(now)
         return say.status_text(
@@ -2580,6 +2717,7 @@ class TelegramService:
             cameras=today,
             last_alert=last_text,
             quiet_until=quiet,
+            test_until=testing.until if testing is not None else None,
             latency=latency,
             judges=await self.judges_text(),
             useful=useful,

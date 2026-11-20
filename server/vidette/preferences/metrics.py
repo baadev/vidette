@@ -5,7 +5,7 @@ time of day, for /status and `vidette eval alerts` (ADR-0033).
 reason, a wrong description included). Answers given before ADR-0033 count as useful
 when they said "right" and not useful when they said "false alarm"; how many of the
 ratings were read that way is said next to the numbers (`inferred`). Staged tests
-(ADR-0022) are left out.
+(ADR-0022) and the events of test mode (vidette.testmode) are left out.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from vidette.db import EventRow
-from vidette.preferences.ratings import read
+from vidette.preferences.ratings import of_event
 from vidette.telegram.routing import alerting_verdict
 
 # (name, first hour, end hour): the parts of a day the numbers are split by
@@ -111,8 +111,7 @@ def rated_events(rows: Iterable[EventRow]) -> list[Rated]:
     for row in rows:
         if row.feedback is None or row.state != "confirmed":
             continue
-        review = (row.intent or {}).get("review")
-        rating = read(review if isinstance(review, Mapping) else None, row.feedback)
+        rating = of_event(row.intent, row.feedback)
         if rating is None or rating.test or rating.useful is None:
             continue
         label = alerting_verdict(row.intent, row.policy).get("label")

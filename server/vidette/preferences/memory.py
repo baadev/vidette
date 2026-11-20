@@ -5,8 +5,8 @@ descriptions of alerts rated useful, and of alerts rated not useful for a reason
 says the description was about something not needed (right but not needed, passers-by,
 their own car, a car driving past). Never a description the household called wrong,
 never "one of us" (a stranger looks the same to a judge: the face check tells them
-apart), never a staged test. Newest first, at most `examples` of each kind per camera,
-each at most `example_chars`, with "day" or "night" in front.
+apart), never a staged test or an event of test mode. Newest first, at most `examples`
+of each kind per camera, each at most `example_chars`, with "day" or "night" in front.
 
 Nothing but those words goes to a judge: no image, no event id, no time. Names of the
 household and of familiar people, and anything that looks like a number plate, are
@@ -21,13 +21,13 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from vidette.core.config import PreferencesConfig, VidetteConfig
 from vidette.db import Database, EventRow
 from vidette.preferences.guard import is_night
-from vidette.preferences.ratings import Rating, read
+from vidette.preferences.ratings import Rating, of_event
 from vidette.telegram.routing import alerting_verdict, said
 from vidette.verdicts.base import PreferenceText
 
@@ -90,8 +90,7 @@ def examples_from(
     names = list(names)
     found: list[Example] = []
     for row in rows:
-        review = (row.intent or {}).get("review")
-        rating = read(review if isinstance(review, Mapping) else None, row.feedback)
+        rating = of_event(row.intent, row.feedback)
         if rating is None:
             continue
         example = example_of(row, rating, settings, names)

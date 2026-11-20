@@ -34,6 +34,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from vidette import testmode
 from vidette.core.config import OTHER_SCENARIO, CalibrationConfig, PolicyConfig, Wake
 from vidette.db import CalibrationRow, EventRow
 from vidette.telegram.routing import alerting_verdict
@@ -178,10 +179,13 @@ def effect(
 
 
 def marks_from(rows: Iterable[EventRow]) -> list[Mark]:
-    """The marks on confirmed events, from their rows (feedback, review, calibration)."""
+    """The marks on confirmed events, from their rows (feedback, review, calibration).
+    An event of test mode (vidette.testmode) was staged: it marks nothing."""
     marks: list[Mark] = []
     for row in rows:
         if row.feedback not in ("up", "down") or row.state != "confirmed":
+            continue
+        if testmode.is_test(row.intent):
             continue
         verdict = alerting_verdict(row.intent, row.policy)
         scenario = verdict.get("label")

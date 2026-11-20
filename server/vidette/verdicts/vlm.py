@@ -399,7 +399,9 @@ class VlmJudge:
             return Verdict(alert=False, abstained=True, rationale="no frames to look at")
         local = endpoint.backend is VlmBackend.local
         shared = self.identities is not None and not local
-        references = self.identities.get() if self.identities is not None and shared else []
+        # in test mode the household counts as strangers: no photo of them goes along
+        faces = shared and not case.household_unknown
+        references = self.identities.get() if self.identities is not None and faces else []
         vehicles = self.vehicles.at(case.incident.camera) if self.vehicles is not None else []
         photos = await self.vehicles.references(vehicles) if self.vehicles and shared else []
         facts = case_facts(

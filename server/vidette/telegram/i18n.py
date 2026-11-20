@@ -94,6 +94,7 @@ EN: dict[str, str] = {
     "who.raised": " · level raised: not the first visit",
     # the alert
     "alert.test": "🧪 <b>Channel test</b> (a real clip, the real judge)",
+    "alert.test_mode": "🧪 Test mode until {time}",
     "alert.title": "{icon} <b>Alert: {level}</b>",
     "alert.not_alert": "🔔 <b>An event, not an alert</b>",
     "alert.more_here": "More on this camera: {n}",
@@ -245,6 +246,7 @@ EN: dict[str, str] = {
     "cmd.status": "cameras, today's events, the digest",
     "cmd.live": "live video (coming in the Vidette app)",
     "cmd.quiet": "quiet for an hour; /quiet off to end it",
+    "cmd.test": "🧪 test: 15 min when our own people wake you like strangers",
     "cmd.help": "what the bot can do",
     "cmd.tuning": "what your 👍/👎 changed, and undo",
     "cmd.label": "label clips one by one",
@@ -278,6 +280,7 @@ EN: dict[str, str] = {
     "status.last_alert": "Last alert: {what}",
     "status.no_alert": "none",
     "status.quiet": "🔕 Quiet until {time}",
+    "status.test_mode": "🧪 Test mode until {time}",
     "live": "📹 Live video will be right in the Vidette app, no other software. Until then: "
     "the latest events and the digest with /status.",
     "quiet.off": "🔔 Quiet is off: alerts arrive as usual.",
@@ -288,6 +291,8 @@ EN: dict[str, str] = {
     "/status: cameras, today's events, the last alert and the digest\n"
     "/live: live video (coming in the Vidette app)\n"
     "/quiet: quiet for an hour (critical alerts still come), /quiet off: end it\n"
+    "/test: 15 minutes when our own people wake you like strangers, to try the alerts "
+    "(/test 60: an hour, /test stop: end it)\n"
     "/tuning: what your 👍/👎 changed, and undo\n"
     "/label: label clips one by one (a short video, the model's guess, a few buttons)\n"
     "Under an alert: 👍 right, 👎 false alarm (I'll ask why), Who is it?, Not sure, "
@@ -322,6 +327,19 @@ EN: dict[str, str] = {
     "toast.cloud_go": "Keeping it on",
     "toast.cloud_off": "Paid model off",
     "toast.cloud_on": "Paid model on",
+    # test mode (vidette.testmode): the household counts as strangers for a while
+    "testmode.on": "🧪 Test mode until {time}: our own people wake you like strangers, on "
+    "every camera. These alerts come marked and stay out of the numbers. It ends by itself.",
+    "testmode.stopped": "🧪 Test mode is off, back to normal.",
+    "testmode.ended": "🧪 Test mode is over, back to normal.",
+    "testmode.not_on": "🧪 Test mode is not on.",
+    "testmode.usage": "🧪 /test: 15 minutes when our own people wake you like strangers; "
+    "/test 60: an hour; /test stop: end it.",
+    "kb.test_15": "🧪 15 min",
+    "kb.test_60": "🧪 60 min",
+    "kb.test_stop": "⏹ Stop",
+    "toast.test_on": "Test mode until {time}",
+    "toast.test_off": "Test mode off",
     "judge.compare": "; clips with people: both judge, {decides}",
     "judge.decides.either": "an alert from either goes out",
     "judge.decides.cloud": "the cloud decides",
@@ -582,6 +600,7 @@ RU: dict[str, str] = {
     "who.no_face": "лицо не найдено",
     "who.raised": " · уровень поднят: приходит не первый раз",
     "alert.test": "🧪 <b>Проверка канала</b> (настоящий клип, настоящий судья)",
+    "alert.test_mode": "🧪 Тестовый режим до {time}",
     "alert.title": "{icon} <b>Тревога: {level}</b>",
     "alert.not_alert": "🔔 <b>Событие, не тревога</b>",
     "alert.more_here": "Ещё на этой камере: {n}",
@@ -720,6 +739,7 @@ RU: dict[str, str] = {
     "cmd.status": "камеры, события за сегодня, сводка",
     "cmd.live": "живое видео (будет в приложении Vidette)",
     "cmd.quiet": "тишина на час; /quiet off снять",
+    "cmd.test": "🧪 тест: 15 минут свои будят, как чужие",
     "cmd.help": "что умеет бот",
     "cmd.tuning": "что изменили ваши 👍/👎, и отмена",
     "cmd.label": "разметка клипов по одному",
@@ -750,6 +770,7 @@ RU: dict[str, str] = {
     "status.last_alert": "Последняя тревога: {what}",
     "status.no_alert": "не было",
     "status.quiet": "🔕 Тишина до {time}",
+    "status.test_mode": "🧪 Тестовый режим до {time}",
     "live": "📹 Живое видео будет прямо в приложении Vidette, без отдельных программ. Пока его "
     "нет: последние события и сводка по команде /status.",
     "quiet.off": "🔔 Тишина выключена: тревоги приходят как обычно.",
@@ -759,6 +780,8 @@ RU: dict[str, str] = {
     "/status: камеры, события за сегодня, последняя тревога и сводка\n"
     "/live: живое видео (будет в приложении Vidette)\n"
     "/quiet: тишина на час (критичное всё равно придёт), /quiet off: снять\n"
+    "/test (или /тест): 15 минут свои будят, как чужие, чтобы проверить тревоги "
+    "(/тест 60: на час, /тест стоп: выключить)\n"
     "/tuning: что изменили ваши 👍/👎, и отмена\n"
     "/label (или /разметка): разметка клипов по одному: короткое видео, догадка модели, "
     "кнопки\n"
@@ -793,6 +816,18 @@ RU: dict[str, str] = {
     "toast.cloud_go": "Продолжаем",
     "toast.cloud_off": "Платная модель выключена",
     "toast.cloud_on": "Платная модель включена",
+    "testmode.on": "🧪 Тестовый режим до {time}: свои будят, как чужие, на всех камерах. "
+    "Такие тревоги приходят с пометкой и не попадают в статистику. Выключится сам.",
+    "testmode.stopped": "🧪 Тестовый режим выключен, всё как обычно.",
+    "testmode.ended": "🧪 Тестовый режим закончился, всё как обычно.",
+    "testmode.not_on": "🧪 Тестовый режим и так выключен.",
+    "testmode.usage": "🧪 /тест: 15 минут свои будят, как чужие; /тест 60: на час; "
+    "/тест стоп: выключить.",
+    "kb.test_15": "🧪 15 мин",
+    "kb.test_60": "🧪 60 мин",
+    "kb.test_stop": "⏹ Стоп",
+    "toast.test_on": "Тест до {time}",
+    "toast.test_off": "Тест выключен",
     "judge.compare": "; клипы с людьми: судят обе модели, {decides}",
     "judge.decides.either": "тревога, если её подняла любая",
     "judge.decides.cloud": "решает облако",

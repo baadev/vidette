@@ -46,6 +46,7 @@ Last full review: 2026-11-20.
 | [A cloud judge for the clips with people, the local model as fallback](#a-cloud-judge-for-the-clips-with-people-the-local-model-as-fallback) | list | experimental | 2026-11-20 |
 | [Two judges, and who decides](#two-judges-and-who-decides) | list | experimental | 2026-11-20 |
 | [Known people, recognised on your machine](#known-people-recognised-on-your-machine) | list | live | 2026-11-14 |
+| [Test mode: the household counts as strangers for a while](#test-mode-the-household-counts-as-strangers-for-a-while) | list | experimental | 2026-11-21 |
 | [Opt-in: the cloud judge may know the household](#opt-in-the-cloud-judge-may-know-the-household) | list | experimental | 2026-11-20 |
 | [The household's own vehicles](#the-households-own-vehicles) | list | experimental | 2026-11-20 |
 | [Questions in plain words, and MCP](#questions-in-plain-words-and-mcp) | list | live | 2026-11-15 |
@@ -337,6 +338,27 @@ Last full review: 2026-11-20.
   ([HA forum](https://community.home-assistant.io/t/frigate-ai-notification-multi-camera-include-exclude-zones-llmvision-low-noise/937467)).
 - **Tier:** list. Expected, not special; the safety rule (critical wakes even for the
   household) is the line worth a sentence.
+
+### Test mode: the household counts as strangers for a while
+
+- **For you:** once the household's own movements stop waking anyone, a test of your own
+  (trying the door, the gate, your car) stops waking anyone too. `/test` in the bot makes
+  the household count as strangers on every camera for 15 minutes (or 60), so the test
+  wakes you the way a stranger would; its alerts say «🧪 Test mode until 21:15» and stay
+  out of the useful rate, the labels, the evaluation and what the judges learn. It ends
+  by itself and says so once.
+- **Since:** 2026-11-21 ([docs/telegram.md](../telegram.md#test-mode)).
+- **Status:** experimental. 🚧 in the roadmap: tested against a fake Telegram API and a
+  scripted judge; not yet used for a real staged test.
+- **Others:** alarm systems have a timed test mode, the other way round: alarms still
+  sound and the monitoring centre is not called (abode, 30 minutes,
+  [help](https://help.goabode.com/en/articles/8940986-testing-your-system-test-mode);
+  Xfinity, 30 minutes,
+  [support](https://www.xfinity.com/support/articles/xhs-test-alarm)). Not found on the
+  review date: a camera product that lifts its own known-face quiet for a test.
+- **Demand:** not measured; it came up on a test deployment as soon as the quiet rule
+  for known people was turned on.
+- **Tier:** list, near the end. Small, but it is what makes the quiet rule trustworthy.
 
 ### Opt-in: the cloud judge may know the household
 

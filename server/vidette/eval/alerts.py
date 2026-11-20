@@ -55,6 +55,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from vidette import testmode
 from vidette.core.config import VidetteConfig, VlmBackend, Wake
 from vidette.core.events import InProcessEventBus
 from vidette.core.incidents import Incident
@@ -146,9 +147,10 @@ def _merge_truth(answers: Iterable[str]) -> Truth:
 
 def build_set(database: Path) -> list[RatedAlert]:
     """Every alert the bot sent that got a rating (useful or not, ADR-0033) or an answer
-    (right or wrong, before it), one entry per event, oldest first (read-only). Test
-    alerts (`/test`) are left out; an answer "it was me, a test" on a real alert stays a
-    real answer."""
+    (right or wrong, before it), one entry per event, oldest first (read-only). Channel
+    tests (`vidette telegram try`) and the events of test mode (`/test` in the bot,
+    vidette.testmode) are left out; an answer "it was me, a test" on a real alert stays
+    a real answer."""
     if not database.is_file():
         raise FileNotFoundError(f"no database at {database}")
     conn = sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=5.0)
@@ -180,7 +182,7 @@ def build_set(database: Path) -> list[RatedAlert]:
     found: list[RatedAlert] = []
     for event_id, said in answers.items():
         row = events.get(event_id)
-        if row is None:
+        if row is None or testmode.is_test(row.intent):
             continue
         truth = _merge_truth(said)
         rated = {u for u, _said in useful.get(event_id, [])}

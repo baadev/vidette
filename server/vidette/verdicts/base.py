@@ -56,8 +56,10 @@ class PolicyText:
         )
 
 
-def policy_text(policy: PolicyConfig) -> PolicyText:
-    """A config policy as the judge hears it (live and in tools alike)."""
+def policy_text(policy: PolicyConfig, *, test_mode: bool = False) -> PolicyText:
+    """A config policy as the judge hears it (live and in tools alike). In test mode
+    (`vidette.testmode`) without the `known_people: quiet` rule: the household counts as
+    strangers."""
     levels = tuple(
         LevelText(
             name=name,
@@ -72,7 +74,7 @@ def policy_text(policy: PolicyConfig) -> PolicyText:
     return PolicyText(
         policy.name,
         policy.description,
-        policy.known_people,
+        "judge" if test_mode else policy.known_people,
         levels,
         min_confidence=policy.sensitivity.min_confidence,
         vehicle_rule=None if rule is None else (rule.stranger, rule.household),
@@ -134,6 +136,9 @@ class Case:
     # what the household rated useful or not needed on this camera (ADR-0033): told to
     # every judge apart from the policy, which answers `owner_wants`
     preferences: PreferenceText | None = None
+    # test mode (vidette.testmode): the household counts as strangers. `people` already
+    # reads them so; a judge shows no reference photo of them either (ADR-0029)
+    household_unknown: bool = False
 
 
 JudgeKind = Literal["cloud", "local"]

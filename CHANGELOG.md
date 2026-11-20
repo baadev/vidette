@@ -11,6 +11,17 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **Test mode in the bot** ([docs/telegram.md](docs/telegram.md#test-mode)): `/test`
+  (`/тест`, a button for 60 minutes) makes the household count as strangers on every
+  camera for 15 minutes, so a staged test (one of us trying the door, the gate or a car)
+  wakes someone the way a stranger would, while `known_people: quiet`, `unless_known`
+  levels and the household-vehicles rule keep everyday comings and goings quiet. Events
+  that start in the window are judged with the household as faces matching nobody
+  enrolled (no reference photos, no `known_people: quiet` rule) and routed the same way;
+  faces too small to tell are unchanged. Their alerts say «🧪 Тестовый режим до 21:15»;
+  their ratings are kept apart (no label, no example, no suggestion, no calibration mark,
+  not in `/status` or `vidette eval alerts`). It ends by itself and the bot says so once;
+  `/test stop` ends it early; the window survives a restart (database meta `test_mode`).
 - **One person, one identity per clip** ([docs/people.md](docs/people.md#how-a-face-becomes-an-identity),
   [ADR-0034](docs/architecture/adr/0034-one-person-one-identity-per-clip.md)): the face
   check puts each face on the person the detector followed through the clip (the
