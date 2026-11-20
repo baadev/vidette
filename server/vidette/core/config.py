@@ -1353,6 +1353,35 @@ def validate_config_text(text: str, env: Mapping[str, str] | None = None) -> Val
     return _load_from_text(text, env)[1]
 
 
+def load_config_with(
+    path: Path, overrides: Mapping[str, object], env: Mapping[str, str] | None = None
+) -> tuple[VidetteConfig, list[str]]:
+    """A config file with some keys replaced, `{"understanding.triage.enabled": False}`
+    (dotted paths, created as needed): what a tool measures a variant with, without
+    editing the file. Raises ConfigError like `load_config`."""
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigError(f"cannot read config file {path}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ConfigError(f"config {path}: top level must be a mapping")
+    for dotted, value in overrides.items():
+        node: dict[str, object] = raw
+        *parents, leaf = dotted.split(".")
+        for key in parents:
+            child = node.get(key)
+            if not isinstance(child, dict):
+                child = {}
+                node[key] = child
+            node = child
+        node[leaf] = value
+    config, report = _load_from_text(yaml.safe_dump(raw, allow_unicode=True), env)
+    if config is None:
+        errors = "\n  - ".join(report.errors)
+        raise ConfigError(f"config {path} with overrides is invalid:\n  - {errors}")
+    return config, report.warnings
+
+
 def load_config(
     path: Path, env: Mapping[str, str] | None = None
 ) -> tuple[VidetteConfig, list[str]]:

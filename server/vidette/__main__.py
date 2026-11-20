@@ -59,6 +59,11 @@ def _cmd_serve(host: str, port: int, config: Path | None, env_files: list[Path])
 
 
 def main(argv: list[str] | None = None) -> int:
+    given = sys.argv[1:] if argv is None else argv
+    if given[:2] == ["eval", "alerts"]:  # `vidette eval ./alerts` scores a dataset dir
+        from vidette.eval import alerts_cli
+
+        return alerts_cli.run(given[2:])
     parser = argparse.ArgumentParser(
         prog="vidette",
         description="Alert policies in plain language, judged on top of Frigate.",

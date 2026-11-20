@@ -231,6 +231,11 @@ class VerdictWorker:
     def running(self) -> bool:
         return self._task is not None and not self._task.done()
 
+    @property
+    def has_triage(self) -> bool:
+        """Whether the pre-filter looks at incidents before the judge (`triage`)."""
+        return self._triage is not None
+
     def start(self) -> None:
         if self._task is not None:
             return

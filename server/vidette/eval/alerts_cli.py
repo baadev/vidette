@@ -1,0 +1,232 @@
+"""`vidette eval alerts`: replay the rated alerts through today's pipeline (eval/alerts.py).
+
+    vidette eval alerts --config serve.yaml --env-file bot.env
+    vidette eval alerts --config serve.yaml --set understanding.camera_ai.enabled=true
+    vidette eval alerts --config serve.yaml --judge stub      # no model: the pre-filter only
+
+The set (`set.json`) and the cached replays live in `--dir` (default
+`~/vidette-data/eval-alerts`), outside any repository: they hold event ids, clip paths
+and what the judge wrote about real footage.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from vidette.core.config import ConfigError, VidetteConfig, VlmBackend, load_config_with
+from vidette.envfile import EnvFileError
+from vidette.eval.alerts import (
+    RatedAlert,
+    Replayed,
+    Replayer,
+    build_set,
+    fingerprint,
+    read_set,
+    render,
+    render_json,
+    replay_all,
+    write_set,
+)
+from vidette.verdicts.base import Case, Judge, PolicyText, Verdict
+
+DEFAULT_DIR = Path("~/vidette-data/eval-alerts")
+JUDGES = ("live", "stub")
+
+
+class StubJudge:
+    """A judge that never alerts and costs nothing: what the pre-filter and routing do
+    alone, or a check of the harness when the model server cannot be reached."""
+
+    name = "stub"
+    description = "never alerts (no model)"
+
+    async def judge(self, case: Case, policy: PolicyText) -> Verdict:
+        return Verdict(alert=False, label="other", confidence=1.0, rationale="stub", persons=0)
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="vidette eval alerts",
+        description="Replay the alerts the household rated (👍/👎) through the pipeline the "
+        "config describes now, and count which would still go out (docs/eval.md).",
+    )
+    p.add_argument("--config", type=Path, default=None, help="the service's config")
+    p.add_argument(
+        "--env-file", type=Path, action="append", default=[],
+        help="KEY=VALUE file for the config's ${VAR}s (repeatable), as `vidette serve` reads",
+    )  # fmt: skip
+    p.add_argument("--db", type=Path, default=None, help="database (default: the config's)")
+    p.add_argument("--dir", type=Path, default=DEFAULT_DIR, help=f"default {DEFAULT_DIR}")
+    p.add_argument("--rebuild", action="store_true", help="build the set again from the database")
+    p.add_argument(
+        "--judge", choices=JUDGES, default="live",
+        help="live: the config's model, as the service calls it; stub: never alerts, no model",
+    )  # fmt: skip
+    p.add_argument(
+        "--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
+        help="replace a config key for this run (dotted path, YAML value), e.g. "
+        "understanding.triage.enabled=false; the replay is cached under its own fingerprint",
+    )  # fmt: skip
+    p.add_argument("--refresh", action="store_true", help="replay again, ignoring the cache")
+    p.add_argument("--only", action="append", default=[], help="these event ids only")
+    p.add_argument("--json", action="store_true")
+    p.add_argument(
+        "--compare", action="append", default=[], metavar="FINGERPRINT",
+        help="also score these cached pipelines on the same set",
+    )  # fmt: skip
+    return p
+
+
+def _overrides(items: list[str]) -> dict[str, object]:
+    found: dict[str, object] = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            raise ValueError(f"--set {item}: expected KEY=VALUE")
+        found[key.strip()] = yaml.safe_load(value)
+    return found
+
+
+def _config(args: argparse.Namespace) -> VidetteConfig:
+    from vidette.telegram.cli import load_env_files
+
+    load_env_files(args.env_file)
+    path = args.config
+    if path is None:
+        from vidette.vlm.setup import cli_config
+
+        config, source = cli_config(None)
+        if source is None:
+            raise ConfigError("no config: pass --config (the service's config file)")
+        path = source
+    config, _warnings = load_config_with(path.expanduser(), _overrides(args.overrides))
+    return config
+
+
+def _live_judge(config: VidetteConfig) -> Any:
+    """The judge as `vidette serve` builds it (runtime `_make_judge`), with a ledger of
+    its own: an eval never spends the service's daily budget."""
+    from vidette.verdicts.vlm import VlmJudge
+    from vidette.vlm.budget import FileLedger, default_ledger_path
+    from vidette.vlm.client import VlmClient
+    from vidette.vlm.endpoint import endpoint_for
+
+    def make(backend: VlmBackend) -> Judge:
+        endpoint = endpoint_for(config, backend)
+        client = VlmClient(endpoint, ledger=FileLedger(default_ledger_path()))
+        vlm = config.understanding.vlm
+        return VlmJudge(client=client, frames_per_call=vlm.frames_per_call, language=vlm.language)
+
+    return make
+
+
+def _people(config: VidetteConfig) -> Any | None:
+    if not config.people.enabled:
+        return None
+    from vidette.people.setup import check_for
+
+    return check_for(config.people, download=False, say=lambda _line: None)
+
+
+def _detector(config: VidetteConfig) -> Any | None:
+    settings = config.understanding.triage
+    if not settings.enabled or settings.detector != "yolox":
+        return None
+    from vidette.triage.detector import DetectorUnavailableError, load_detector
+
+    try:
+        return load_detector(
+            settings.models_dir or config.people.models_dir, download=False,
+            threads=settings.threads,
+        )  # fmt: skip
+    except DetectorUnavailableError as exc:
+        print(f"warning: no pre-filter detector ({exc}); clips are not skipped", file=sys.stderr)
+        return None
+
+
+def _load_cached(folder: Path) -> list[Replayed]:
+    found = []
+    for path in sorted(folder.glob("*.json")):
+        try:
+            found.append(Replayed.from_json(json.loads(path.read_text(encoding="utf-8"))))
+        except (ValueError, TypeError, KeyError):
+            continue
+    return found
+
+
+def run(argv: list[str]) -> int:
+    args = parser().parse_args(argv)
+    try:
+        config = _config(args)
+    except (ConfigError, EnvFileError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    out = args.dir.expanduser()
+    database = (args.db or config.storage.database).expanduser()
+    try:
+        if args.rebuild or not (out / "set.json").is_file():
+            alerts = build_set(database)
+            path = write_set(alerts, out)
+            print(f"set: {len(alerts)} rated alert(s) from {database} → {path}", file=sys.stderr)
+        alerts = read_set(out)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.only:
+        alerts = [a for a in alerts if a.event_id in set(args.only)]
+    judge_key = "stub" if args.judge == "stub" else _judge_key(config)
+    print_ = _stderr
+    stamp = fingerprint(config, judge=judge_key)
+    cache = out / "replays" / stamp
+    (cache / "pipeline.txt").parent.mkdir(parents=True, exist_ok=True)
+    (cache / "pipeline.txt").write_text(
+        f"judge: {args.judge}\noverrides: {json.dumps(_overrides(args.overrides))}\n",
+        encoding="utf-8",
+    )
+    from vidette.db import read_events
+
+    history = read_events(database)
+    judges = (lambda _b: StubJudge()) if args.judge == "stub" else _live_judge(config)
+    try:
+        from vidette.vlm.setup import chosen_backend
+
+        replayer = Replayer(
+            config, judges=judges, work_dir=out / "work" / stamp, history=history,
+            people=_people(config), detector=_detector(config),
+            backend=chosen_backend(config, None),
+        )  # fmt: skip
+    except Exception as exc:  # a missing face model, an unreadable store
+        print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    print_(f"replaying {len(alerts)} alert(s) with pipeline {stamp} ({args.judge})")
+    results = asyncio.run(
+        replay_all(alerts, replayer.replay, cache, refresh=args.refresh, say=print_)
+    )
+    compare = {f: _load_cached(out / "replays" / f) for f in args.compare}
+    if args.json:
+        report = render_json(alerts, results, fingerprint=stamp, judge=args.judge)
+        print(json.dumps(report, indent=1, ensure_ascii=False))
+    else:
+        print(render(alerts, results, fingerprint=stamp, judge=judge_key, compare=compare), end="")
+    return 0
+
+
+def _judge_key(config: VidetteConfig) -> str:
+    vlm = config.understanding.vlm
+    if vlm.backend is VlmBackend.cloud and vlm.cloud is not None:
+        return f"cloud:{vlm.cloud.model}"
+    return f"local:{Path(vlm.local.model).name}"
+
+
+def _stderr(line: str) -> None:
+    print(line, file=sys.stderr, flush=True)
+
+
+__all__ = ["RatedAlert", "run"]

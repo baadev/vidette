@@ -11,6 +11,13 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **`vidette eval alerts`** ([docs/eval.md](docs/eval.md#replaying-the-alerts-the-household-rated)):
+  the alerts the household rated in Telegram become a set (`~/vidette-data/eval-alerts`,
+  no chat ids), each clip is replayed through today's pipeline (pre-filter, windows, face
+  check, judge, routing) with the service's own worker on a throw-away database, and the
+  report says how many wrong alerts would still fire, how many right ones would, the
+  precision and a per-reason table. Replays are cached per pipeline fingerprint;
+  `--set KEY=VALUE` measures a variant without editing the config.
 - **Incidents across cameras** ([docs/incidents.md](docs/incidents.md),
   [ADR-0022](docs/architecture/adr/0022-incidents-across-cameras.md)). When an alert goes
   out, the other cameras' events with a person within `incident.link_within` (3 min) are

@@ -110,6 +110,50 @@ vidette eval ~/vidette-data/porch ~/vidette-data/garden \
 - Only `status: reviewed` entries (and hand-written ones) are truth; machine drafts are
   not scored unless `--include-drafts` says so, loudly.
 
+## Replaying the alerts the household rated
+
+`vidette eval alerts` answers the question the household actually asks: *of the alerts
+that woke us, which would today's setup still send?* Every alert the Telegram bot sent can
+get 👍 or 👎 with a reason (one of ours, walked past, an animal, not important, the
+light). Those answers are a test set no labelling session can match: each entry is an
+alert that really went out, and someone said whether it should have.
+
+```bash
+vidette eval alerts --config serve.yaml --env-file bot.env            # the config's judge
+vidette eval alerts --config serve.yaml --judge stub                  # no model at all
+vidette eval alerts --config serve.yaml \
+  --set understanding.windows.enabled=false                           # measure a variant
+```
+
+- **The set** is built from the service's database, read-only, into `set.json` under
+  `--dir` (default `~/vidette-data/eval-alerts`): one entry per rated event with its
+  clip, the level and scenario it was sent for, and the answers. Two recipients' answers
+  to one event are merged (`disputed` when one said right and the other wrong); chat ids
+  are not copied. `--rebuild` reads the database again.
+- **The replay** runs each clip through the pipeline the config describes *now*, with the
+  service's own `VerdictWorker` on a throw-away database: the pre-filter (warmed with what
+  it had learned before that event), the frames, the windows around a person, the face
+  check, the judge with the same prompts and backend, then the Telegram routing (`wake`,
+  known people). The judge gets its own budget ledger; the service's is not spent.
+- **The report**: right alerts that would still fire (recall), wrong alerts that would
+  still fire, their precision with a Wilson interval, the same per reason, and every
+  right alert that would not fire by id. A change that suppresses alerts must keep that
+  last list empty.
+- **The cache**: each replay is kept under `replays/<fingerprint>/`, where the
+  fingerprint covers the policies, judge, pre-filter, windows, face check and the source
+  of the modules that decide. A second run with the same pipeline calls no model;
+  `--set KEY=VALUE` overrides change the fingerprint, so a variant is cached next to the
+  baseline; `--compare FINGERPRINT` puts cached pipelines side by side; `--refresh`
+  replays again.
+- **Not replayed**: the early window of a recording (only the whole clip), calibration
+  steps (they come from the same answers), quiet hours, the recurrence rule (it needs the
+  identity store as it was that day) and the other cameras' context. A local model at
+  temperature above 0 does not answer the same twice; a difference of one or two alerts
+  between runs is noise on a set this size.
+
+The set holds clip paths and what the judge wrote about real footage: it stays under
+`~/vidette-data`, never in a repository.
+
 ## First numbers on a test deployment
 
 Clip-folder cameras on a test deployment over its first four days (November 2026), the
