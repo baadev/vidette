@@ -4,12 +4,16 @@ The VLM judge reads your policy, looks at a few frames of an incident and answer
 `alert`, `silent` or `unsure`, with a one-line description of what it saw. It is the part
 of Vidette that actually understands a policy; everything else measures it.
 
-One OpenAI-compatible client serves two backends, and you choose which one judges:
+One OpenAI-compatible client (and, for Claude, Anthropic's own SDK) serves two backends,
+and you choose which one judges:
 
 | Backend | What it is | Where the frames go |
 |---|---|---|
 | `local` | Ollama (default), llama.cpp, vLLM or any OpenAI-compatible server you run | your machine or your network |
-| `cloud` | OpenAI, Google Gemini (OpenAI-compatible endpoint), OpenRouter, or any other compatible API | **to that vendor** |
+| `cloud` | OpenAI, Google Gemini (OpenAI-compatible endpoint), OpenRouter, any other compatible API, or Anthropic's Claude (its own SDK, `preset: anthropic`) | **to that vendor** |
+
+You can also keep the local model as the judge and send only the clips with a person to
+the cloud one: [cloud-judge.md](cloud-judge.md).
 
 Status: ✅ the client, the judge, budgets, the live verdict worker, the System page switch,
 and `vidette eval` / `vidette label` with either backend, tested against a fake
@@ -48,6 +52,7 @@ prices, a cloud judge's cost is reported as **unknown**, never as $0.
 | `openai` | `https://api.openai.com/v1` | `${OPENAI_API_KEY}` | `gpt-4.1-mini` |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `${GEMINI_API_KEY}` | `gemini-2.5-flash` |
 | `openrouter` | `https://openrouter.ai/api/v1` | `${OPENROUTER_API_KEY}` | `google/gemini-2.5-flash` |
+| `anthropic` | `https://api.anthropic.com` (Anthropic's SDK, `vidette[anthropic]`) | `api_key_file`, or `${ANTHROPIC_API_KEY}` | `claude-haiku-5-5` |
 | `custom` | your `base_url` (required) | anything | your `model` (required) |
 
 For Ollama, install it and pull a vision model yourself (`ollama pull qwen2.5vl:7b`, a few

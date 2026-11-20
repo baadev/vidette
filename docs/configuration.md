@@ -124,14 +124,25 @@ understanding:
       max_image_side: 768         # frames are shrunk to this before sending
       prices: {}                  # usd_per_mtok_in/out, usd_per_image, usd_per_call
     cloud:                        # optional; choosing it sends camera frames to the vendor
-      preset: openai              # openai | gemini | openrouter | custom (+ base_url)
+      preset: openai              # openai | gemini | openrouter | anthropic | custom (+ base_url)
       base_url: null              # default from the preset
-      model: null                 # default from the preset
-      api_key: ${OPENAI_API_KEY}  # required, always a ${VAR}
-      timeout_s: 45
+      model: null                 # default from the preset (anthropic: claude-haiku-5-5)
+      api_key: ${OPENAI_API_KEY}  # always a ${VAR}; required except for anthropic
+      api_key_file: null          # anthropic only: a file with the key (chmod 600)
+      timeout_s: 45               # anthropic: 30 (per attempt; the SDK retries)
+      max_retries: 2              # anthropic only: retries of a timeout, a 429 or a 5xx
       max_calls_per_day: 200
       max_calls_per_minute: 10
-      prices: {}                  # set them, or cost reports say "unknown"
+      max_usd_per_day: null       # a hard stop on the day's estimated spend (needs prices)
+      max_output_tokens: 400      # anthropic: 2048 (its thinking counts in it)
+      max_image_side: 768
+      effort: null                # anthropic only: low (its default) | medium | high | …
+      prices: {}                  # set them, or cost reports say "unknown"; anthropic
+                                  # also usd_per_mtok_cache_read / _cache_write
+  judge:                          # who judges which clip: docs/cloud-judge.md, ADR-0026
+    cloud_for: none               # none | candidates: clips with a person go to vlm.cloud
+    candidates: [person, possible_person, light_motion, camera_person]  # pre-filter reasons
+    escalate: true                # a local alert on any other clip is checked by the cloud
   deep:                           # deep analysis: docs/deep.md, ADR-0019
     enabled: false
     backend: local                # local | cloud: one of the endpoints above
@@ -175,7 +186,12 @@ understanding:
 
 The v0.1 keys `provider` and `send` are rejected with a pointer here. `vidette validate`
 warns when a cloud section exists (frames would go to that vendor when it is selected)
-and when its prices are missing.
+and when its prices are missing; for the anthropic preset also when its SDK is not
+installed (`vidette[anthropic]`) or its key file is missing or readable by others. None of
+these stops the service: with `judge.cloud_for: candidates` the local model judges what the
+cloud cannot; with `backend: cloud` the judge abstains, as for any failed call.
+`judge.cloud_for: candidates` needs a `cloud:` section and, to tell candidates, `triage`;
+`assistant.backend: cloud` cannot use the anthropic preset.
 
 ## `policies`
 

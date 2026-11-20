@@ -61,11 +61,20 @@ understanding:
       base_url: http://localhost:11434/v1   # in Docker: http://host.docker.internal:11434/v1
       model: qwen2.5vl:7b
     # cloud:               # opt-in: choosing it sends camera frames to the vendor
-    #   preset: openai     # openai | gemini | openrouter | custom (+ base_url)
+    #   preset: openai     # openai | gemini | openrouter | anthropic | custom (+ base_url)
     #   model: gpt-4.1-mini
     #   api_key: ${OPENAI_API_KEY}
     #   max_calls_per_day: 200
     #   prices: {usd_per_mtok_in: 0, usd_per_mtok_out: 0}   # yours, for cost reports
+    # cloud:               # or Claude, through Anthropic's SDK: pip install 'vidette[anthropic]'
+    #   preset: anthropic  # docs/cloud-judge.md
+    #   model: claude-haiku-5-5
+    #   api_key_file: /config/anthropic.key   # chmod 600; or ${ANTHROPIC_API_KEY}
+    #   max_calls_per_day: 3000
+    #   max_usd_per_day: 2.00                 # a hard stop; then the local model judges
+    #   prices: {usd_per_mtok_in: 0, usd_per_mtok_out: 0}   # yours, from the price page
+  # judge:                 # keep the local model, send only clips with a person to the
+  #   cloud_for: candidates  # cloud one (needs triage); docs/cloud-judge.md
   # deep:                  # a second look at the day's clips, one request at a time
   #   enabled: true        # (docs/deep.md); never replaces the live verdict
   #   window: "01:00-07:00"  # every free moment of the slot; a turn by day when starved

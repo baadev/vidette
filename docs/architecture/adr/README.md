@@ -17,7 +17,7 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0006](0006-license.md) | Apache-2.0 + DCO; no AGPL dependencies in default install | accepted |
 | [0007](0007-web-stack.md) | React + Vite + TypeScript; WebRTC/MSE live via go2rtc | accepted |
 | [0008](0008-database.md) | SQLite (WAL) + sqlite-vec + FTS5; Postgres deferred | accepted |
-| [0009](0009-intent-layer-over-frigate.md) | Intent layer over Frigate; NVR core frozen at tag `nvr-core` | accepted |
+| [0009](0009-intent-layer-over-frigate.md) | Intent layer over Frigate; NVR core frozen at tag `nvr-core` | accepted; amended by 0026 |
 | [0010](0010-clip-folders.md) | Clip folders as an incident source; `vidette collect` for wake-on-motion cameras | accepted, amends 0009; amended by 0011 and 0013 |
 | [0011](0011-continuous-collect.md) | `vidette collect --continuous`: a bounded ring and a motion gate, still a dataset tool | accepted, amends 0010 |
 | [0012](0012-known-people.md) | Known people: local face recognition (YuNet + SFace) that informs the judge | accepted, amends the roadmap's face-recognition scope; amended by 0013 and 0014 |
@@ -29,8 +29,9 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0018](0018-identity-merge-pass.md) | A merge pass joins identities that are certainly one person, audited and reversible | accepted, amends 0014 and 0016 |
 | [0019](0019-deep-analysis.md) | Deep analysis: a second look at the day's clips, on one shared slot, inside serve | accepted, amends 0013 and 0017; amended by 0021 |
 | [0020](0020-calibration-from-marks.md) | Calibration: 👍/👎 move a scenario on a camera a step quieter, never past a floor | accepted, amends 0013 |
-| [0021](0021-pre-filter-before-the-judge.md) | A pre-filter before the live judge: a local detector decides what waits for the model | accepted, amends 0019; amended by 0022 |
+| [0021](0021-pre-filter-before-the-judge.md) | A pre-filter before the live judge: a local detector decides what waits for the model | accepted, amends 0019; amended by 0022 and 0026 |
 | [0022](0022-incidents-across-cameras.md) | Incidents across cameras: nothing woken is dropped, long clips are judged around the person, an alert names the other cameras | accepted, amends 0011, 0013, 0014, 0017 and 0021; amended by 0023 |
 | [0023](0023-same-person-by-look-needs-a-person-and-a-second-opinion.md) | "Probably the same person" by clothes needs two sure people, a plausible gap and the model's yes | accepted, amends 0022 |
 | [0024](0024-camera-onboard-ai-as-evidence.md) | A camera's own detector is evidence for the pre-filter, never a verdict | accepted, amends 0021 |
 | [0025](0025-cameras-managed-from-the-web-app.md) | Cameras added from the web app; the server supervises their recorders | proposed |
+| [0026](0026-cloud-judge-for-candidates.md) | Local filters, a cloud model judges the candidates | accepted, amends 0009 and 0021 |

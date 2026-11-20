@@ -123,7 +123,15 @@ vidette eval alerts --config serve.yaml --env-file bot.env            # the conf
 vidette eval alerts --config serve.yaml --judge stub                  # no model at all
 vidette eval alerts --config serve.yaml \
   --set understanding.windows.enabled=false                           # measure a variant
+vidette eval alerts --config serve.yaml --cloud-judge claude-haiku-5-5   # cloud for people
 ```
+
+`--cloud-judge MODEL` replays with the routing of [cloud-judge.md](cloud-judge.md): the
+local model as the judge, the clips with a person sent to that Anthropic model. It uses
+the config's `understanding.vlm.cloud` when that is the anthropic preset, else adds one
+that reads the key from `~/.config/vidette/anthropic.key`; `--set` lines after it set its
+prices or `effort`. The report then says who judged each verdict (cloud, local, the local
+model because the cloud gave no answer) and what the priced calls cost.
 
 - **The set** is built from the service's database, read-only, into `set.json` under
   `--dir` (default `~/vidette-data/eval-alerts`): one entry per rated event with its

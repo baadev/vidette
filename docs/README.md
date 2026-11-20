@@ -19,6 +19,7 @@ the top; absence of a banner means it describes reality.
 | Ask the bot in plain words, or connect an assistant over MCP | [assistant.md](assistant.md) |
 | Have the big model look again at the day's clips, overnight | [deep.md](deep.md) |
 | Spend the model's time on clips with people, skip the empty ones | [prefilter.md](prefilter.md) |
+| Keep a local model, have a cloud one (Claude) judge only the clips with people | [cloud-judge.md](cloud-judge.md) |
 | Use a camera's own person / animal detector as evidence | [camera-ai.md](camera-ai.md) |
 | Link an alert to the other cameras, keep everything after it, judge long clips around the person | [incidents.md](incidents.md) |
 | Understand the system | [architecture/overview.md](architecture/overview.md) |

@@ -332,8 +332,10 @@ Details: [docs/cameras-in-the-app.md](docs/cameras-in-the-app.md).
   ([docs/telegram.md](docs/telegram.md#levels-who-wakes-for-what)).
 - **Local or cloud**, your choice: one OpenAI-compatible client with a `local` backend
   (Ollama, llama.cpp, vLLM) and a `cloud` one (OpenAI, Gemini, OpenRouter or any compatible
-  URL), set in the config or switched on the System page, which asks before frames go to a
-  vendor ([docs/vlm.md](docs/vlm.md)).
+  URL, or Claude through Anthropic's SDK), set in the config or switched on the System
+  page, which asks before frames go to a vendor ([docs/vlm.md](docs/vlm.md)). Or both:
+  the local model judges, and only the clips with a person go to the cloud one, with the
+  local model as the fallback ([docs/cloud-judge.md](docs/cloud-judge.md)).
 - **Evidence, not vibes**: the judge sees real frames where the picture changed, with
   their times and where the stream stalled, and names the frames that show its subject. A
   scenario that no frame shows is an abstention, not an alert. Daily call budgets,

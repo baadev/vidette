@@ -11,6 +11,25 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **A cloud judge for the clips with people** ([docs/cloud-judge.md](docs/cloud-judge.md),
+  [ADR-0026](docs/architecture/adr/0026-cloud-judge-for-candidates.md)): with
+  `understanding.judge.cloud_for: candidates` the local model stays the judge, and the
+  clips the pre-filter judges first for a person go to `understanding.vlm.cloud` instead;
+  a local alert on any other clip is checked by the cloud first (`escalate`). When the
+  cloud gives no answer (no key, no network, a timeout, its budget spent) the local model
+  judges and the log, the verdict (`route`) and /status say so; nothing is left unjudged
+  for it. Off by default; not yet measured on real footage with a real key.
+- **Claude as a cloud backend**: `understanding.vlm.cloud.preset: anthropic`, through
+  Anthropic's SDK (the optional extra `vidette[anthropic]`), default model
+  `claude-haiku-5-5`. Structured outputs for the verdict, the policy marked for the prompt
+  cache, `effort` (default `low`), SDK retries (`max_retries`), the key read from
+  `api_key_file` or `$ANTHROPIC_API_KEY` when a call is made (a missing key is a fallback,
+  not a failed start). Every call is logged with its tokens, cache hits, images and cost;
+  the bot's /status shows the day's cloud calls and spend; new `max_usd_per_day` is a hard
+  stop for any cloud backend; prices gain `usd_per_mtok_cache_read` / `_cache_write`.
+  A cloud judge still never hears a name and is sent only the clip's frames (tested).
+- **`vidette eval alerts --cloud-judge MODEL`**: replays the rated alerts with that
+  routing; the report says who judged each verdict and what the priced calls cost.
 - **`vidette camera setup-reolink`** ([docs/camera-ai.md](docs/camera-ai.md#setting-up-a-new-reolink-camera)):
   one command for a new Reolink camera: reads model, firmware and streams, turns on RTSP
   and ONVIF, sweeps the focus for a region and keeps the sharpest position (autofocus
