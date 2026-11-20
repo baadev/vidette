@@ -1,7 +1,8 @@
 # Calibration: 👍/👎 change who is woken
 
-A 👎 under an alert ([telegram.md](telegram.md#the-buttons)) or on the web page's event
-card says "this should not have woken me". Calibration counts those marks per scenario
+A 👎 "not useful" under an alert ([telegram.md](telegram.md#the-buttons), since
+[ADR-0033](architecture/adr/0033-useful-or-not-and-what-it-teaches.md); "false alarm"
+before) or on the web page's event card says "this should not have woken me". Calibration counts those marks per scenario
 and camera and, when they are clear enough, makes that scenario on that camera quieter:
 first it wakes only when the judge is sure, then it goes to the evening digest only. A 👍
 on something calibration kept in the digest brings it back at once. Your policy file is
@@ -30,12 +31,12 @@ porch). Its ladder:
 - at least `marks` (4) 👎 that count, and
 - not one 👍.
 
-Every reason under 👎 counts except three that are not the policy's fault: "The
-recording froze" and "Wrong camera" (the camera), and "One of us or familiar" (telling the
-household apart is the face check's job; a stricter bar would hide strangers too). A 👎
-without a reason counts. When most of the marks say "Right, but not important", the bar
-is skipped and the key goes straight to the digest: the judge saw right, so its
-confidence is not the problem.
+Every reason under 👎 counts except three that are not the policy's fault: "Ours"
+(telling the household apart is the face check's job; a stricter bar would hide strangers
+too), and from answers given before ADR-0033, "The recording froze" and "Wrong camera"
+(the camera). A 👎 without a reason counts, and so does "The description is wrong". When
+most of the marks say "Right, but not needed", the bar is skipped and the key goes
+straight to the digest: the judge saw right, so its confidence is not the problem.
 
 Each step needs fresh marks: those that made a step never count for the next one, so the
 digest takes at least eight 👎.
@@ -61,11 +62,11 @@ In Telegram, silently, in the alerts topic of every recipient, one line with a b
 
 ```
 🎚 Person at the house (Porch) now wakes you only when the judge is 90 % sure or
-more: 4 times 👎 “walked past”.            [↩️ Undo]
+more: 4 times 👎 “passers-by”.            [↩️ Undo]
 ```
 
 With `language: ru`: «🎚 Человек у дома (Крыльцо) теперь только в сводке: 4 раза
-👎 «прошёл мимо».» Mixed reasons read "6 times 👎 (walked past 3, no reason 3)".
+👎 «прохожие».» Mixed reasons read "6 times 👎 (passers-by 3, no reason 3)".
 
 - **↩️ Undo** takes that step back (and any later step of the same key); the line is
   edited to say how it wakes now.

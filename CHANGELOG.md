@@ -11,6 +11,23 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **Useful or not, and what it teaches** ([docs/telegram.md](docs/telegram.md#the-buttons),
+  [ADR-0033](docs/architecture/adr/0033-useful-or-not-and-what-it-teaches.md)): the buttons
+  under an alert are 👍 useful / 👎 not useful; 👎 asks one quick follow-up (the
+  description is wrong, right but not needed, ours, an animal, passers-by, other).
+  Whether the verdict was right is still derived (useful and "right but not needed" are
+  right; "no reason" is not known), so `vidette eval alerts` and `--opinions` keep their
+  numbers and old ratings read as they were stored. A rated alert keeps one button,
+  ↩️ correct. `/status` and `vidette eval alerts` show the useful rate by camera, scenario
+  and time of day over 24 h and 7 d. Opt-in `understanding.preferences`: both judges hear
+  a few of their own one-line descriptions of alerts rated useful or not needed per
+  camera (no images, names or plates) and answer `owner_wants`; a "no" may only send an
+  alert to the evening digest, never a critical scenario, a stranger at night or a raised
+  level, and never raises anything. A policy's new `digest_only` rules send a scenario on
+  some cameras and hours to the digest; when one scenario, camera and day or night has 8
+  alerts rated not needed in 30 days and none useful, the bot proposes such a rule with
+  Apply / Not needed, and only Apply writes it into the config file (backed up, validated, logged,
+  with Undo).
 - **The household's own vehicles** ([docs/configuration.md](docs/configuration.md#household-vehicles),
   [ADR-0032](docs/architecture/adr/0032-the-household-s-own-vehicles.md)):
   `understanding.household.vehicles` lists them (a description in the judge's words, an
@@ -472,6 +489,10 @@ released; no images published from it; the last release is v0.1.3.
 - `server/uv.lock`; CI installs from it (`--locked`).
 
 ### Changed
+- The buttons under an alert ask "useful / not useful" instead of "right / false
+  alarm", and "not sure" is gone; the reasons under 👎 are six, in a fixed order (the
+  older ones still read). The digest counts useful and not useful ratings. The web app's
+  👍/👎 were already "useful / not useful" and now store that.
 - **Pruning: a new clip beats an old one nobody needs** ([ADR-0031](docs/architecture/adr/0031-a-new-clip-beats-an-old-one-nobody-needs.md),
   [docs/collect.md](docs/collect.md#pruning-the-oldest-clips---prune-oldest)). A 4K
   street camera (about 0.55 GB of clips an hour) filled its 15 GB folder with clips under

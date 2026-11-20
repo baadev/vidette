@@ -119,9 +119,24 @@ vidette eval ~/vidette-data/porch ~/vidette-data/garden \
 
 `vidette eval alerts` answers the question the household actually asks: *of the alerts
 that woke us, which would today's setup still send?* Every alert the Telegram bot sent can
-get 👍 or 👎 with a reason (one of ours, walked past, an animal, not important, the
-light). Those answers are a test set no labelling session can match: each entry is an
-alert that really went out, and someone said whether it should have.
+get 👍 useful or 👎 not useful with one reason (the description is wrong, right but not
+needed, ours, an animal, passers-by, other; before
+[ADR-0033](architecture/adr/0033-useful-or-not-and-what-it-teaches.md): 👍 right or 👎
+wrong with a reason). Those answers are a test set no labelling session can match: each
+entry is an alert that really went out, and someone said whether it should have.
+
+Two things are read from each answer, and scored apart:
+
+| Answer | `truth` (the verdict) | `useful` |
+|---|---|---|
+| 👍 useful | right | yes |
+| 👎 the description is wrong | wrong | no |
+| 👎 right, but not needed | right | no |
+| 👎 ours, an animal, passers-by, other | wrong, as these reasons were before | no |
+| 👎 without a reason | not known (`unknown`: left out of right and wrong) | no |
+| 👍 right / 👎 wrong, given before ADR-0033 | as stored | yes / no, said as "read from old answers" |
+
+A `set.json` built before ADR-0033 still reads: its alerts get `useful` from their truth.
 
 ```bash
 vidette eval alerts --config serve.yaml --env-file bot.env            # the config's judge
@@ -153,18 +168,25 @@ model because the cloud gave no answer) and what the priced calls cost.
 
 - **The set** is built from the service's database, read-only, into `set.json` under
   `--dir` (default `~/vidette-data/eval-alerts`): one entry per rated event with its
-  clip, the level and scenario it was sent for, and the answers. Two recipients' answers
-  to one event are merged (`disputed` when one said right and the other wrong); chat ids
-  are not copied. `--rebuild` reads the database again.
+  clip, the level and scenario it was sent for, the answers, `truth` and `useful` (above).
+  Two recipients' answers to one event are merged (`disputed` when one said right and the
+  other wrong; `useful` none when they disagree); chat ids are not copied. `--rebuild`
+  reads the database again.
 - **The replay** runs each clip through the pipeline the config describes *now*, with the
   service's own `VerdictWorker` on a throw-away database: the pre-filter (warmed with what
   it had learned before that event), the frames, the windows around a person, the face
   check, the judge with the same prompts and backend, then the Telegram routing (`wake`,
-  known people). The judge gets its own budget ledger; the service's is not spent.
+  known people, the policy's `digest_only` rules). The judge gets its own budget ledger;
+  the service's is not spent.
 - **The report**: right alerts that would still fire (recall), wrong alerts that would
   still fire, their precision with a Wilson interval, the same per reason, and every
   right alert that would not fire by id. A change that suppresses alerts must keep that
-  last list empty.
+  last list empty. Then by usefulness: useful alerts that would still fire, not useful
+  ones that would, and every useful alert that would not fire. Last, as rated (nothing
+  replayed), the useful rate of the rated alerts over the last 24 hours, 7 days and the
+  whole set: in all, by camera, by scenario and by time of day (night 0 to 6, morning,
+  afternoon, evening), and why the others were not useful. `--opinions` prints the same,
+  and adds a second table that scores each way of deciding by usefulness.
 - **The cache**: each replay is kept under `replays/<fingerprint>/`, where the
   fingerprint covers the policies, judge, pre-filter, windows, face check and the source
   of the modules that decide. A second run with the same pipeline calls no model;
@@ -172,8 +194,10 @@ model because the cloud gave no answer) and what the priced calls cost.
   baseline; `--compare FINGERPRINT` puts cached pipelines side by side; `--refresh`
   replays again.
 - **Not replayed**: the early window of a recording (only the whole clip), calibration
-  steps (they come from the same answers), quiet hours, the recurrence rule (it needs the
-  identity store as it was that day) and the other cameras' context. A local model at
+  steps and the household's examples ([preferences](configuration.md#preferences): both
+  come from the same answers, so a replay with them would grade itself), quiet hours, the
+  recurrence rule (it needs the identity store as it was that day) and the other cameras'
+  context. A local model at
   temperature above 0 does not answer the same twice; a difference of one or two alerts
   between runs is noise on a set this size.
 

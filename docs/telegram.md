@@ -153,7 +153,7 @@ complete). Policy level and scenario `title`s and `camera_names` are your own wo
 are shown as written. Free text from models (the judge's description, deep analysis, the
 assistant) follows `language` through the prompt. Questions to the bot are understood in
 English and Russian whatever the setting. The examples below are in English; with
-`language: ru` the same messages read «Тревога: критично», «👍 верно», «Кто это?».
+`language: ru` the same messages read «Тревога: критично», «👍 полезно», «Кто это?».
 
 ## The alert
 
@@ -162,8 +162,8 @@ English and Russian whatever the setting. The examples below are in English; wit
 📍 Front door, 21:14:03
 👤 stranger
 💬 A person in a hood pulls the door handle twice.
-[👍 right] [👎 false alarm]
-[Who is it?] [Not sure]
+[👍 useful] [👎 not useful]
+[Who is it?]
 ```
 
 - The text with the buttons goes first, to every recipient at once: it is a few hundred
@@ -265,40 +265,41 @@ own, the target is 20 to 30 s from the person appearing.
 
 ## The buttons
 
-Under a new alert: **👍 right**, **👎 false alarm**, **Who is it?** (when a face was found) and
-**Not sure**. After an answer the buttons shrink to one that says what was chosen
-("👎 walked past", "👤 familiar “Neighbour”"): tapping it takes that answer back exactly
-(the event's feedback, the dataset label, the face decision) and brings the full buttons
-again. No keyboard of six buttons is left on old alerts.
+Under a new alert: **👍 useful**, **👎 not useful** and **Who is it?** (when a face was found)
+([ADR-0033](architecture/adr/0033-useful-or-not-and-what-it-teaches.md)). The question is
+whether you wanted this alert, not whether the model was right: an alert can describe the
+scene perfectly and still be one you do not need.
 
-**Why was it false?** 👎 is recorded at once and the bot offers the reasons, the most
-likely first for this event (a stalled recording offers "The recording froze" first, a
-verdict about a car "Got into a car, theirs", a person at the house "Walked past"):
+**👎 asks one more thing**, with one tap, always in the same order:
 
-| Reason | Stored as | The clip's label |
-|---|---|---|
-| Walked past | `passing` | `passer_by` when the policy has it, else `other` |
-| Got into a car, theirs | `car_use` | `car_use` (or `car_passing`) when the policy has it |
-| One of us or familiar | `ours` | `household_member` |
-| An animal, A car drove past | `animal`, `vehicle` | `animal`, `car_passing` |
-| Light, shadow, rain; The recording froze; Wrong camera | `light`, `stalled`, `camera` | `other` |
-| Right, but not important | `unimportant` | the judge's own scenario: it saw right, the alert was not worth it |
-| Other: I'll write | `other` | `other`; the bot asks what it was, the reply is the entry's `notes` |
-
-The reason is kept on the event (`intent.review`) and as the entry's `reason` in
-`labels.yaml`; the digest counts the reasons ("False most often: walked past (5)").
-
-| Button | The event | The clip's dataset (`labels.yaml`) | Known people |
+| Button | Stored as | Says about the verdict | The clip's label |
 |---|---|---|---|
-| 👍 right | feedback `up` | `N <the scenario the judge named>`, reviewed | |
-| 👎 false alarm | feedback `down` | `N other` (none of the policy's scenarios), reviewed | |
-| Not sure | | `N ?`: unlabelled, reviewed, not scored | |
-| Who is it? → One of us: a name | | `N household_member`, unless the level wakes `always` | the face is confirmed as that person (`vidette people confirm`); a face of an anonymous identity promotes the whole identity |
-| Who is it? → Familiar: a name, New familiar…, New identity…, Stranger | | | the face goes into that identity, a new familiar or unknown one (the bot asks for its name: reply to its message), or stays a stranger with an identity ([people.md](people.md#change-your-mind)) |
-| Who is it? → Take it back | | | the answer about that face is taken back, exactly |
+| The description is wrong | `error` | wrong | `other` (none of the policy's scenarios) |
+| Right, but not needed | `unimportant` | right | the judge's own scenario |
+| Ours | `ours` | wrong | `household_member` |
+| An animal | `animal` | wrong | `animal` when the policy has it |
+| Passers-by | `passing` | wrong | `passer_by` when the policy has it |
+| Other: I'll write | `other` | wrong | `other`; the bot asks what it was, the reply is the entry's `notes` |
+| No reason | | not known | `?`: reviewed, not scored |
 
-- The bot edits the alert ("✅ Marked: false alarm") and keeps the buttons, so a wrong tap
-  can be corrected; the last answer wins, as with `vidette label apply`.
+Then the alert says what was chosen in a line ("✅ Marked: not useful, not needed") and
+keeps one button, **↩️ correct**: it brings 👍 / 👎 back (with ← Back), and the next answer
+replaces the old one exactly (the event's rating, the dataset label). Faces you decided
+keep their own small button ("👤 familiar “Neighbour”"), which takes that decision back.
+
+| Rating | The event | `vidette eval alerts` |
+|---|---|---|
+| 👍 useful | feedback `up`, `intent.review.useful: true`, `answer: right` | useful; the verdict right |
+| 👎 not useful + reason | feedback `down`, `useful: false`, `answer` as in the table above | not useful; right, wrong or not known |
+| Who is it? → One of us: a name | | the clip's label `N household_member`, unless the level wakes `always`; the face is confirmed as that person (`vidette people confirm`); a face of an anonymous identity promotes the whole identity |
+| Who is it? → Familiar: a name, New familiar…, New identity…, Stranger | | the face goes into that identity, a new familiar or unknown one (the bot asks for its name: reply to its message), or stays a stranger with an identity ([people.md](people.md#change-your-mind)) |
+
+**Answers given before** useful / not useful (👍 right, 👎 false alarm with a reason such as
+"walked past", "their own car", "the light") keep what they said: their alerts keep their
+one button, which takes the answer back; eval reads them as they were stored for right and
+wrong, and as useful (right) or not useful (false alarm) for usefulness, said as "from the
+old 👍/👎". Those older reasons are no longer offered, and still count where they did.
+
 - A clip without an entry gets one first, numbered like `vidette label draft` would,
   with the live verdict as its `draft`; the policy's scenarios (and `other`) are added to
   the dataset's vocabulary if missing. `labels.yaml` is created from the starter template
@@ -315,11 +316,52 @@ The reason is kept on the event (`intent.review`) and as the entry's `reason` in
   familiar identities are listed by name only with `names: true`. A name typed in reply
   to the bot's question is read only in an allowed chat and only as a reply to that
   question; after a restart of the service, tap the button again.
-- `labels: false` keeps the feedback on the event only.
+- `labels: false` keeps the rating on the event only.
 - **Calibration** ([calibration.md](calibration.md)): after 4 👎 and no 👍 on one scenario
   of one camera, that scenario on that camera wakes only when the judge is sure, later
   only in the digest; critical scenarios never go to the digest. The bot says each change
   in one line with an Undo button, and `/tuning` lists what is in force.
+
+### What the ratings teach
+
+With `understanding.preferences.enabled` ([configuration.md](configuration.md#preferences)):
+
+- **Both judges hear examples.** For each camera, a few of the judge's own one-line
+  descriptions of alerts you rated useful, and of alerts you rated not useful because they
+  were not needed (right but not needed, passers-by, and from older answers, their own car,
+  a car driving past), newest first, under their own heading after the clip's facts: "The
+  owner's preferences learned from feedback". Never a description you called wrong, never
+  "ours" (a stranger looks the same to the judge; the face check tells them apart), never
+  an image; names and number plates are replaced. The judge answers one more field,
+  `owner_wants`, kept on the verdict.
+- **What that may do: send an alert to the evening digest, nothing else.** When the judge
+  that decided says you would not want it, the alert goes to the digest ("in the digest:
+  like the ones you did not need") instead of waking anyone. The event stays an alert with
+  its verdict and labels. Never when it is protected: a scenario of a `wake: always` level
+  (a door or gate tried, a car tampered with, ...), one named in `preferences.protect` or
+  `calibration.protect`, someone not recognised at night (`preferences.night`), a level
+  the recurrence rule raised. Nothing is ever raised, and no scenario changes.
+- **Suggestions.** When one scenario on one camera, by day or at night, has in 30 days
+  not one alert rated useful and 8 rated not needed (right but not needed, passers-by),
+  the bot proposes a rule once, silently, in the alerts topic of the first chat, between
+  09:00 and 22:00. A wrong description, an animal or "ours" do not count towards it: then
+  the judge or the face check was wrong, and a rule would hide the real thing too.
+
+  ```
+  💡 A suggestion
+  Street, by day 07:00-21:00: «person at house». Rated 11 in 30 days, none useful
+  (not needed 8, ours 3).
+  Apply, and such alerts by day 07:00-21:00 on this camera go to the evening digest
+  instead of waking anyone. Critical ones and someone not recognised at night still wake.
+  [✅ Apply] [Not needed]
+  ```
+
+  **Apply** writes one line under the policy's `digest_only` in the config file: a copy
+  of the file is kept first (`<name>.bak-<time>-preference`), the new file must validate,
+  the change is in force at once and is logged. The message then keeps ↩️ Undo, which
+  takes the line back out (with another copy). **Not needed** keeps the config as it is;
+  the same suggestion comes back only when twice as many ratings say the same. Vidette
+  never edits the config without that tap.
 
 ## The other cameras, and questions
 
@@ -337,16 +379,18 @@ an alert, "what happened at the gate after 9?", "digest". Details and privacy:
 
 There is no hourly digest. Once a day at `digest_at` (21:00, local time), silently, into
 the chat's digest topic, the day in a few plain lines, **only when something needs a
-look**: an event that was confirmed but woke nobody (known people, quiet hours), or alerts
-nobody answered yet. A day of passers-by and answered alerts sends nothing.
+look**: an event that was confirmed but woke nobody (known people, quiet hours, your
+marks or rules), or alerts nobody answered yet. A day of passers-by and answered alerts
+sends nothing.
 
 ```
 🌙 The day, January 14
-Alerts: 3. By your marks: false 2, unanswered 1.
-False most often: walked past (2).
+Alerts: 3. By your marks: not useful 2, unanswered 1.
+Not useful most often: passers-by (2).
 1 alert waits for an answer, the last at 18:40 (Porch). The buttons are under the alert.
 No alert, but worth a look:
 • 20:05 Garden: person at the house, one of us: Sam
+• 14:12 Street: person at the house · in the digest: like the ones you did not need
 All day: 410 clips: passers-by 90, cars 60, animals 4.
 Not checked by the judge: 150 (the queue did not reach it).
 ```
@@ -358,6 +402,20 @@ service that was down at 21:00 sends it when it is back, and a digest Telegram d
 (23:30, the same evening). A digest whose answer was lost after it went out may have
 arrived, and is not sent again. `/status` answers with the same lines for today so far,
 always, also when nothing happened.
+
+`/status` also says how useful the rated alerts were, useful of rated over the last 24
+hours and 7 days, in all and the four biggest by camera, by scenario and by time of day
+(night 0 to 6, morning, afternoon, evening), and how many alerts your marks or rules sent
+to the digest in the last 24 hours:
+
+```
+Useful, of the rated alerts: 24 h · 7 d
+All: 1/4 · 6/31 (12 from the old 👍/👎)
+By camera: Street 0/2 · 1/14; Yard 1/2 · 4/12; Front door 0/0 · 1/5
+By scenario: person at house 1/3 · 4/22; car use 0/1 · 1/6
+By time of day: afternoon 1/2 · 3/12; evening 0/2 · 2/11; night 0/0 · 1/8
+To the digest by your marks or rules, 24 h: 3
+```
 
 | Command | What it does | Who |
 |---|---|---|

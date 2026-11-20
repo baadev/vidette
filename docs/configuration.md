@@ -190,6 +190,8 @@ understanding:
     track_every: 1s               # the detector looks at a frame this often
   household:                      # what the household owns: below, ADR-0032
     vehicles: []                  # its own vehicles, at most 6
+  preferences:                    # what the household finds useful: below, ADR-0033
+    enabled: false
 ```
 
 The v0.1 keys `provider` and `send` are rejected with a pointer here. `vidette validate`
@@ -234,6 +236,44 @@ the labelled block before the scene), only with `cloud.share_identities`
 frame of the camera that sees the vehicle; a missing or unreadable one is left out and
 `vidette validate` says so. Nothing changes until a policy says what an interaction means
 (`household_vehicles`, [below](#someone-at-the-households-vehicles)).
+
+### Preferences
+
+What the household finds useful, learned from its 👍 useful / 👎 not useful under alerts
+([telegram.md](telegram.md#what-the-ratings-teach),
+[ADR-0033](architecture/adr/0033-useful-or-not-and-what-it-teaches.md)). Off by default.
+
+```yaml
+understanding:
+  preferences:
+    enabled: false                # true: both judges hear examples per camera
+    lower: true                   # an alert the judge says you would not want → the digest
+    examples: 3                   # per kind (useful, not needed), per camera, newest first
+    recency: 30d                  # older ratings are not examples
+    example_chars: 90             # one description, at most
+    local_chars: 240              # all examples a local judge hears, at most (its slot is small)
+    cloud_chars: 900              # all examples a cloud judge hears, at most
+    night: "21:00-07:00"          # someone not recognised then is never lowered
+    protect: []                   # more scenarios or levels a preference never lowers
+    suggest: true                 # propose a digest-only rule in Telegram when clear
+    suggest_after: 8              # rated "not needed": one scenario, camera, day or night...
+    suggest_window: 30d           # ...in this window, and not one rated useful
+```
+
+The examples are the judges' own one-line descriptions of alerts you rated, useful or not
+needed, with "day" or "night"; never images, never a description you called wrong, never
+"ours"; enrolled names, named identities and the household vehicles' plates (and anything
+that looks like a plate) are replaced before a judge hears them. They go after the clip's
+facts, under "The owner's preferences learned from feedback", and the judge answers
+`owner_wants` (yes, no, unsure). With `lower`, a "no" from the judge that decided sends the
+alert to the evening digest; the event stays an alert, with `intent.lowered` saying why.
+Protected, whatever the judges say: every scenario of a `wake: always` level, the scenarios
+and levels in `protect` and in `calibration.protect`, someone not recognised by the face
+check during `night`, a level the recurrence rule or the household-vehicles rule raised.
+With `lower: false` the answer is only kept, to measure first. `vidette validate` says what
+a cloud judge is sent with it. Cost: on a local model's 2048-token slot, `local_chars`
+(about 100 to 150 tokens with the heading) can push the frames to a smaller size on a
+retry; `local_chars: 0` keeps the examples to the cloud judge only.
 
 ## `policies`
 
@@ -326,6 +366,25 @@ left as the judge said. The alert says which vehicle and how the person was read
 vehicle: white hatchback · the person is not recognised as one of us"). Both are scenarios
 of this policy; `vidette validate` warns when the rule has no vehicles to work on, and when
 `household` is set while `people.enabled` is false (then nobody is recognised).
+
+### Only in the digest
+
+A scenario that should not wake anyone on some cameras or at some hours, without moving it
+to another level for every camera
+([ADR-0033](architecture/adr/0033-useful-or-not-and-what-it-teaches.md)):
+
+```yaml
+    digest_only:
+      - {scenario: person_at_house, cameras: [street], hours: "07:00-21:00"}
+```
+
+A confirmed verdict naming `scenario` on one of `cameras` (default all) within `hours`
+(local time, may wrap midnight; default all day) goes to the evening digest instead of
+waking anyone; webhooks, Apprise, push and MQTT still get it. The protections of
+[preferences](#preferences) hold: someone not recognised at night and a level raised by
+recurrence still wake, and a scenario of a `wake: always` level is refused here. This is
+the key Vidette writes when you tap Apply under a suggestion in Telegram, one line with a
+`note` saying why, after keeping a copy of the file; `vidette eval alerts` applies it.
 
 ## `calibration`
 
