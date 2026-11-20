@@ -43,7 +43,7 @@ from vidette.verdicts.vlm import (
     levels_schema,
     timing_text,
 )
-from vidette.vlm.client import VlmClient, VlmError
+from vidette.vlm.client import VisionClient, VlmError
 
 LOOK_SYSTEM = (
     "You look closely at frames from one event of a home security camera, for the person "
@@ -175,7 +175,7 @@ def clip_facts(case: Case, frames: FrameSet) -> str:
 class DeepAnalyst:
     def __init__(
         self,
-        client: VlmClient,
+        client: VisionClient,
         *,
         frames: int = 8,
         frames_per_call: int = 8,

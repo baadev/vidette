@@ -14,7 +14,7 @@ from pathlib import Path
 from vidette.core.config import ConfigError, VidetteConfig, VlmBackend, load_config
 from vidette.verdicts.vlm import VlmJudge
 from vidette.vlm.budget import FileLedger, UsageLedger, default_ledger_path
-from vidette.vlm.client import VlmClient
+from vidette.vlm.clients import make_client
 from vidette.vlm.endpoint import effective_backend, endpoint_for, stored_choice
 
 USER_CONFIG = Path("~/.config/vidette/vidette.yaml")
@@ -53,7 +53,7 @@ def make_judge(
     cache_dir: Path | None = None,
 ) -> VlmJudge:
     endpoint = endpoint_for(config, backend)
-    client = VlmClient(endpoint, ledger=ledger or FileLedger(default_ledger_path()))
+    client = make_client(endpoint, ledger=ledger or FileLedger(default_ledger_path()))
     return VlmJudge(
         client=client,
         frames_per_call=config.understanding.vlm.frames_per_call,

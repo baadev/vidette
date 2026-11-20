@@ -22,7 +22,7 @@ from typing import Any, Literal
 
 from vidette.ffmpeg import MediaToolError, extract_frame
 from vidette.triage.track import Sighting
-from vidette.vlm.client import VlmClient
+from vidette.vlm.client import VisionClient
 
 Opinion = Literal["yes", "no", "unsure"]
 CROP_SIDE = 512  # px, the long side of each crop: two small images keep the call cheap
@@ -67,7 +67,7 @@ def opinion_of(data: dict[str, Any]) -> Opinion:
 
 
 async def same_person(
-    client: VlmClient, first: bytes, second: bytes, *, cameras: tuple[str, str], gap_s: float
+    client: VisionClient, first: bytes, second: bytes, *, cameras: tuple[str, str], gap_s: float
 ) -> Opinion:
     """One model call; VlmError (budget, timeout, network, a bad answer) propagates."""
     answer = await client.ask(

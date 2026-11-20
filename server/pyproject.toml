@@ -37,6 +37,11 @@ people = [
   "opencv-python-headless>=4.10,<5",
   "numpy>=1.26",
 ]
+# The cloud judge on Anthropic's API (docs/cloud-judge.md, ADR-0026): Anthropic's SDK, for
+# `understanding.vlm.cloud.preset: anthropic`. Opt-in: without it nothing talks to Anthropic.
+anthropic = [
+  "anthropic>=2.11,<3",
+]
 
 [project.urls]
 Homepage = "https://github.com/baadev/vidette"

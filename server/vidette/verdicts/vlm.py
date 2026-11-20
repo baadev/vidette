@@ -32,7 +32,7 @@ from vidette.ffmpeg import MediaToolError
 from vidette.people.report import people_line
 from vidette.verdicts.base import Case, FrameSet, PolicyText, Verdict
 from vidette.verdicts.frames import frame_set, to_jpegs
-from vidette.vlm.client import VlmClient, VlmError
+from vidette.vlm.client import VisionClient, VlmError
 
 logger = logging.getLogger(__name__)
 
@@ -216,9 +216,13 @@ def _confidence(value: object) -> float | None:
 
 @dataclass
 class VlmJudge:
-    """`name` is `vlm-local` or `vlm-cloud`: the id on the command line and in reports."""
+    """`name` is `vlm-local` or `vlm-cloud`: the id on the command line and in reports.
 
-    client: VlmClient
+    Every backend hears the same words: the policy first (the part that is the same on
+    every call, which a vendor with a prompt cache may cache), then the clip's facts and
+    the answer instructions, then the frames."""
+
+    client: VisionClient
     frames_per_call: int = 4
     cache_dir: Path | None = None
     language: str | None = None  # of the one-line description; None: the model's English
@@ -255,10 +259,11 @@ class VlmJudge:
         sentence = "one sentence about what is visible"
         if self.language:
             sentence += f", in {self.language}"
+        prefix = f'Policy "{policy.name}": {" ".join(policy.description.split())}\n\n'
         if policy.levels:
-            text = (
-                f'Policy "{policy.name}": {" ".join(policy.description.split())}\n\n'
-                f"{levels_block(policy)}\n\n{facts}\n\n"
+            prefix += f"{levels_block(policy)}\n\n"
+            text = prefix + (
+                f"{facts}\n\n"
                 "Answer with JSON: scenario (an id above, or unsure), description "
                 f"({sentence}), persons (different people over all frames, 0 if none), "
                 "first_person_frame (first frame with a person, 0 if none), subject_frames "
@@ -267,8 +272,7 @@ class VlmJudge:
             )
             schema, schema_name = levels_schema(policy), "level_verdict"
         else:
-            text = (
-                f'Policy "{policy.name}": {" ".join(policy.description.split())}\n\n'
+            text = prefix + (
                 f"{facts}\n\n"
                 "Answer with JSON: decision (alert, silent or unsure), label (a short "
                 f"snake_case name for what happened), description ({sentence}), "
@@ -284,10 +288,11 @@ class VlmJudge:
                     images=images,
                     schema=schema,
                     schema_name=schema_name,
+                    cache_prefix=prefix,
                 )
                 break
             except VlmError as exc:
-                calls += 0 if exc.kind == "budget" else 1
+                calls += 1 if exc.sent else 0
                 side = smaller_side(exc, endpoint.max_image_side, calls)
                 if side is not None:
                     # the slot is too small for this prompt: the same frames, smaller
@@ -304,6 +309,8 @@ class VlmJudge:
                     rationale=f"{exc.kind}: {exc}",
                     vlm_calls=calls,
                     images_sent=len(images) * calls,
+                    error=exc.kind,
+                    model=endpoint.model,
                 )
         measured: dict[str, Any] = {
             "vlm_calls": answer.calls + calls,

@@ -64,6 +64,8 @@ _DECIDING = (
     "verdicts/worker.py",
     "verdicts/windows.py",
     "verdicts/frames.py",
+    "verdicts/routed.py",
+    "vlm/claude.py",
     "triage/rules.py",
     "triage/observe.py",
     "triage/detector.py",
@@ -208,6 +210,8 @@ class Replayed:
     calls: int = 0
     seconds: float = 0.0
     note: str | None = None  # why it could not be replayed
+    cost_usd: float | None = None  # what the model calls of these verdicts cost, if priced
+    routes: list[str] = field(default_factory=list)  # who judged: cloud, local, ... (ADR-0026)
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> Replayed:
@@ -234,6 +238,7 @@ def fingerprint(config: VidetteConfig, *, judge: str) -> str:
         "judge": judge,
         "policies": [p.model_dump(mode="json") for p in config.policies],
         "vlm": understanding.vlm.model_dump(mode="json"),
+        "route": understanding.judge.model_dump(mode="json"),
         "triage": understanding.triage.model_dump(mode="json"),
         "windows": understanding.windows.model_dump(mode="json"),
         "camera_ai": understanding.camera_ai.model_dump(mode="json"),
@@ -269,10 +274,15 @@ def _verdict_summary(row: EventRow) -> dict[str, Any] | None:
     keys = ("policy", "label", "level", "alert", "abstained", "confidence", "persons", "rationale")
     found = {k: verdict.get(k) for k in keys if k in verdict}
     plan = ((row.intent or {}).get("windows") or {}).get("plan")
-    if isinstance(plan, list) and plan:
+    if all(isinstance(v.get("calls"), int) for v in verdicts):
+        found["calls"] = sum(int(v["calls"]) for v in verdicts)  # every call, every window
+    elif isinstance(plan, list) and plan:
         found["calls"] = len(plan)  # one call per window judged
     else:
         found["calls"] = sum(1 for v in verdicts if v.get("model") or v.get("latency_s"))
+    costs = [float(v["cost_usd"]) for v in verdicts if isinstance(v.get("cost_usd"), int | float)]
+    found["cost_usd"] = sum(costs) if costs else None
+    found["routes"] = [str(v["route"]) for v in verdicts if v.get("route")]
     return found
 
 
@@ -403,6 +413,8 @@ class Replayer:
             else None,
             calls=int(verdict.get("calls") or 0) if verdict else 0,
             seconds=round(seconds, 1),
+            cost_usd=verdict.get("cost_usd") if verdict else None,
+            routes=list(verdict.get("routes") or []) if verdict else [],
         )
 
 
@@ -499,6 +511,9 @@ class AlertScore:
     disputed_fire: int = 0
     missing: int = 0
     calls: int = 0
+    cost_usd: float = 0.0  # of the priced verdicts
+    unpriced: int = 0  # verdicts with model calls and no known cost
+    routes: dict[str, int] = field(default_factory=dict)  # how the verdicts were reached
     by_reason: dict[str, tuple[int, int]] = field(default_factory=dict)  # reason → (fire, all)
     lost: list[str] = field(default_factory=list)  # right alerts that would not fire
     kept_wrong: list[str] = field(default_factory=list)
@@ -531,6 +546,13 @@ def score(alerts: Sequence[RatedAlert], results: Sequence[Replayed]) -> AlertSco
             continue
         fires = int(result.fires)
         found.calls += result.calls
+        if result.cost_usd is not None:
+            found.cost_usd += result.cost_usd
+        elif result.calls:
+            found.unpriced += 1
+        for route in result.routes:
+            kind = route.split(" (", 1)[0]
+            found.routes[kind] = found.routes.get(kind, 0) + 1
         if alert.truth == "right":
             found.right += 1
             found.right_fire += fires
@@ -577,6 +599,7 @@ def render(
         f"rated alerts: {len(alerts)} events ({truths['right']} right, {truths['wrong']} wrong, "
         f"{truths['disputed']} disputed)",
         f"pipeline {fingerprint} · judge {judge} · {found.calls} model call(s) in these verdicts",
+        *_spend(found),
         "",
         "today's pipeline on the clips of alerts that went out:",
         f"  right alerts that would still fire (recall):   {_ratio(found.right_fire, found.right)}",
@@ -618,6 +641,18 @@ def render(
     return "\n".join(lines) + "\n"
 
 
+def _spend(found: AlertScore) -> list[str]:
+    """What the verdicts cost and who gave them, when a cloud judge was involved."""
+    lines = []
+    if found.cost_usd or found.unpriced:
+        unknown = f", {found.unpriced} verdict(s) without prices" if found.unpriced else ""
+        lines.append(f"cost of these verdicts: ${found.cost_usd:.4f}{unknown}")
+    if found.routes:
+        said = ", ".join(f"{k} {n}" for k, n in sorted(found.routes.items(), key=lambda kv: -kv[1]))
+        lines.append(f"who judged (per policy verdict): {said}")
+    return lines
+
+
 def _line(alert: RatedAlert, by_id: Mapping[str, Replayed]) -> str:
     result = by_id.get(alert.event_id)
     when = time.strftime("%d.%m %H:%M", time.localtime(alert.at))
@@ -633,6 +668,7 @@ def _line(alert: RatedAlert, by_id: Mapping[str, Replayed]) -> str:
             f" {verdict.get('label') or '-'}/{verdict.get('level') or '-'}"
             f" pre-filter {triage.get('class') or '-'}:{triage.get('reason') or '-'}"
             + (" known" if result.known_only else "")
+            + (f" [{'; '.join(result.routes)}]" if result.routes else "")
         )
     truth = alert.truth + (f"({reasons})" if reasons else "")
     return f"{when} {alert.camera:<11} {alert.event_id} {truth:<22} sent {was:<34} now {now}"

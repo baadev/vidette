@@ -30,6 +30,11 @@ class VlmEndpoint:
     max_output_tokens: int
     max_image_side: int
     prices: VlmPrices
+    api: str = "openai"  # openai: VlmClient; anthropic: vidette.vlm.claude.ClaudeClient
+    api_key_file: Path | None = None  # anthropic: read when it calls, never stored
+    effort: str | None = None  # anthropic: output_config.effort
+    max_retries: int = 0  # anthropic: the SDK's own retries
+    max_usd_per_day: float | None = None  # a hard stop on the day's estimated spend
 
     @property
     def host(self) -> str:
@@ -92,6 +97,11 @@ def endpoint_for(config: VidetteConfig, backend: VlmBackend) -> VlmEndpoint:
             max_output_tokens=cloud.max_output_tokens,
             max_image_side=cloud.max_image_side,
             prices=cloud.prices,
+            api=cloud.api,
+            api_key_file=cloud.api_key_file,
+            effort=cloud.effort,
+            max_retries=cloud.max_retries,
+            max_usd_per_day=cloud.max_usd_per_day,
         )
     raise VlmUnavailableError("no VLM backend selected (understanding.vlm.backend: none)")
 

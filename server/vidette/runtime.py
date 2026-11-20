@@ -70,10 +70,12 @@ from vidette.telegram.i18n import t
 from vidette.telegram.service import TelegramService
 from vidette.triage.service import Triager
 from vidette.verdicts.base import Judge
+from vidette.verdicts.routed import RoutedJudge, routed
 from vidette.verdicts.vlm import VlmJudge
 from vidette.verdicts.worker import VerdictWorker
 from vidette.vlm.budget import KeyedLedger, MetaLedger
-from vidette.vlm.client import VlmClient
+from vidette.vlm.client import VisionClient
+from vidette.vlm.clients import make_client
 from vidette.vlm.endpoint import (
     BACKEND_META_KEY,
     VlmEndpoint,
@@ -145,10 +147,11 @@ class AppRuntime:
             remove_folder=self.remove_clip_folder,
         )
         self.vlm_ledger = MetaLedger(self.db)
-        self._vlm_clients: list[VlmClient] = []
-        self._incident_clients: list[VlmClient] = []  # one per backend (ADR-0023)
+        self._vlm_clients: list[VisionClient] = []
+        self._incident_clients: list[VisionClient] = []  # one per backend (ADR-0023)
         # one model slot per server for everything in this process (ADR-0019)
         self._gates: dict[str, SlotGate] = {}
+        self.routed: RoutedJudge | None = None  # local filters, cloud judges (ADR-0026)
         self.people_store: PeopleStore | None = None
         self.face_engine: FaceEngine | None = None
         self.people_check: PeopleCheck | None = None
@@ -237,8 +240,29 @@ class AppRuntime:
                 "judge.triage", now=seen["now"], later=seen["later"], skip=seen["skip"],
                 expired=status.later_expired,
             )  # fmt: skip
+        line += await self._cloud_line(backend)
         if status.last_error:
             line += t("judge.error", error=status.last_error[:80])
+        return line
+
+    async def _cloud_line(self, backend: VlmBackend) -> str:
+        """The cloud judge of the candidates (ADR-0026), today: calls, estimated spend,
+        and how often it could not answer since the start; "" when nothing is routed."""
+        cloud = self.config.understanding.vlm.cloud
+        route = self.config.understanding.judge
+        if backend is not VlmBackend.local or route.cloud_for == "none" or cloud is None:
+            return ""
+        today = await self.vlm_ledger.today(VlmBackend.cloud.value)
+        usd = f"${today.usd:.2f}" if cloud.prices.is_set else t("judge.cloud_usd_unknown")
+        line = t(
+            "judge.cloud", model=cloud.resolved_model, calls=today.calls, usd=usd,
+        )  # fmt: skip
+        status = self.routed.status if self.routed is not None else None
+        if status is not None and status.fallbacks:
+            line += t(
+                "judge.cloud_fallbacks", n=status.fallbacks,
+                why=(status.last_failure or "")[:80],
+            )  # fmt: skip
         return line
 
     # --- known people --------------------------------------------------------------------
@@ -295,7 +319,7 @@ class AppRuntime:
         """The shared slot of one model server (vidette.vlm.gate)."""
         return self._gates.setdefault(endpoint.base_url, SlotGate())
 
-    async def _incident_model(self) -> VlmClient | None:
+    async def _incident_model(self) -> VisionClient | None:
         """The judge's model for the incident links' second opinion (ADR-0023): the same
         backend, budget and shared slot as the judge; None when none is chosen."""
         backend = await self.vlm_backend()
@@ -308,14 +332,23 @@ class AppRuntime:
         for client in self._incident_clients:
             if client.endpoint == endpoint:
                 return client
-        client = VlmClient(endpoint, ledger=self.vlm_ledger, gate=self.gate_for(endpoint))
+        client = make_client(endpoint, ledger=self.vlm_ledger, gate=self.gate_for(endpoint))
         self._incident_clients.append(client)
         self._vlm_clients.append(client)
         return client
 
     def _make_judge(self, backend: VlmBackend) -> Judge:
+        """The judge for the chosen backend; with `understanding.judge.cloud_for:
+        candidates` and the local model chosen, the local and the cloud one routed by the
+        pre-filter (vidette.verdicts.routed)."""
+        judge = routed(self.config, backend, self._vlm_judge)
+        if isinstance(judge, RoutedJudge):
+            self.routed = judge
+        return judge
+
+    def _vlm_judge(self, backend: VlmBackend) -> Judge:
         endpoint = endpoint_for(self.config, backend)
-        client = VlmClient(endpoint, ledger=self.vlm_ledger, gate=self.gate_for(endpoint))
+        client = make_client(endpoint, ledger=self.vlm_ledger, gate=self.gate_for(endpoint))
         self._vlm_clients.append(client)
         vlm = self.config.understanding.vlm
         return VlmJudge(client=client, frames_per_call=vlm.frames_per_call, language=vlm.language)
@@ -330,7 +363,7 @@ class AppRuntime:
             # the clip cap, when set, is the real limit; the calls budget only stops a runaway
             max_calls_per_day=(deep.max_clips_per_day or 2000) * 8,
         )
-        client = VlmClient(endpoint, ledger=KeyedLedger(self.vlm_ledger, "deep-"))
+        client = make_client(endpoint, ledger=KeyedLedger(self.vlm_ledger, "deep-"))
         self._vlm_clients.append(client)
         analyst = DeepAnalyst(
             client,

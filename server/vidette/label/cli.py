@@ -40,7 +40,8 @@ from vidette.people.setup import check_for, engine_for, store_for
 from vidette.people.sidecar import crops_for, load_report, save_report
 from vidette.people.store import PeopleStore, StoreError
 from vidette.vlm.budget import FileLedger, default_ledger_path
-from vidette.vlm.client import VlmClient
+from vidette.vlm.client import VisionClient
+from vidette.vlm.clients import make_client
 from vidette.vlm.endpoint import VlmUnavailableError, endpoint_for
 from vidette.vlm.setup import chosen_backend, cli_config
 
@@ -152,14 +153,14 @@ async def _draft(root: Path, args: argparse.Namespace) -> int:
     next_number = max((e.number or 0 for e in dataset.labels.entries), default=0) + 1
     ids = {entry.id for entry in dataset.labels.entries}
 
-    client: VlmClient | None = None
+    client: VisionClient | None = None
     judge_name = ""
     people = _people_check(args)
     if not args.no_vlm:
         config, source = cli_config(args.config)
         backend = chosen_backend(config, args.backend)
         endpoint = endpoint_for(config, backend)
-        client = VlmClient(endpoint, ledger=FileLedger(default_ledger_path()))
+        client = make_client(endpoint, ledger=FileLedger(default_ledger_path()))
         judge_name = f"vlm-{backend.value}"
         where = "built-in defaults" if source is None else str(source)
         print(f"drafting with {judge_name}: {endpoint.model} at {endpoint.host} ({where})")

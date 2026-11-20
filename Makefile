@@ -3,7 +3,7 @@
 .PHONY: setup test lint fmt dev web build up down validate hooks privacy
 
 setup:
-	cd server && uv sync --locked --extra people
+	cd server && uv sync --locked --extra people --extra anthropic
 	cd web && npm ci
 
 test:

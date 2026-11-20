@@ -703,6 +703,9 @@ class VerdictWorker:
         judge = self._judge(backend)
         frames = self._config.understanding.vlm.frames_per_call
         case = await self._case(incident, row, frames)
+        triage = (row.intent or {}).get("triage")
+        if isinstance(triage, dict):  # which judge a routed clip goes to (ADR-0026)
+            case = replace(case, triage=triage)
         if self._incidents is not None:
             with contextlib.suppress(Exception):  # a hint for the judge, never in the way
                 case = replace(
@@ -941,6 +944,8 @@ class VerdictWorker:
             index, verdict = judged[0]
         verdicts = [v for _i, v in judged]
         persons = [v.persons for v in verdicts if v.persons is not None]
+        tokens_in = [v.tokens_in for v in verdicts if v.tokens_in is not None]
+        tokens_out = [v.tokens_out for v in verdicts if v.tokens_out is not None]
         verdict = verdict.model_copy(
             update={
                 "vlm_calls": sum(v.vlm_calls for v in verdicts),
@@ -949,6 +954,8 @@ class VerdictWorker:
                 "cost_usd": None
                 if any(v.cost_usd is None for v in verdicts)
                 else sum(v.cost_usd or 0.0 for v in verdicts),
+                "tokens_in": sum(tokens_in) if tokens_in else None,
+                "tokens_out": sum(tokens_out) if tokens_out else None,
                 "persons": max(persons) if persons else None,
                 "person_at_s": min(
                     [track[0].t, *(v.person_at_s for v in verdicts if v.person_at_s is not None)]
@@ -963,7 +970,7 @@ class VerdictWorker:
                     "verdict": {
                         "label": v.label, "level": v.level, "alert": counts_as_alert(policy, v),
                         "abstained": v.abstained, "confidence": v.confidence,
-                        "rationale": v.rationale,
+                        "rationale": v.rationale, "route": v.route,
                     },
                 }
                 for i, v in judged
@@ -1116,4 +1123,8 @@ def verdict_record(policy: PolicyConfig, verdict: Verdict) -> dict[str, Any]:
         "model": verdict.model,
         "latency_s": verdict.latency_s,
         "cost_usd": verdict.cost_usd,
+        "tokens_in": verdict.tokens_in,
+        "tokens_out": verdict.tokens_out,
+        "calls": verdict.vlm_calls,
+        "route": verdict.route,
     }

@@ -41,7 +41,7 @@ from vidette.incident.mode import IncidentMode, incident_path, read_incident, wr
 from vidette.telegram.routing import alerting_verdict
 from vidette.triage.detector import ObjectDetector
 from vidette.triage.track import Sighting, person_track, stored_sightings
-from vidette.vlm.client import VlmClient
+from vidette.vlm.client import VisionClient
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +76,7 @@ class IncidentService:
         detector: ObjectDetector | None = None,
         clock: Callable[[], float] = time.time,
         work_dir: Path | None = None,
-        model: Callable[[], Awaitable[VlmClient | None]] | None = None,
+        model: Callable[[], Awaitable[VisionClient | None]] | None = None,
     ) -> None:
         self.config = config
         self.db = db

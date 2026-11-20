@@ -3,6 +3,8 @@
     vidette eval alerts --config serve.yaml --env-file bot.env
     vidette eval alerts --config serve.yaml --set understanding.camera_ai.enabled=true
     vidette eval alerts --config serve.yaml --judge stub      # no model: the pre-filter only
+    vidette eval alerts --config serve.yaml --cloud-judge claude-haiku-5-5
+        # the local model filters, Claude judges the candidates (docs/cloud-judge.md)
 
 The set (`set.json`) and the cached replays live in `--dir` (default
 `~/vidette-data/eval-alerts`), outside any repository: they hold event ids, clip paths
@@ -38,6 +40,7 @@ from vidette.verdicts.base import Case, Judge, PolicyText, Verdict
 
 DEFAULT_DIR = Path("~/vidette-data/eval-alerts")
 JUDGES = ("live", "stub")
+DEFAULT_KEY_FILE = "~/.config/vidette/anthropic.key"
 
 
 class StubJudge:
@@ -74,6 +77,13 @@ def parser() -> argparse.ArgumentParser:
         help="replace a config key for this run (dotted path, YAML value), e.g. "
         "understanding.triage.enabled=false; the replay is cached under its own fingerprint",
     )  # fmt: skip
+    p.add_argument(
+        "--cloud-judge", metavar="MODEL", default=None,
+        help="route like understanding.judge.cloud_for: candidates, with this Anthropic model "
+        "as the cloud judge (e.g. claude-haiku-5-5); the config's cloud section is used when "
+        f"it is the anthropic preset, else one is added with the key in {DEFAULT_KEY_FILE}. "
+        "--set applies after it (prices, effort, max_image_side)",
+    )  # fmt: skip
     p.add_argument("--refresh", action="store_true", help="replay again, ignoring the cache")
     p.add_argument("--only", action="append", default=[], help="these event ids only")
     p.add_argument("--json", action="store_true")
@@ -106,25 +116,45 @@ def _config(args: argparse.Namespace) -> VidetteConfig:
         if source is None:
             raise ConfigError("no config: pass --config (the service's config file)")
         path = source
-    config, _warnings = load_config_with(path.expanduser(), _overrides(args.overrides))
+    path = path.expanduser()
+    overrides: dict[str, object] = {}
+    if args.cloud_judge:
+        overrides.update(_cloud_judge(path, args.cloud_judge))
+    overrides.update(_overrides(args.overrides))
+    config, _warnings = load_config_with(path, overrides)
     return config
 
 
+def _cloud_judge(path: Path, model: str) -> dict[str, object]:
+    """`--cloud-judge MODEL` as config overrides: the candidates routed to Anthropic."""
+    base, _warnings = load_config_with(path, {})
+    cloud = base.understanding.vlm.cloud
+    found: dict[str, object] = {"understanding.judge.cloud_for": "candidates"}
+    if cloud is not None and cloud.api == "anthropic":
+        found["understanding.vlm.cloud.model"] = model
+    else:
+        found["understanding.vlm.cloud"] = {
+            "preset": "anthropic", "model": model, "api_key_file": DEFAULT_KEY_FILE,
+        }  # fmt: skip
+    return found
+
+
 def _live_judge(config: VidetteConfig) -> Any:
-    """The judge as `vidette serve` builds it (runtime `_make_judge`), with a ledger of
-    its own: an eval never spends the service's daily budget."""
+    """The judge as `vidette serve` builds it (runtime `_make_judge`, routed the same way),
+    with a ledger of its own: an eval never spends the service's daily budget."""
+    from vidette.verdicts.routed import routed
     from vidette.verdicts.vlm import VlmJudge
     from vidette.vlm.budget import FileLedger, default_ledger_path
-    from vidette.vlm.client import VlmClient
+    from vidette.vlm.clients import make_client
     from vidette.vlm.endpoint import endpoint_for
 
     def make(backend: VlmBackend) -> Judge:
         endpoint = endpoint_for(config, backend)
-        client = VlmClient(endpoint, ledger=FileLedger(default_ledger_path()))
+        client = make_client(endpoint, ledger=FileLedger(default_ledger_path()))
         vlm = config.understanding.vlm
         return VlmJudge(client=client, frames_per_call=vlm.frames_per_call, language=vlm.language)
 
-    return make
+    return lambda backend: routed(config, backend, make)
 
 
 def _people(config: VidetteConfig) -> Any | None:
@@ -187,7 +217,8 @@ def run(argv: list[str]) -> int:
     cache = out / "replays" / stamp
     (cache / "pipeline.txt").parent.mkdir(parents=True, exist_ok=True)
     (cache / "pipeline.txt").write_text(
-        f"judge: {args.judge}\noverrides: {json.dumps(_overrides(args.overrides))}\n",
+        f"judge: {args.judge}\ncloud judge: {args.cloud_judge or '-'}\n"
+        f"overrides: {json.dumps(_overrides(args.overrides))}\n",
         encoding="utf-8",
     )
     from vidette.db import read_events
@@ -221,8 +252,11 @@ def run(argv: list[str]) -> int:
 def _judge_key(config: VidetteConfig) -> str:
     vlm = config.understanding.vlm
     if vlm.backend is VlmBackend.cloud and vlm.cloud is not None:
-        return f"cloud:{vlm.cloud.model}"
-    return f"local:{Path(vlm.local.model).name}"
+        return f"cloud:{vlm.cloud.resolved_model}"
+    local = f"local:{Path(vlm.local.model).name}"
+    if config.understanding.judge.cloud_for == "candidates" and vlm.cloud is not None:
+        return f"{local}, candidates cloud:{vlm.cloud.resolved_model}"
+    return local
 
 
 def _stderr(line: str) -> None:

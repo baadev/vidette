@@ -185,6 +185,7 @@ class CloudPreset(StrEnum):
     openai = "openai"
     gemini = "gemini"  # Google Gemini's OpenAI-compatible endpoint
     openrouter = "openrouter"
+    anthropic = "anthropic"  # Claude, through Anthropic's own SDK (`vidette[anthropic]`)
     custom = "custom"  # any other OpenAI-compatible API: set base_url
 
 
@@ -194,6 +195,7 @@ class PresetDefaults:
     model: str
     vendor: str  # who receives the frames, for the privacy line in the UI
     token_param: str = "max_tokens"  # OpenAI's newer models want max_completion_tokens
+    api: Literal["openai", "anthropic"] = "openai"  # which client speaks to it
 
 
 OLLAMA_URL = "http://localhost:11434/v1"
@@ -210,7 +212,18 @@ CLOUD_PRESETS: dict[CloudPreset, PresetDefaults] = {
     CloudPreset.openrouter: PresetDefaults(
         "https://openrouter.ai/api/v1", "google/gemini-2.5-flash", "OpenRouter"
     ),
+    CloudPreset.anthropic: PresetDefaults(
+        "https://api.anthropic.com", "claude-haiku-5-5", "Anthropic", api="anthropic"
+    ),
 }
+# The anthropic preset's defaults where they differ from the other presets': room for the
+# model's thinking in the answer cap, a shorter timeout (the SDK retries), little thinking.
+ANTHROPIC_DEFAULTS: dict[str, object] = {
+    "max_output_tokens": 2048,
+    "timeout_s": 30.0,
+    "effort": "low",
+}
+ANTHROPIC_KEY_ENV = "ANTHROPIC_API_KEY"
 
 
 class VlmPrices(StrictModel):
@@ -220,6 +233,11 @@ class VlmPrices(StrictModel):
     usd_per_mtok_out: float = Field(default=0.0, ge=0)
     usd_per_image: float = Field(default=0.0, ge=0)  # for APIs that bill per image
     usd_per_call: float = Field(default=0.0, ge=0)
+    # Prompt caching (the anthropic preset): input read from or written to the cache.
+    # 0: priced as ordinary input; on Anthropic reads cost less and writes a quarter more
+    # than that, so set both for exact reports.
+    usd_per_mtok_cache_read: float = Field(default=0.0, ge=0)
+    usd_per_mtok_cache_write: float = Field(default=0.0, ge=0)
 
     @property
     def is_set(self) -> bool:
@@ -249,17 +267,27 @@ class LocalVlmConfig(StrictModel):
 
 
 class CloudVlmConfig(StrictModel):
-    """A hosted OpenAI-compatible API. Choosing it sends camera frames to that vendor."""
+    """A hosted API: OpenAI-compatible, or Anthropic's (`preset: anthropic`). Choosing it
+    sends camera frames to that vendor."""
 
     preset: CloudPreset = CloudPreset.openai
     base_url: str | None = None  # default from the preset; required for custom
     model: str | None = None  # default from the preset
-    api_key: str  # ${OPENAI_API_KEY}, ${GEMINI_API_KEY}, ${OPENROUTER_API_KEY}; never a literal
+    # ${OPENAI_API_KEY}, ${GEMINI_API_KEY}, ${OPENROUTER_API_KEY}; never a literal. Required
+    # for every preset but anthropic, which also reads `api_key_file` or $ANTHROPIC_API_KEY
+    # when it calls, so a key that is missing makes the judge fall back, not the start fail.
+    api_key: str | None = None
+    api_key_file: Path | None = None  # anthropic: a file holding only the key (chmod 600)
     timeout_s: float = Field(default=45.0, gt=0)
     max_calls_per_day: int = Field(default=200, ge=1)
     max_calls_per_minute: int = Field(default=10, ge=1)
+    max_usd_per_day: float | None = Field(default=None, gt=0)  # a hard stop, from prices
     max_output_tokens: int = Field(default=400, ge=50)
     max_image_side: int = Field(default=768, ge=128, le=2048)
+    # anthropic: how much the model may think before it answers (low | medium | high |
+    # xhigh | max), and how many times the SDK retries a timeout, a 429 or a 5xx
+    effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
+    max_retries: int = Field(default=2, ge=0, le=5)
     prices: VlmPrices = VlmPrices()
 
     @model_validator(mode="after")
@@ -269,9 +297,34 @@ class CloudVlmConfig(StrictModel):
         if self.base_url is not None:
             _check_http_url(self.base_url, "understanding.vlm.cloud.base_url")
             self.base_url = self.base_url.rstrip("/")
-        if not self.api_key.strip():
+        if self.api_key is not None and not self.api_key.strip():
             raise ValueError("understanding.vlm.cloud.api_key is empty")
+        if self.preset is CloudPreset.anthropic:
+            for key, value in ANTHROPIC_DEFAULTS.items():
+                if key not in self.model_fields_set:
+                    setattr(self, key, value)
+            if self.api_key_file is not None:
+                self.api_key_file = self.api_key_file.expanduser()
+            return self
+        if self.api_key is None:
+            raise ValueError(
+                f"understanding.vlm.cloud.api_key is required for preset {self.preset.value}: "
+                "a ${VAR} reference to your key (docs/vlm.md)"
+            )
+        if self.api_key_file is not None:
+            raise ValueError(
+                "understanding.vlm.cloud.api_key_file is read by the anthropic preset only; "
+                "use api_key: ${VAR} for this one"
+            )
+        if self.effort is not None:
+            raise ValueError("understanding.vlm.cloud.effort is for the anthropic preset only")
         return self
+
+    @property
+    def api(self) -> Literal["openai", "anthropic"]:
+        if self.preset is CloudPreset.custom:
+            return "openai"
+        return CLOUD_PRESETS[self.preset].api
 
     @property
     def resolved_base_url(self) -> str:
@@ -535,8 +588,43 @@ class CameraAiConfig(StrictModel):
         return _duration(self.pad, "pad")
 
 
+# The pre-filter's reasons for judging a clip first (vidette.triage.rules, cameraai):
+# the ones `understanding.judge.candidates` may name.
+NOW_REASONS = frozenset(
+    {"person", "possible_person", "light_motion", "camera_person", "vehicle", "incident",
+     "unchecked"}
+)  # fmt: skip
+
+
+class JudgeRouteConfig(StrictModel):
+    """Which clips the cloud judges while the local model is the judge (docs/cloud-judge.md,
+    ADR-0026): `none`, every clip goes to the selected backend as before; `candidates`,
+    a clip the pre-filter judges first for one of `candidates` (a person, by default) goes
+    to understanding.vlm.cloud, every other clip to the local model, and with `escalate`
+    a local alert on such a clip is checked by the cloud before anyone is woken. When the
+    cloud cannot answer (no key, no network, its budget spent, an error), the local model
+    judges instead and the log says so: a clip is never left unjudged for it."""
+
+    cloud_for: Literal["none", "candidates"] = "none"
+    candidates: list[str] = Field(
+        default_factory=lambda: ["person", "possible_person", "light_motion", "camera_person"]
+    )
+    escalate: bool = True
+
+    @model_validator(mode="after")
+    def _check(self) -> JudgeRouteConfig:
+        unknown = sorted(set(self.candidates) - NOW_REASONS)
+        if unknown:
+            raise ValueError(
+                f"understanding.judge.candidates: {unknown} are not pre-filter reasons for "
+                f"judging a clip first; use some of {sorted(NOW_REASONS)}"
+            )
+        return self
+
+
 class UnderstandingConfig(StrictModel):
     vlm: VlmConfig = VlmConfig()
+    judge: JudgeRouteConfig = Field(default_factory=JudgeRouteConfig)
     deep: DeepConfig = Field(default_factory=DeepConfig)
     triage: TriageConfig = Field(default_factory=TriageConfig)
     windows: WindowsConfig = Field(default_factory=WindowsConfig)
@@ -547,6 +635,11 @@ class UnderstandingConfig(StrictModel):
         if self.deep.enabled and self.deep.backend == "cloud" and self.vlm.cloud is None:
             raise ValueError(
                 "understanding.deep.backend is cloud but understanding.vlm has no cloud: section"
+            )
+        if self.judge.cloud_for != "none" and self.vlm.cloud is None:
+            raise ValueError(
+                f"understanding.judge.cloud_for is {self.judge.cloud_for} but understanding.vlm "
+                "has no cloud: section; add one (docs/cloud-judge.md)"
             )
         return self
 
@@ -1272,6 +1365,17 @@ class VidetteConfig(StrictModel):
                     raise ValueError(
                         f"notification rule '{rule.when}' references unknown channel '{channel}'"
                     )
+        cloud = self.understanding.vlm.cloud
+        if (
+            self.assistant.enabled
+            and self.assistant.backend == "cloud"
+            and cloud is not None
+            and cloud.api == "anthropic"
+        ):
+            raise ValueError(
+                "assistant.backend: cloud speaks the OpenAI-compatible tool format, and "
+                "understanding.vlm.cloud is the anthropic preset; use assistant.backend: local"
+            )
         telegram = self.notifications.telegram
         # free text a model writes follows the bot's language unless set on its own
         if self.understanding.vlm.language is None and telegram and telegram.language != "en":
@@ -1315,6 +1419,21 @@ def designed_feature_warnings(config: VidetteConfig) -> list[str]:
             warnings.append(
                 "understanding.vlm.cloud.prices: not set, so reports show the cloud judge's "
                 "cost as unknown; copy your provider's prices (docs/vlm.md)"
+            )
+        if vlm.cloud.api == "anthropic":
+            warnings += _anthropic_warnings(vlm.cloud)
+    route = config.understanding.judge
+    if route.cloud_for == "candidates" and vlm.cloud is not None:
+        warnings.append(
+            f"understanding.judge.cloud_for: candidates sends the frames of clips with "
+            f"{', '.join(route.candidates)} to {vlm.cloud.vendor} while the local model is "
+            "the judge; names of known people never go (docs/cloud-judge.md)"
+        )
+        if not config.understanding.triage.enabled:
+            warnings.append(
+                "understanding.judge.cloud_for: candidates needs understanding.triage to tell "
+                "candidates; without it the cloud only checks the local model's alerts"
+                + ("" if route.escalate else ", and escalate is false: it judges nothing")
             )
     if config.policies and vlm.backend is VlmBackend.none:
         warnings.append(
@@ -1390,6 +1509,38 @@ def designed_feature_warnings(config: VidetteConfig) -> list[str]:
             "people.track_unknown is false"
         )
     return warnings
+
+
+def _anthropic_warnings(cloud: CloudVlmConfig) -> list[str]:
+    """What stands between the anthropic preset and its first answer; none is an error:
+    without a key or the SDK the cloud judge falls back to the local one."""
+    import importlib.util
+
+    found: list[str] = []
+    if importlib.util.find_spec("anthropic") is None:
+        found.append(
+            "understanding.vlm.cloud: preset anthropic needs the Anthropic SDK: install "
+            "`vidette[anthropic]` (uv sync --extra anthropic); until then it is never called"
+        )
+    has_env = bool(os.environ.get(ANTHROPIC_KEY_ENV))
+    key_file = cloud.api_key_file
+    if cloud.api_key is None and key_file is None and not has_env:
+        found.append(
+            "understanding.vlm.cloud: no API key yet (api_key_file, api_key or "
+            f"${ANTHROPIC_KEY_ENV}); the cloud judge is skipped until one exists"
+        )
+    elif cloud.api_key is None and key_file is not None:
+        if not key_file.is_file():
+            found.append(
+                f"understanding.vlm.cloud.api_key_file {key_file} does not exist yet; the "
+                "cloud judge is skipped until it does"
+            )
+        elif key_file.stat().st_mode & 0o077:
+            found.append(
+                f"understanding.vlm.cloud.api_key_file {key_file} can be read by other users; "
+                f"chmod 600 {key_file}"
+            )
+    return found
 
 
 # --- loading ----------------------------------------------------------------------------------

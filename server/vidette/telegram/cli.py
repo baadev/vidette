@@ -35,10 +35,12 @@ from vidette.people.setup import check_for
 from vidette.people.store import StoreError
 from vidette.telegram.api import TelegramApi, TelegramError
 from vidette.telegram.service import TelegramService
+from vidette.verdicts.routed import routed
 from vidette.verdicts.vlm import VlmJudge
 from vidette.verdicts.worker import VerdictWorker
 from vidette.vlm.budget import MetaLedger
-from vidette.vlm.client import VlmClient
+from vidette.vlm.client import VisionClient
+from vidette.vlm.clients import make_client
 from vidette.vlm.endpoint import BACKEND_META_KEY, effective_backend, endpoint_for, parse_choice
 from vidette.vlm.setup import cli_config
 
@@ -132,7 +134,7 @@ async def _try(config: VidetteConfig, clip: Path) -> int:
     await db.connect()
     bus = InProcessEventBus()
     service: TelegramService | None = None
-    clients: list[VlmClient] = []
+    clients: list[VisionClient] = []
     try:
         intake = EventIntake(db, bus, media_dir=config.storage.media_dir)
         row = await intake.handle(incident_topic(Phase.closed), as_payload(incident))
@@ -157,7 +159,7 @@ async def _try(config: VidetteConfig, clip: Path) -> int:
             return backend
 
         def judges(chosen: VlmBackend) -> VlmJudge:
-            client = VlmClient(endpoint_for(config, chosen), ledger=MetaLedger(db))
+            client = make_client(endpoint_for(config, chosen), ledger=MetaLedger(db))
             clients.append(client)
             vlm = config.understanding.vlm
             return VlmJudge(client, frames_per_call=vlm.frames_per_call, language=vlm.language)
@@ -166,7 +168,8 @@ async def _try(config: VidetteConfig, clip: Path) -> int:
             endpoint = endpoint_for(config, backend)
             print(f"judge    {backend.value}: {endpoint.host} (timeout {endpoint.timeout_s:.0f} s)")
         worker = VerdictWorker(
-            config, bus, db, emit=_noop, backend=resolver, judges=judges,
+            config, bus, db, emit=_noop, backend=resolver,
+            judges=lambda chosen: routed(config, chosen, judges),
             media_dir=config.storage.media_dir, max_age_s=math.inf, people=people,
         )  # fmt: skip
         judged = await worker.handle(incident)

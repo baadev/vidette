@@ -22,8 +22,8 @@ jobs:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: server/uv.lock
-      - name: Install (exactly what uv.lock pins, with the known-people extra)
-        run: uv sync --locked --dev --extra people
+      - name: Install (exactly what uv.lock pins, with the known-people and Anthropic extras)
+        run: uv sync --locked --dev --extra people --extra anthropic
       # The collector, label and VLM-judge tests drive the real ffmpeg (against a fake
       # RTSP camera); without it they skip instead of testing anything.
       - name: ffmpeg for the media tests

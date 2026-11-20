@@ -7,9 +7,10 @@ and the policy text a person wrote. It never sees the evaluation's ground truth:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -94,6 +95,9 @@ class Case:
     people: PeopleReport | None = None
     frames: FrameSet | None = None
     context: str | None = None  # one line about an alert minutes before (incident mode)
+    # the pre-filter's decision on the clip (`intent.triage`: class, reason, why): which
+    # judge it goes to (vidette.verdicts.routed); never told to a model
+    triage: Mapping[str, Any] | None = None
 
 
 class Verdict(BaseModel):
@@ -120,6 +124,12 @@ class Verdict(BaseModel):
     # the times of the frames that show what the verdict is about, clearest first: the
     # alert's album shows these, not frames of an empty street (ADR-0017)
     subject_at_s: list[float] = Field(default_factory=list)
+    # Set when the model gave no answer because the call failed (a VlmError kind:
+    # timeout, network, auth, budget, …): the router then asks another judge.
+    error: str | None = None
+    # Which judge answered and why, when the clip was routed (vidette.verdicts.routed):
+    # "cloud", "local", "local: cloud timeout", "cloud: checked a local alert", …
+    route: str | None = None
 
 
 class Judge(Protocol):

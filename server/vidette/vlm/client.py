@@ -23,17 +23,19 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import httpx
 
-from vidette.vlm.budget import Pace, UsageLedger
+from vidette.vlm.budget import DayUsage, Pace, UsageLedger
 from vidette.vlm.endpoint import VlmEndpoint
 from vidette.vlm.gate import SlotGate
 
 ErrorKind = Literal[
-    "budget", "timeout", "network", "auth", "not_found", "rate_limited", "server", "bad_answer"
-]
+    "budget", "timeout", "network", "auth", "not_found", "rate_limited", "server", "bad_answer",
+    "refused",  # the vendor's safety system declined to answer
+    "unavailable",  # the client cannot be used here (its SDK is not installed)
+]  # fmt: skip
 FormatMode = Literal["json_schema", "json_object", "prompt"]
 _FALLBACK: dict[FormatMode, FormatMode | None] = {
     "json_schema": "json_object",
@@ -44,9 +46,13 @@ _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 
 class VlmError(Exception):
-    def __init__(self, kind: ErrorKind, message: str) -> None:
+    """`sent`: whether a request left the machine (False for a spent budget, a missing key
+    or SDK): only sent requests count as calls."""
+
+    def __init__(self, kind: ErrorKind, message: str, *, sent: bool = True) -> None:
         super().__init__(message)
         self.kind = kind
+        self.sent = sent and kind != "budget"
 
 
 @dataclass(frozen=True)
@@ -59,6 +65,46 @@ class VlmAnswer:
     images: int
     model: str
     calls: int  # requests sent for this answer (format fallbacks add one each)
+    tokens_cached: int | None = None  # of tokens_in, read from the vendor's prompt cache
+
+
+class VisionClient(Protocol):
+    """What a judge needs from a model client: `VlmClient` (OpenAI-compatible) and
+    `vidette.vlm.claude.ClaudeClient` both are one; `vidette.vlm.clients.make_client`
+    picks by the endpoint."""
+
+    endpoint: VlmEndpoint
+
+    async def ask(
+        self,
+        *,
+        system: str,
+        text: str,
+        images: list[bytes],
+        schema: dict[str, Any],
+        schema_name: str,
+        cache_prefix: str | None = None,
+    ) -> VlmAnswer: ...
+
+    async def aclose(self) -> None: ...
+
+
+def check_budget(endpoint: VlmEndpoint, usage: DayUsage) -> None:
+    """The day's hard stops, before anything is sent: calls, then estimated dollars."""
+    backend = endpoint.backend.value
+    if usage.calls >= endpoint.max_calls_per_day:
+        raise VlmError(
+            "budget",
+            f"daily VLM budget reached ({usage.calls}/{endpoint.max_calls_per_day} calls "
+            f"for {backend} today); raise max_calls_per_day or wait until tomorrow",
+        )
+    cap = endpoint.max_usd_per_day
+    if cap is not None and usage.usd >= cap:
+        raise VlmError(
+            "budget",
+            f"daily VLM spend reached (${usage.usd:.2f} of ${cap:.2f} for {backend} today); "
+            "raise max_usd_per_day or wait until tomorrow",
+        )
 
 
 def parse_json_answer(content: str) -> dict[str, Any]:
@@ -88,15 +134,28 @@ def _content_text(message: Any) -> str:
 
 
 def estimate_usd(
-    endpoint: VlmEndpoint, *, tokens_in: int | None, tokens_out: int | None, images: int
+    endpoint: VlmEndpoint,
+    *,
+    tokens_in: int | None,
+    tokens_out: int | None,
+    images: int,
+    cache_read: int = 0,
+    cache_write: int = 0,
 ) -> float | None:
+    """`tokens_in` are the uncached input tokens; `cache_read` / `cache_write` the input
+    read from and written to a prompt cache, at their own prices when set, else at the
+    input price."""
     prices = endpoint.prices
     if not prices.is_set:
         return 0.0 if endpoint.backend == "local" else None
+    read = prices.usd_per_mtok_cache_read or prices.usd_per_mtok_in
+    write = prices.usd_per_mtok_cache_write or prices.usd_per_mtok_in
     return (
         prices.usd_per_call
         + images * prices.usd_per_image
         + (tokens_in or 0) * prices.usd_per_mtok_in / 1e6
+        + cache_read * read / 1e6
+        + cache_write * write / 1e6
         + (tokens_out or 0) * prices.usd_per_mtok_out / 1e6
     )
 
@@ -140,16 +199,10 @@ class VlmClient:
         images: list[bytes],
         schema: dict[str, Any],
         schema_name: str,
+        cache_prefix: str | None = None,  # Anthropic's prompt cache; one text part here
     ) -> VlmAnswer:
         endpoint = self.endpoint
-        backend = endpoint.backend.value
-        usage = await self._ledger.today(backend)
-        if usage.calls >= endpoint.max_calls_per_day:
-            raise VlmError(
-                "budget",
-                f"daily VLM budget reached ({usage.calls}/{endpoint.max_calls_per_day} calls "
-                f"for {backend} today); raise max_calls_per_day or wait until tomorrow",
-            )
+        check_budget(endpoint, await self._ledger.today(endpoint.backend.value))
         content: list[dict[str, Any]] = [{"type": "text", "text": text}]
         for image in images:
             data_url = "data:image/jpeg;base64," + base64.b64encode(image).decode("ascii")

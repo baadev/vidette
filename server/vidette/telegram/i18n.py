@@ -293,6 +293,9 @@ EN: dict[str, str] = {
         "; pre-filter: {now} first in line, {later} only when idle ({expired} waited too "
         "long), {skip} not judged"
     ),
+    "judge.cloud": "; clips with people: cloud {model}, today {calls} calls, {usd}",
+    "judge.cloud_usd_unknown": "cost unknown (no prices)",
+    "judge.cloud_fallbacks": "; {n}× judged locally instead ({why})",
     # taps and replies
     "toast.gone": "This alert is no longer available",
     "toast.who": "Who is it?",
@@ -616,6 +619,9 @@ RU: dict[str, str] = {
         "; предфильтр: {now} в первую очередь, {later} только в свободное время "
         "({expired} не дождались), {skip} не отправлены судье"
     ),
+    "judge.cloud": "; клипы с людьми: облако {model}, сегодня {calls} запросов, {usd}",
+    "judge.cloud_usd_unknown": "стоимость неизвестна (цены не заданы)",
+    "judge.cloud_fallbacks": "; {n}× вместо облака судил локальный ({why})",
     "toast.gone": "Эта тревога уже недоступна",
     "toast.who": "Кто это?",
     "toast.why_false": "Почему ложная? Выберите причину",

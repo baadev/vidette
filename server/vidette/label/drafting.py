@@ -17,7 +17,7 @@ from vidette.ffmpeg import MediaToolError
 from vidette.verdicts.base import Case
 from vidette.verdicts.frames import frame_jpegs
 from vidette.verdicts.vlm import case_facts
-from vidette.vlm.client import VlmClient, VlmError
+from vidette.vlm.client import VisionClient, VlmError
 
 UNCLEAR = "unclear"
 
@@ -66,7 +66,7 @@ def first_policy_alert(labels: Labels, scenario: str) -> bool | None:
 
 
 async def draft_label(
-    client: VlmClient, labels: Labels, case: Case, *, frames: int, judge_name: str
+    client: VisionClient, labels: Labels, case: Case, *, frames: int, judge_name: str
 ) -> DraftResult:
     endpoint = client.endpoint
     try:
