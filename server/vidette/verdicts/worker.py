@@ -55,6 +55,19 @@ facts) and gets a class, kept on the event as `intent.triage`:
 
 Without it every incident is `now`, as before.
 
+Two judges (docs/cloud-judge.md, ADR-0027): in `understanding.judge.mode: compare` the
+cloud's verdict on a clip with a person counts at once and the local model's opinion
+follows. The whole clip waits for it in a queue of its own (`second_opinion`, one at a
+time, the alerts first, then the newest; the local model's slot and pace apply); its
+verdict is weighed with the cloud's (`decides`), kept on the event, and:
+
+    the event is an alert ─────────────── event.updated (the alert shows both opinions)
+    dismissed or undecided, now an alert ─ event.confirmed (a late alert, both opinions)
+    undecided, now a verdict ───────────── event.dismissed
+    too old (`max_age_s`) or failed ────── the opinion is "no answer"; an alert is edited
+
+Early windows get no second opinion: their whole clip does.
+
 Known people (docs/people.md): with a face check configured, the incident's frames go
 through it once before the policies are judged. The report rides along to the judge
 (names for a local model only) and is kept in the event's `intent.people`, with face
@@ -92,6 +105,7 @@ from vidette.triage.service import Triager
 from vidette.triage.track import Sighting, pack, person_track
 from vidette.verdicts.base import Case, FrameSet, Judge, PolicyText, Verdict, policy_text
 from vidette.verdicts.frames import first_video, frame_set
+from vidette.verdicts.routed import arbitrate, pending_local
 from vidette.verdicts.windows import Window, activity_window, plan, real_times, window_frames
 
 logger = logging.getLogger(__name__)
@@ -113,6 +127,7 @@ WARM_LOOKBACK_S = 86400.0  # the usual movement is rebuilt from this much histor
 ALERT_CLIP_WAIT_S = 120.0  # an early alert's whole clip waits no longer for its verdict
 RANK_ALERT_CLIP = -1  # that clip comes before every pre-filter rank (triage.rules.rank)
 BUSY_WINDOWS = 3  # with other clips waiting, a long clip's windows stop after this many
+UNANSWERED_LOOKBACK_S = 6 * 3600.0  # second opinions lost with a restart: looked for this far
 
 
 class FaceCheck(Protocol):
@@ -160,9 +175,26 @@ class WorkerStatus:
     released: int = 0  # early alerts' whole clips sent without their own verdict
     later_judged: int = 0  # judged while the slot was idle (pre-filter class `later`)
     later_expired: int = 0  # waited `later_max_age` without an idle slot
+    second_given: int = 0  # second opinions the local model gave (ADR-0027)
+    second_alerts: int = 0  # of those, alerts the first judge had not sent
+    second_missed: int = 0  # second opinions never given (too old, failed, a restart)
     failed: int = 0
     last_judged_at: float | None = None
     last_error: str | None = None
+
+
+@dataclass
+class SecondOpinion:
+    """A clip whose verdict waits for the local model's opinion (ADR-0027): what the first
+    judge was given, so the second is given the same."""
+
+    event_id: str
+    incident: Incident
+    case: Case
+    planned: tuple[list[Sighting], list[Window], list[FrameSet]] | None
+    results: list[tuple[PolicyConfig, Verdict]]
+    backend: VlmBackend
+    alert: bool  # the event is an alert already: its message waits for the line
 
 
 def policies_for(config: VidetteConfig, camera: str) -> list[PolicyConfig]:
@@ -237,7 +269,11 @@ class VerdictWorker:
         self._task: asyncio.Task[None] | None = None
         self._judge_cache: dict[VlmBackend, Judge] = {}
         self._queued: dict[str, float] = {}  # incident key → when it was taken off the bus
+        self._second: dict[str, SecondOpinion] = {}  # event id → waiting for the local model
+        self._second_ready: asyncio.Event | None = None
         self.status = WorkerStatus()
+        self.second_backlog = 0  # clips waiting for the local model's second opinion
+        self.second_working = False
         self.backlog = 0  # incidents waiting to be looked at or judged
         self.urgent = 0  # of those, not `later` (deep analysis waits for these)
         self.taken: int | None = None  # the rank `next_incident` took last
@@ -271,17 +307,23 @@ class VerdictWorker:
     async def _run(self, subscription: Subscription) -> None:
         """Two loops: the intake (off the bus, through the pre-filter) and the judge."""
         self._ready = asyncio.Event()
+        self._second_ready = asyncio.Event()
         if self._triage is not None:
             await self._warm()
+        await self._unanswered_since_restart()
         judge = asyncio.create_task(self._judge_loop(), name="verdicts:judge")
+        second = asyncio.create_task(self._second_loop(), name="verdicts:second")
         try:
             await self._intake_loop(subscription)
         finally:
             judge.cancel()
+            second.cancel()
             for watcher in list(self._watchers):
                 watcher.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await judge
+            with contextlib.suppress(asyncio.CancelledError):
+                await second
 
     async def _warm(self) -> None:
         """The usual movement per camera from the decisions of the last day."""
@@ -730,15 +772,14 @@ class VerdictWorker:
                 case = replace(case, people=report)
                 people = report.model_dump(mode="json")
         planned = None if incident.partial else await self._windows(case, chosen, row)
+        judged_case = case  # what every judge is given (a second opinion too)
         windowed: dict[str, Any] | None = None
         results: list[tuple[PolicyConfig, Verdict]] = []
         for policy in policies:
             if planned is None:
                 verdict = await judge.judge(case, policy_text(policy))
             else:
-                verdict, shown, windowed = await self._judge_windows(
-                    judge, case, policy, planned
-                )
+                verdict, shown, windowed = await self._judge_windows(judge, case, policy, planned)
                 chosen = shown
                 case = replace(case, frames=shown)
             results.append((policy, verdict))
@@ -785,7 +826,31 @@ class VerdictWorker:
         intent["timeline"] = self._timeline(previous, incident, started, results)
         self.status.judged += 1
         self.status.last_judged_at = self._clock()
+        concluded = await self._conclude(
+            incident, row, results, intent, previous, early_alert=early_alert
+        )
+        if not incident.partial and any(pending_local(v) for _p, v in results):
+            self._ask_second(
+                SecondOpinion(
+                    row.id, incident, judged_case, planned, results, backend,
+                    alert=concluded is not None and concluded.state == EventState.confirmed.value,
+                )
+            )  # fmt: skip
+        return concluded
 
+    async def _conclude(
+        self,
+        incident: Incident,
+        row: EventRow,
+        results: list[tuple[PolicyConfig, Verdict]],
+        intent: dict[str, Any],
+        previous: dict[str, Any],
+        *,
+        early_alert: bool,
+    ) -> EventRow | None:
+        """The event's state from its verdicts (see `handle`)."""
+        alerting = [(p, v) for p, v in results if counts_as_alert(p, v)]
+        decided = [(p, v) for p, v in results if not v.abstained]
         if incident.partial:
             # the first seconds alert only for levels that wake for anyone (ADR-0017): a
             # person who seems to stop in 8 s mostly walks on, and the whole clip says so
@@ -833,6 +898,175 @@ class VerdictWorker:
         )
         self.status.undecided += 1
         return await self._db.get_event(row.id)
+
+    # --- the second opinion (ADR-0027) -----------------------------------------------------
+
+    def _ask_second(self, job: SecondOpinion) -> None:
+        self._second[job.event_id] = job
+        self.second_backlog = len(self._second)
+        if self._second_ready is not None:
+            self._second_ready.set()
+
+    async def _second_loop(self) -> None:
+        assert self._second_ready is not None
+        while True:
+            if not self._second:
+                self._second_ready.clear()
+                await self._second_ready.wait()
+                continue
+            job = await self._next_second()
+            if job is None:
+                continue
+            self.second_working = True
+            try:
+                await self.second_opinion(job)
+            except Exception as exc:  # the loop survives anything
+                logger.exception("second opinion failed on %s", job.event_id)
+                await self._failed(f"second opinion: {type(exc).__name__}: {exc}")
+                with contextlib.suppress(Exception):
+                    await self._no_second(job, "failed")
+            finally:
+                self.second_working = False
+
+    async def _next_second(self) -> SecondOpinion | None:
+        """Drop what is too old to matter, then the alerts first (their message waits for
+        the line), then the newest clip."""
+        now = self._clock()
+        for key, job in list(self._second.items()):
+            if now - (job.incident.ended_at or job.incident.started_at) > self._max_age_s:
+                del self._second[key]
+                await self._no_second(job, "too_late")
+        self.second_backlog = len(self._second)
+        if not self._second:
+            return None
+        key = max(
+            self._second,
+            key=lambda k: (
+                self._second[k].alert,
+                self._second[k].incident.ended_at or self._second[k].incident.started_at,
+            ),
+        )
+        job = self._second.pop(key)
+        self.second_backlog = len(self._second)
+        return job
+
+    async def drain_second_opinions(self) -> int:
+        """Every waiting second opinion, now (`vidette eval alerts` replays: no loop runs
+        there). Returns how many were given."""
+        given = 0
+        while self._second:
+            job = await self._next_second()
+            if job is not None:
+                await self.second_opinion(job)
+                given += 1
+        return given
+
+    async def second_opinion(self, job: SecondOpinion) -> EventRow | None:
+        """Ask the local model about the clip it has not judged yet, with the same frames
+        and windows; weigh its verdict with the first (`decides`) and settle the event."""
+        judge = self._judge(job.backend)
+        decides = self._config.understanding.judge.decides
+        started = self._clock()
+        results: list[tuple[PolicyConfig, Verdict]] = []
+        case = replace(job.case, second_opinion=True)
+        for policy, first in job.results:
+            if not pending_local(first):
+                results.append((policy, first))
+                continue
+            text = policy_text(policy)
+            if job.planned is None:
+                second = await judge.judge(case, text)
+            else:
+                second, _shown, _windowed = await self._judge_windows(
+                    judge, case, policy, job.planned
+                )
+            results.append((policy, arbitrate(first, second, decides, text)))
+        row = await self._db.get_event(job.event_id)
+        if row is None:
+            return None
+        intent = dict(row.intent or {})
+        intent["verdicts"] = [verdict_record(policy, verdict) for policy, verdict in results]
+        timeline = dict(intent.get("timeline") or {})
+        timeline["second_started"] = round(started, 3)
+        timeline["second_finished"] = round(self._clock(), 3)
+        intent["timeline"] = timeline
+        self.status.second_given += 1
+        alerting = [(p, v) for p, v in results if counts_as_alert(p, v)]
+        decided = [(p, v) for p, v in results if not v.abstained]
+        logger.info(
+            "second opinion on %s %s: %s", row.id, row.camera,
+            "; ".join(f"{p.name}: {v.route}" for p, v in results),
+        )  # fmt: skip
+        if row.state == EventState.confirmed.value:
+            policy_name, summary = row.policy, row.summary
+            if alerting:
+                policy_name, summary = alerting[0][0].name, alerting[0][1].rationale
+            return await self._settle(
+                row.id, EventState.confirmed, summary, intent, policy_name, "event.updated",
+                second_opinion=True,
+            )  # fmt: skip
+        if alerting:  # the first judge said no or could not tell: a late alert
+            policy, verdict = alerting[0]
+            calibrated = await self._calibrated(policy, verdict, row.camera)
+            if calibrated is not None:
+                intent["calibration"] = calibrated
+            self.status.confirmed += 1
+            self.status.second_alerts += 1
+            return await self._settle(
+                row.id, EventState.confirmed, verdict.rationale, intent, policy.name,
+                "event.confirmed",
+            )  # fmt: skip
+        if row.state == EventState.observed.value and decided:
+            self.status.dismissed += 1
+            return await self._settle(
+                row.id, EventState.dismissed, decided[0][1].rationale, intent, None,
+                "event.dismissed",
+            )  # fmt: skip
+        await self._db.update_event(row.id, intent=await self._fresh(row.id, intent))
+        return await self._db.get_event(row.id)
+
+    async def _no_second(self, job: SecondOpinion, why: str) -> None:
+        """The local model never gave its opinion: kept as "no answer", and an alert that
+        said it was still thinking is edited."""
+        self.status.second_missed += 1
+        row = await self._db.get_event(job.event_id)
+        if row is None:
+            return
+        logger.info("second opinion on %s: none (%s)", row.id, why)
+        intent = dict(row.intent or {})
+        if not _unpend(intent, why):
+            return
+        if row.state == EventState.confirmed.value:
+            await self._settle(
+                row.id, EventState.confirmed, row.summary, intent, row.policy, "event.updated",
+                second_opinion=True,
+            )  # fmt: skip
+        else:
+            await self._db.update_event(row.id, intent=await self._fresh(row.id, intent))
+
+    async def _unanswered_since_restart(self) -> None:
+        """Second opinions lost with the last run: "no answer", so no alert keeps saying
+        the local model is still thinking."""
+        try:
+            rows = await self._db.list_events(
+                since_ts=self._clock() - UNANSWERED_LOOKBACK_S, limit=5000
+            )
+        except Exception:  # a hint, never in the way
+            logger.exception("could not look for second opinions lost with the last run")
+            return
+        for row in rows:
+            intent = dict(row.intent or {})
+            if not _unpend(intent, "restart"):
+                continue
+            self.status.second_missed += 1
+            with contextlib.suppress(Exception):
+                if row.state == EventState.confirmed.value:
+                    await self._settle(
+                        row.id, EventState.confirmed, row.summary, intent, row.policy,
+                        "event.updated", second_opinion=True,
+                    )  # fmt: skip
+                else:
+                    await self._db.update_event(row.id, intent=intent)
 
     async def _windows(
         self, case: Case, chosen: FrameSet | None, row: EventRow
@@ -1045,14 +1279,21 @@ class VerdictWorker:
         intent: dict[str, Any],
         policy: str | None,
         topic: str,
+        *,
+        second_opinion: bool = False,
     ) -> EventRow | None:
+        """Write the event and publish `topic`; `second_opinion` marks an `event.updated`
+        that only adds the local model's opinion (the bot redraws the alert's text)."""
         intent = await self._fresh(event_id, intent)
         await self._db.update_event(
             event_id, state=state.value, summary=summary, intent=intent, policy=policy
         )
         updated = await self._db.get_event(event_id)
         if updated is not None:
-            await self._bus.publish(topic, canonical_payload(updated, topic))
+            payload = canonical_payload(updated, topic)
+            if second_opinion:
+                payload["second_opinion"] = True
+            await self._bus.publish(topic, payload)
         return updated
 
 
@@ -1127,4 +1368,30 @@ def verdict_record(policy: PolicyConfig, verdict: Verdict) -> dict[str, Any]:
         "tokens_out": verdict.tokens_out,
         "calls": verdict.vlm_calls,
         "route": verdict.route,
+        **(
+            {"opinions": [o.model_dump(mode="json", exclude_none=True) for o in verdict.opinions]}
+            if verdict.opinions
+            else {}
+        ),
     }
+
+
+def _unpend(intent: dict[str, Any], why: str) -> bool:
+    """Mark every opinion still pending in the event's verdicts as "no answer" (`why`);
+    whether there was one."""
+    changed = False
+    verdicts = []
+    for record in intent.get("verdicts") or []:
+        if isinstance(record, dict) and isinstance(record.get("opinions"), list):
+            record = dict(record)
+            opinions = []
+            for opinion in record["opinions"]:
+                if isinstance(opinion, dict) and opinion.get("pending"):
+                    opinion = {**opinion, "pending": False, "error": why}
+                    changed = True
+                opinions.append(opinion)
+            record["opinions"] = opinions
+        verdicts.append(record)
+    if changed:
+        intent["verdicts"] = verdicts
+    return changed

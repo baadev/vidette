@@ -90,6 +90,7 @@ from vidette.telegram.routing import (
     said,
     unsure_words,
 )
+from vidette.verdicts import compare
 from vidette.verdicts.frames import spread
 from vidette.vlm.budget import MetaLedger
 from vidette.vlm.endpoint import VlmEndpoint
@@ -396,6 +397,8 @@ class TelegramService:
                     continue
                 if topic == ALERT_TOPIC:
                     await self.notify_event(row)
+                elif payload.get("second_opinion"):
+                    await self.refresh_opinions(row)
                 else:
                     await self.refresh_event(row)
             except Exception as exc:  # the loop survives anything
@@ -409,6 +412,48 @@ class TelegramService:
                 if message.chat_id not in self.tg.recipient_chats:
                     continue
                 await self._refresh_or_keep(message, row)
+
+    async def refresh_opinions(self, row: EventRow) -> None:
+        """The local model's opinion came after the alert (ADR-0027): redraw the alert's
+        text; buzz once more only when it raised the level."""
+        async with self._send_lock:
+            for message in await self.db.telegram_alerts_for_event(row.id):
+                if (
+                    message.chat_id not in self.tg.recipient_chats
+                    or message.kind != "alert"
+                    or message.message_id is None
+                ):
+                    continue
+                try:
+                    await self._render(message.id, keyboard="main")
+                    await self._upgrade(message, row)
+                except Exception as exc:
+                    await self._failed("refresh", exc)
+
+    async def _upgrade(self, target: TelegramMessageRow, row: EventRow) -> None:
+        """One more message that buzzes when the event's level went above the one the
+        alert was sent at."""
+        verdict = alerting_verdict(row.intent, row.policy)
+        policy = self._policy(row.policy or verdict.get("policy"))
+        rank = level_rank(policy, verdict.get("level"))
+        data = dict((await self.db.get_telegram_message(target.id) or target).data)
+        if row.state != EventState.confirmed.value or rank >= int(data.get("rank", 99)):
+            return
+        assert target.message_id is not None
+        facts = self._facts(row, verdict, policy)
+        sent = await self.api.send_message(
+            target.chat_id,
+            say.upgrade_text(facts, now=self._clock()),
+            thread_id=target.thread_id,
+            reply_to=target.message_id,
+        )
+        await self.db.insert_telegram_message(
+            target.chat_id, "upgrade", thread_id=target.thread_id,
+            message_id=int(sent["message_id"]), event_id=row.id, camera=row.camera,
+            level=verdict.get("level"), data={"into": target.id},
+        )  # fmt: skip
+        data["rank"] = rank
+        await self.db.update_telegram_message(target.id, data=data)
 
     async def _refresh_or_keep(self, message: TelegramMessageRow, row: EventRow) -> None:
         try:
@@ -429,9 +474,6 @@ class TelegramService:
             target = found
         if target.message_id is None:
             return
-        verdict = alerting_verdict(row.intent, row.policy)
-        policy = self._policy(row.policy or verdict.get("policy"))
-        rank = level_rank(policy, verdict.get("level"))
         data = dict(target.data)
         if message.kind == "alert":
             if row.state != EventState.confirmed.value:
@@ -446,23 +488,7 @@ class TelegramService:
             await self.db.update_telegram_message(target.id, data=data)
             await self._label_pending(target, row)  # an answer to the early alert, if any
             await self._render(target.id, keyboard="main")
-        upgraded = row.state == EventState.confirmed.value and rank < int(data.get("rank", 99))
-        if upgraded:
-            facts = self._facts(row, verdict, policy)
-            sent = await self.api.send_message(
-                target.chat_id,
-                say.upgrade_text(facts, now=self._clock()),
-                thread_id=target.thread_id,
-                reply_to=target.message_id,
-            )
-            await self.db.insert_telegram_message(
-                target.chat_id, "upgrade", thread_id=target.thread_id,
-                message_id=int(sent["message_id"]), event_id=row.id, camera=row.camera,
-                level=verdict.get("level"), data={"into": target.id},
-            )  # fmt: skip
-            data = dict((await self.db.get_telegram_message(target.id) or target).data)
-            data["rank"] = rank
-            await self.db.update_telegram_message(target.id, data=data)
+        await self._upgrade(target, row)
 
     async def _attach_clip(
         self, message: TelegramMessageRow, row: EventRow, data: dict[str, Any]
@@ -703,7 +729,43 @@ class TelegramService:
                     now=self._clock(), limit=2, brief=True,
                 )
             ),
+            opinions=say.opinions_line(
+                verdict.get("opinions"),
+                cloud=self.cloud_name,
+                title=lambda label: self._scenario_title(policy, label),
+            ),
         )
+
+    @property
+    def cloud_name(self) -> str:
+        """What the alert calls the cloud judge: "Claude" for Anthropic's models."""
+        cloud = self.config.understanding.vlm.cloud
+        if cloud is not None and cloud.api == "anthropic":
+            return "Claude"
+        return t("opinion.cloud")
+
+    async def judges_text(self) -> str | None:
+        """The two judges' record for /status (ADR-0027): agreement over the last day
+        and week, and the household's marks; None while nothing is compared."""
+        now = self._clock()
+        week = now - 7 * 86400.0
+        rows = await self.db.events_with_opinions(since_ts=week)
+        if not rows and self.config.understanding.judge.mode != "compare":
+            return None
+        windows = []
+        for period, since in (("judges.day", now - 86400.0), ("judges.week", week)):
+            counts = compare.pair_counts(r for r in rows if r.started_at > since)
+            window = say.JudgesWindow(
+                period=t(period), clips=counts.clips, agree=counts.agree,
+                only_cloud=counts.only_cloud, only_local=counts.only_local,
+                unpaired=counts.unpaired,
+            )  # fmt: skip
+            windows.append(window)
+        split = compare.rating_split(self.config, rows, await self.db.telegram_answers(since=week))
+        return say.judges_text(
+            windows, cloud=self.cloud_name, rated=split.rated, cloud_right=split.cloud_right,
+            local_right=split.local_right,
+        )  # fmt: skip
 
     async def _alert(
         self,
@@ -2372,4 +2434,5 @@ class TelegramService:
             last_alert=last_text,
             quiet_until=quiet,
             latency=latency,
+            judges=await self.judges_text(),
         )

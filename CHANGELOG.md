@@ -11,14 +11,32 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **Two judges, and who decides** ([docs/cloud-judge.md](docs/cloud-judge.md#modes-and-who-decides),
+  [ADR-0027](docs/architecture/adr/0027-two-judges-who-decides.md)):
+  `understanding.judge.mode` `local` | `cloud` | `compare` and `decides` `either` |
+  `cloud` | `local` replace `cloud_for` and `escalate` (rejected with the replacement).
+  In `compare` both judge every clip with a person: the cloud's verdict counts at once,
+  the local model's follows as a second opinion on a queue of its own (same frames, same
+  slot and pace, never waited for); with `decides: either` an alert from either goes out,
+  late when it is the local model's. Both opinions are kept on the event; the alert shows
+  them in one line (`Claude: passer-by · local: at the door`) and is edited when the
+  second arrives; /status shows the last day's and week's agreement and whose call the
+  household's marks agreed with; `vidette eval alerts --opinions` scores either / cloud
+  decides / local decides on the rated alerts without calling a model.
 - **A cloud judge for the clips with people** ([docs/cloud-judge.md](docs/cloud-judge.md),
   [ADR-0026](docs/architecture/adr/0026-cloud-judge-for-candidates.md)): with
-  `understanding.judge.cloud_for: candidates` the local model stays the judge, and the
+  `understanding.judge.mode: cloud` the local model stays the judge, and the
   clips the pre-filter judges first for a person go to `understanding.vlm.cloud` instead;
-  a local alert on any other clip is checked by the cloud first (`escalate`). When the
+  a local alert on any other clip is checked by the cloud first. When the
   cloud gives no answer (no key, no network, a timeout, its budget spent) the local model
   judges and the log, the verdict (`route`) and /status say so; nothing is left unjudged
   for it. Off by default; not yet measured on real footage with a real key.
+- **Opt-in: the cloud judge may know the household**
+  ([ADR-0029](docs/architecture/adr/0029-cloud-judge-may-know-the-household.md)):
+  `understanding.vlm.cloud.share_identities` (off by default) tells the cloud judge the
+  enrolled people's names and shows it up to `reference_faces` (2) of their enrolled face
+  crops each, 6 in all, after the clip's frames; never a stranger's identity, an embedding
+  or a whole photo. `vidette validate` says what goes; the eval's fingerprint includes it.
 - **Claude as a cloud backend**: `understanding.vlm.cloud.preset: anthropic`, through
   Anthropic's SDK (the optional extra `vidette[anthropic]`), default model
   `claude-haiku-5-5`. Structured outputs for the verdict, the policy marked for the prompt

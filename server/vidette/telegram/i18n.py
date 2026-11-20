@@ -315,6 +315,30 @@ EN: dict[str, str] = {
     "toast.cloud_go": "Keeping it on",
     "toast.cloud_off": "Paid model off",
     "toast.cloud_on": "Paid model on",
+    "judge.compare": "; clips with people: both judge, {decides}",
+    "judge.decides.either": "an alert from either goes out",
+    "judge.decides.cloud": "the cloud decides",
+    "judge.decides.local": "the local model decides",
+    "judge.second": "; local opinions: {given} given, {waiting} waiting, {missed} never came",
+    # two judges (ADR-0027): one line on the alert, a few in /status
+    "opinion.pair": "{cloud}: {cloud_says} · local: {local_says}",
+    "opinion.agree": "{cloud} and local: {what}",
+    "opinion.cloud": "cloud",
+    "opinion.thinking": "still thinking",
+    "opinion.no_answer": "no answer",
+    "opinion.unsure": "can't tell",
+    "judges.title": "⚖️ <b>Two judges</b>",
+    "judges.day": "last 24 h",
+    "judges.week": "last 7 days",
+    "judges.window": (
+        "{period}: {compared} clips compared, agreed on {agree}; an alert only from "
+        "{cloud} {only_cloud}, only from the local model {only_local}"
+    ),
+    "judges.unpaired": "; no second opinion {n}",
+    "judges.empty": "{period}: no clip with both opinions yet",
+    "judges.ratings": (
+        "Your marks ({rated}, 7 days): {cloud} right {cloud_right}, local {local_right}"
+    ),
     # taps and replies
     "toast.gone": "This alert is no longer available",
     "toast.who": "Who is it?",
@@ -659,6 +683,30 @@ RU: dict[str, str] = {
     "toast.cloud_go": "Продолжаем",
     "toast.cloud_off": "Платная модель выключена",
     "toast.cloud_on": "Платная модель включена",
+    "judge.compare": "; клипы с людьми: судят обе модели, {decides}",
+    "judge.decides.either": "тревога, если её подняла любая",
+    "judge.decides.cloud": "решает облако",
+    "judge.decides.local": "решает локальная",
+    "judge.second": "; мнений локальной: {given}, в очереди {waiting}, не успела {missed}",
+    "opinion.pair": "{cloud}: {cloud_says} · локальная: {local_says}",
+    "opinion.agree": "{cloud} и локальная: {what}",
+    "opinion.cloud": "облако",
+    "opinion.thinking": "ещё думает",
+    "opinion.no_answer": "нет ответа",
+    "opinion.unsure": "не ясно",
+    "judges.title": "⚖️ <b>Два судьи</b>",
+    "judges.day": "за сутки",
+    "judges.week": "за 7 дней",
+    "judges.window": (
+        "{period}: сравнено {compared}, согласны в {agree}; тревога только у {cloud} "
+        "{only_cloud}, только у локальной {only_local}"
+    ),
+    "judges.unpaired": "; без второго мнения {n}",
+    "judges.empty": "{period}: пока нет роликов с мнением обеих",
+    "judges.ratings": (
+        "Ваши оценки ({rated}, 7 дней): {cloud} прав в {cloud_right}, локальная в "
+        "{local_right}"
+    ),
     "toast.gone": "Эта тревога уже недоступна",
     "toast.who": "Кто это?",
     "toast.why_false": "Почему ложная? Выберите причину",

@@ -14,7 +14,11 @@ person said whether it should have. This module
    with the same prompts, in a throw-away database (the real `VerdictWorker`, so nothing
    is re-implemented), then the Telegram routing (`wake`, known people);
 3. **reports** how many of the wrong alerts would still go out, how many of the right
-   ones would, the precision of what would go out, and the same per reason.
+   ones would, the precision of what would go out, and the same per reason. With two
+   judges (`understanding.judge.mode: compare`, ADR-0027) it also scores each way of
+   deciding side by side: an alert from either, the cloud decides, the local model
+   decides. `--opinions` does that without replaying anything, from the opinions the
+   service kept on each rated alert while it ran in compare mode.
 
 Replays are cached per event under a fingerprint of everything that can change a
 verdict (policies, judge, pre-filter, windows, face check, onboard camera AI, the
@@ -49,6 +53,7 @@ from vidette.core.incidents import Incident
 from vidette.db import Database, EventRow, read_events
 from vidette.events.intake import EventIntake
 from vidette.telegram.routing import alerting_verdict, decide, known_only
+from vidette.verdicts import compare
 from vidette.verdicts.base import Judge
 
 SET_FILE = "set.json"
@@ -71,6 +76,7 @@ _DECIDING = (
     "triage/detector.py",
     "telegram/routing.py",
     "people/check.py",
+    "people/references.py",
     "cameraai/evidence.py",
 )
 
@@ -212,6 +218,9 @@ class Replayed:
     note: str | None = None  # why it could not be replayed
     cost_usd: float | None = None  # what the model calls of these verdicts cost, if priced
     routes: list[str] = field(default_factory=list)  # who judged: cloud, local, ... (ADR-0026)
+    # with two judges (ADR-0027): whether each alone would have woken someone (None: it
+    # gave no opinion); None when the verdict has no pair of opinions
+    alone: dict[str, bool | None] | None = None
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> Replayed:
@@ -380,6 +389,7 @@ class Replayer:
             klass = await worker.triage(incident) if worker.has_triage else None
             if klass is None or klass.value != "skip":  # `later`: as if the slot were idle
                 await worker.handle(incident)
+                await worker.drain_second_opinions()  # the local model's, with two judges
             seconds = time.monotonic() - started
             replayed = await db.get_event_by_source(incident.source, incident.source_id)
         finally:
@@ -415,7 +425,74 @@ class Replayer:
             seconds=round(seconds, 1),
             cost_usd=verdict.get("cost_usd") if verdict else None,
             routes=list(verdict.get("routes") or []) if verdict else [],
+            alone=judged_alone(self._config, replayed),
         )
+
+
+def judged_alone(config: VidetteConfig, row: EventRow) -> dict[str, bool | None] | None:
+    """Whether the cloud and the local model alone would have woken someone for this
+    event (vidette.verdicts.compare); None without both opinions on it."""
+    found = compare.pair(row)
+    if found is None:
+        return None
+    cloud, local = found
+    return {"cloud": compare.alone(config, row, cloud), "local": compare.alone(config, row, local)}
+
+
+def recorded_pairs(
+    config: VidetteConfig, alerts: Sequence[RatedAlert], history: Sequence[EventRow]
+) -> list[tuple[RatedAlert, dict[str, bool | None] | None]]:
+    """Each rated alert with what the service kept: whether each judge alone would have
+    sent it (`--opinions`: nothing is replayed)."""
+    by_id = {r.id: r for r in history}
+    return [
+        (a, judged_alone(config, by_id[a.event_id]) if a.event_id in by_id else None)
+        for a in alerts
+    ]
+
+
+RULE_WORDS = {
+    "either": "either (an alert from either goes out)",
+    "cloud": "cloud decides (its no stops the local alert)",
+    "local": "local decides (its no stops the cloud alert)",
+}
+
+
+def render_side_by_side(
+    pairs: Sequence[tuple[RatedAlert, dict[str, bool | None] | None]], *, source: str
+) -> list[str]:
+    """Each way of deciding scored on the rated alerts that have both opinions."""
+    scored = [(a, p) for a, p in pairs if p is not None]
+    items = [(a.truth, p.get("cloud"), p.get("local")) for a, p in scored]
+    lines = [
+        f"two judges side by side ({source}): {len(scored)} of {len(pairs)} rated alert(s) "
+        "have both opinions",
+    ]
+    if not scored:
+        return [*lines, "  nothing to compare yet: run in understanding.judge.mode: compare"]
+    lines.append(f"  {'who decides':<46} {'right kept':<12} {'wrong firing':<14} precision")
+    for rule in compare.score_rules(items):
+        precision = "-" if rule.precision is None else f"{rule.precision:.2f}"
+        lines.append(
+            f"  {RULE_WORDS[rule.rule]:<46} {f'{rule.right_fire}/{rule.right}':<12} "
+            f"{f'{rule.wrong_fire}/{rule.wrong}':<14} {precision}"
+        )
+    for judge in ("cloud", "local"):
+        rated = [(t, p.get(judge)) for t, p in ((a.truth, p) for a, p in scored)]
+        sure = [(t, f) for t, f in rated if t in ("right", "wrong") and f is not None]
+        right = sum(1 for t, f in sure if f == (t == "right"))
+        lines.append(f"  the {judge} judge alone was right about {right} of {len(sure)}")
+    disagree = [
+        a for a, p in scored if p.get("cloud") is not None and p.get("cloud") != p.get("local")
+    ]
+    if disagree:
+        lines.append("  where they disagreed:")
+        for alert in disagree:
+            p = dict(scored)[alert]
+            when = time.strftime("%d.%m %H:%M", time.localtime(alert.at))
+            said = ", ".join(f"{j} {'alert' if p.get(j) else 'quiet'}" for j in ("cloud", "local"))
+            lines.append(f"    {when} {alert.camera:<11} {alert.event_id} {alert.truth:<8} {said}")
+    return lines
 
 
 class _StoredCameraAi:
@@ -624,6 +701,9 @@ def render(
         lines += [f"  {_line(a, by_id)}" for a in alerts if a.event_id in found.lost]
     lines += ["", "every alert:"]
     lines += [f"  {_line(a, by_id)}" for a in alerts]
+    pairs = [(a, by_id[a.event_id].alone if a.event_id in by_id else None) for a in alerts]
+    if any(p is not None for _a, p in pairs):
+        lines += ["", *render_side_by_side(pairs, source="this replay")]
     if compare:
         lines += ["", "compared with (same set):"]
         for name, other in compare.items():

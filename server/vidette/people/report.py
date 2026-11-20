@@ -185,15 +185,25 @@ def _plural(count: int, word: str) -> str:
     return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
 
-def people_line(report: PeopleReport | None, *, names: bool, quiet: bool = False) -> str:
+def people_line(
+    report: PeopleReport | None,
+    *,
+    names: bool,
+    quiet: bool = False,
+    identity_names: bool | None = None,
+) -> str:
     """The facts a VLM is told about faces, or "" when there is nothing to say.
 
     `names=False` (a cloud model) replaces names with "a known person". The model never
     learns who is enrolled, only who was recognized here. With `quiet` (the policy's
     `known_people: quiet`), it is told that known people do not need an alert.
+    `identity_names` (default: as `names`) is for the names someone gave an anonymous
+    identity, familiar or not: a cloud judge the household shares its own names with
+    (ADR-0029) still never hears those.
     """
     if report is None or report.frames_checked == 0:
         return ""
+    others = names if identity_names is None else identity_names
     known = report.known
     familiar = report.familiar
     if known and names:
@@ -204,7 +214,7 @@ def people_line(report: PeopleReport | None, *, names: bool, quiet: bool = False
         found = "nobody recognized"
     if familiar:
         named = [p.identity.name for p in familiar if p.identity and p.identity.name]
-        if names and named:
+        if others and named:
             found += "; familiar to the household (not enrolled, never a concern by themselves): "
             found += ", ".join(named)
         else:
@@ -226,7 +236,7 @@ def people_line(report: PeopleReport | None, *, names: bool, quiet: bool = False
             "Policy rule: the people recognized above (known or familiar) never need an alert "
             "by themselves. If you see anyone else, judge that person by the policy as usual."
         )
-    lines += recurrence_lines(report, names=names)
+    lines += recurrence_lines(report, names=others)
     return "\n".join(lines)
 
 

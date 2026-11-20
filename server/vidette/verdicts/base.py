@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -42,6 +42,9 @@ class PolicyText:
     description: str
     known_people: str = "judge"
     levels: tuple[LevelText, ...] = ()
+    # how sure a judge must be before its alert counts (the policy's sensitivity); never
+    # told to a model: two judges' opinions are weighed with it (vidette.verdicts.routed)
+    min_confidence: float = 0.0
 
     def scenario_level(self, scenario: str | None) -> LevelText | None:
         return next(
@@ -62,7 +65,13 @@ def policy_text(policy: PolicyConfig) -> PolicyText:
         )
         for name, level in policy.levels.items()
     )
-    return PolicyText(policy.name, policy.description, policy.known_people, levels)
+    return PolicyText(
+        policy.name,
+        policy.description,
+        policy.known_people,
+        levels,
+        min_confidence=policy.sensitivity.min_confidence,
+    )
 
 
 @dataclass(frozen=True)
@@ -98,6 +107,37 @@ class Case:
     # the pre-filter's decision on the clip (`intent.triage`: class, reason, why): which
     # judge it goes to (vidette.verdicts.routed); never told to a model
     triage: Mapping[str, Any] | None = None
+    # the second opinion of two judges (ADR-0027): only the judge that has not judged
+    # this clip yet is asked (vidette.verdicts.routed)
+    second_opinion: bool = False
+
+
+JudgeKind = Literal["cloud", "local"]
+
+
+class Opinion(BaseModel):
+    """What one of two judges said about a clip (ADR-0027), kept next to the verdict that
+    counts so the household and `vidette eval alerts` can compare them. `alert`: the
+    judge's alert counts at the policy's sensitivity. `pending`: it has not answered yet
+    (the local model judges in its own time); `error`: it gave no answer (a VlmError kind,
+    or "too_late" when its turn never came)."""
+
+    judge: JudgeKind
+    alert: bool = False
+    abstained: bool = False
+    pending: bool = False
+    error: str | None = None
+    label: str | None = None
+    level: str | None = None
+    confidence: float | None = None
+    persons: int | None = None
+    rationale: str | None = None
+    model: str | None = None
+
+    @property
+    def answered(self) -> bool:
+        """It said alert or not: not waiting, not failed, not unsure."""
+        return not self.pending and self.error is None and not self.abstained
 
 
 class Verdict(BaseModel):
@@ -130,6 +170,11 @@ class Verdict(BaseModel):
     # Which judge answered and why, when the clip was routed (vidette.verdicts.routed):
     # "cloud", "local", "local: cloud timeout", "cloud: checked a local alert", …
     route: str | None = None
+    # With two judges (ADR-0027): what each said, the cloud's first; empty with one judge
+    opinions: list[Opinion] = Field(default_factory=list)
+
+    def opinion(self, judge: JudgeKind) -> Opinion | None:
+        return next((o for o in self.opinions if o.judge == judge), None)
 
 
 class Judge(Protocol):
