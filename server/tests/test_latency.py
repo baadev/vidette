@@ -12,22 +12,25 @@ import base64
 import json
 import math
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from test_judge_modes import ALERT, CAR, QUIET, compare_config, rig
+from test_judge_modes import ALERT, CAR, PERSON, QUIET, compare_config, rig
 
 import vidette.ffmpeg as ff
 from vidette.core.config import VidetteConfig, VlmBackend
 from vidette.core.incidents import Incident
 from vidette.eval.dataset import load_dataset
 from vidette.events.intake import EventIntake
+from vidette.triage.track import Sighting
 from vidette.verdicts import frames as frames_module
-from vidette.verdicts.base import Case, PolicyText, Verdict
+from vidette.verdicts.base import Case, FrameSet, PolicyText, Verdict
 from vidette.verdicts.vlm import VlmJudge
-from vidette.verdicts.worker import _LANE, FaceTurns, VerdictWorker
+from vidette.verdicts.windows import Window
+from vidette.verdicts.worker import _LANE, FaceTurns, VerdictWorker, side_by_side
 from vidette.vlm.budget import MemoryLedger
 from vidette.vlm.client import VlmClient
 from vidette.vlm.endpoint import endpoint_for
@@ -414,3 +417,38 @@ async def test_the_local_slot_keeps_room_for_the_answer(tmp_path: Path) -> None:
     # measured at the smaller side, the estimate is closer: as large as still leaves room
     assert server.sides[1] <= server.sides[2] < 640
     assert judge.budget is not None and judge.budget.shrunk == 1 and judge.budget.tight == 0
+
+
+async def test_a_cloud_judge_sees_every_window_at_once_decided_as_in_turn(
+    tmp_path: Path,
+) -> None:
+    r = await rig(tmp_path, cloud=ALERT, local=QUIET)
+    asked: list[float] = []
+
+    async def cloud(case: Case, policy: PolicyText) -> Verdict:
+        asked.append(asyncio.get_running_loop().time())
+        await asyncio.sleep(0.05)
+        first = case.frames is not None and case.frames.paths[0].name == "w1.jpg"
+        return ALERT if first else QUIET
+
+    r.cloud.judge = cloud  # type: ignore[method-assign]
+    sets = [
+        FrameSet([tmp_path / f"w{n}.jpg"], [float(n)], "person", 30.0) for n in (1, 2, 3)
+    ]
+    windows = [Window(start=n, end=n + 1, times=[n], crop=None, last=n == 1, still_s=0.0)
+               for n in (1.0, 2.0, 3.0)]  # fmt: skip
+    case = Case(incident=r.incident, triage=PERSON)
+    judge = r.worker._judge(VlmBackend.local)
+    try:
+        assert side_by_side(judge, case)
+        assert not side_by_side(judge, replace(case, second_opinion=True))
+        policy = r.worker._config.policies[0]
+        verdict, shown, record = await r.worker._judge_windows(
+            judge, case, policy, ([Sighting(1.0, 0.9, (0.1, 0.1, 0.2, 0.5))], windows, sets)
+        )
+    finally:
+        await r.db.close()
+    assert max(asked) - min(asked) < 0.04, "asked side by side"
+    assert verdict.alert and shown is sets[0] and record["decided_by"] == 0
+    assert len(record["plan"]) == 1, "decided by the first window, as in turn"
+    assert verdict.vlm_calls == 3, "every call paid for is counted"

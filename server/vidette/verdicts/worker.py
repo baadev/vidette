@@ -121,7 +121,13 @@ from vidette.triage.service import Triager
 from vidette.triage.track import Sighting, pack, person_track, stored_sightings
 from vidette.verdicts.base import Case, FrameSet, Judge, PolicyText, Verdict, policy_text
 from vidette.verdicts.frames import first_video, frame_set
-from vidette.verdicts.routed import arbitrate, first_stands, is_candidate, pending_local
+from vidette.verdicts.routed import (
+    RoutedJudge,
+    arbitrate,
+    first_stands,
+    is_candidate,
+    pending_local,
+)
 from vidette.verdicts.windows import Window, activity_window, plan, real_times, window_frames
 
 logger = logging.getLogger(__name__)
@@ -264,6 +270,16 @@ class FaceTurns:
                 turn.set_result(None)  # the turn passes on: still busy
                 return
         self._busy = False
+
+
+def side_by_side(judge: Judge, case: Case) -> bool:
+    """Whether `judge` asks a cloud model about `case`, whose calls may go side by side (a
+    local model's slot takes one at a time: its calls wait for each other anyway)."""
+    if isinstance(judge, RoutedJudge):
+        awaits_local = judge.mode == "compare" and judge.decides == "local"
+        return not case.second_opinion and not awaits_local and judge.candidate(case)
+    endpoint = getattr(getattr(judge, "client", None), "endpoint", None)
+    return getattr(endpoint, "backend", None) is VlmBackend.cloud
 
 
 def policies_for(config: VidetteConfig, camera: str) -> list[PolicyConfig]:
@@ -1359,22 +1375,41 @@ class VerdictWorker:
     ) -> tuple[Verdict, FrameSet, dict[str, Any]]:
         """Each window is judged in turn; one whose verdict wakes for anyone decides at
         once. Else the highest alerting level wins, else the first window that decided
-        (the one with the last sighting). Returns the verdict (with every window's calls
-        and costs added up), the frames it was given, and what is kept on the event."""
+        (the one with the last sighting). A cloud model is asked about every window side
+        by side and its answers are weighed in the same order (`side_by_side`). Returns
+        the verdict (with every window's calls and costs added up), the frames it was
+        given, and what is kept on the event."""
         track, windows, sets = planned
         text: PolicyText = policy_text(policy)
         judged: list[tuple[int, Verdict]] = []
+        spent: list[Verdict] = []  # every verdict paid for, the ones asked side by side too
         held_back = 0
-        for index, frames in enumerate(sets):
-            if not frames.paths:
-                continue
-            if len(judged) >= BUSY_WINDOWS and self._others_waiting():
-                held_back = len(sets) - index  # other clips wait: the rest is not judged
-                break
-            verdict = await judge.judge(replace(case, frames=frames), text)
-            judged.append((index, verdict))
-            if counts_as_alert(policy, verdict) and early_may_alert(policy, verdict):
-                break
+        usable = [index for index, frames in enumerate(sets) if frames.paths]
+        if side_by_side(judge, case):
+            # a cloud model answers calls side by side (ADR-0036): every window at once,
+            # then decided as if judged in turn
+            if len(usable) > BUSY_WINDOWS and self._others_waiting():
+                held_back = len(sets) - usable[BUSY_WINDOWS]
+                usable = usable[:BUSY_WINDOWS]
+            spent = list(
+                await asyncio.gather(
+                    *(judge.judge(replace(case, frames=sets[index]), text) for index in usable)
+                )
+            )
+            for index, verdict in zip(usable, spent, strict=True):
+                judged.append((index, verdict))
+                if counts_as_alert(policy, verdict) and early_may_alert(policy, verdict):
+                    break
+        else:
+            for index in usable:
+                if len(judged) >= BUSY_WINDOWS and self._others_waiting():
+                    held_back = len(sets) - index  # other clips wait: the rest is not judged
+                    break
+                verdict = await judge.judge(replace(case, frames=sets[index]), text)
+                judged.append((index, verdict))
+                spent.append(verdict)
+                if counts_as_alert(policy, verdict) and early_may_alert(policy, verdict):
+                    break
         if not judged:
             empty = Verdict(alert=False, abstained=True, rationale="no window frames")
             return empty, sets[0], {"track": pack(track), "plan": []}
@@ -1396,16 +1431,16 @@ class VerdictWorker:
             index, verdict = judged[0]
         verdicts = [v for _i, v in judged]
         persons = [v.persons for v in verdicts if v.persons is not None]
-        tokens_in = [v.tokens_in for v in verdicts if v.tokens_in is not None]
-        tokens_out = [v.tokens_out for v in verdicts if v.tokens_out is not None]
+        tokens_in = [v.tokens_in for v in spent if v.tokens_in is not None]
+        tokens_out = [v.tokens_out for v in spent if v.tokens_out is not None]
         verdict = verdict.model_copy(
             update={
-                "vlm_calls": sum(v.vlm_calls for v in verdicts),
-                "images_sent": sum(v.images_sent for v in verdicts),
-                "latency_s": round(sum(v.latency_s or 0.0 for v in verdicts), 3),
+                "vlm_calls": sum(v.vlm_calls for v in spent),
+                "images_sent": sum(v.images_sent for v in spent),
+                "latency_s": round(sum(v.latency_s or 0.0 for v in spent), 3),
                 "cost_usd": None
-                if any(v.cost_usd is None for v in verdicts)
-                else sum(v.cost_usd or 0.0 for v in verdicts),
+                if any(v.cost_usd is None for v in spent)
+                else sum(v.cost_usd or 0.0 for v in spent),
                 "tokens_in": sum(tokens_in) if tokens_in else None,
                 "tokens_out": sum(tokens_out) if tokens_out else None,
                 "persons": max(persons) if persons else None,

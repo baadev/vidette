@@ -13,9 +13,10 @@ one measured there (the text's length apart, and the frames' sizes apart), and p
 largest frame size that leaves `answer` tokens free. Until it has measured anything, the
 configured size is sent as before.
 
-Images are counted as Qwen-VL-style vision models count them, a token per 32×32 pixels:
-when the true patch is smaller (28 px), shrinking saves more than estimated, so the
-estimate errs on the side of room for the answer.
+Images are counted as a Qwen3 vision model on llama.cpp was measured to count them, a
+token per 32×32 pixels; text at three characters a token, fewer than English has, so a
+longer text is estimated larger than it is. Both err on the side of room for the answer,
+and every answer measures again.
 """
 
 from __future__ import annotations
@@ -31,7 +32,9 @@ SIDE_STEP = 32
 
 
 def image_tokens(sizes: list[tuple[int, int]]) -> int:
-    return sum(math.ceil(w / PATCH_PX) * math.ceil(h / PATCH_PX) for w, h in sizes)
+    """A token per PATCH_PX × PATCH_PX pixels: four frames at 640 × 360 came to 888 tokens
+    and at 576 × 324 to 728 on a llama-server with a Qwen3 vision model (docs/vlm.md)."""
+    return math.ceil(sum(w * h for w, h in sizes) / (PATCH_PX * PATCH_PX))
 
 
 def scaled(size: tuple[int, int], side: int) -> tuple[int, int]:
