@@ -66,10 +66,11 @@ def git_work_tree(path: Path) -> Path | None:
     return None
 
 
-def _setup_logging(target: RtspTarget) -> None:
+def _setup_logging(target: RtspTarget, *more: RtspTarget) -> None:
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
-    handler.addFilter(_Scrub(target))
+    for one in (target, *more):
+        handler.addFilter(_Scrub(one))
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(logging.INFO)
@@ -252,6 +253,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help="decoder for the motion gate: auto (VideoToolbox on macOS), none, or an "
         "ffmpeg -hwaccel name",
     )
+    continuous.add_argument(
+        "--detect-url-file",
+        type=Path,
+        default=None,
+        help="the motion gate reads this stream of the same camera (one line, chmod 600), "
+        "usually its sub-stream: the main stream is then only copied into the ring, never "
+        "decoded",
+    )
 
 
 def settings_from_args(args: argparse.Namespace) -> CollectSettings:
@@ -359,8 +368,15 @@ def run(args: argparse.Namespace) -> int:
     if not re.match(r"^[A-Za-z0-9_-]+$", settings.camera):
         print("error: --camera takes letters, digits, '_' and '-'", file=sys.stderr)
         return 2
+    detect: RtspTarget | None = None
     try:
         target, warnings = load_target(url_file=args.url_file)
+        detect_file = getattr(args, "detect_url_file", None)
+        if detect_file is not None:
+            if continuous is None:
+                raise TargetError("--detect-url-file needs --continuous")
+            detect, more = load_target(url_file=detect_file, env={})
+            warnings += more
     except TargetError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -380,7 +396,7 @@ def run(args: argparse.Namespace) -> int:
     except MediaToolError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    _setup_logging(target)
+    _setup_logging(target, *([detect] if detect is not None else []))
     for warning in warnings:
         logger.warning("warning: %s", warning)
     dataset.mkdir(parents=True, exist_ok=True)
@@ -391,7 +407,7 @@ def run(args: argparse.Namespace) -> int:
     collector = (
         Collector(target, settings)
         if continuous is None
-        else ContinuousCollector(target, settings, continuous)
+        else ContinuousCollector(target, settings, continuous, detect=detect)
     )
 
     async def main() -> int:

@@ -28,6 +28,7 @@ from vidette.collect.continuous import (
     chunks,
     clip_window,
     continuous_command,
+    detect_command,
     uncovered,
 )
 from vidette.collect.disk import MB, DiskLimits
@@ -692,6 +693,40 @@ def test_command_is_one_session_with_a_copied_ring_and_a_tiny_grey_branch() -> N
     assert "fps=4,scale=256:144" in joined and "tblend=all_mode=difference" in joined
     assert "-allowed_media_types video" in joined and "-nostdin" not in joined
     assert "-use_wallclock_as_timestamps" not in joined
+
+
+def test_with_a_detection_stream_the_main_one_is_only_copied() -> None:
+    record = continuous_command(
+        "ffmpeg", "rtsp://main", Path("/d/ring"), segment_s=60, silence_s=8,
+        motion=None, hwaccel="videotoolbox",
+    )  # fmt: skip
+    joined = " ".join(record)
+    assert "pipe:1" not in joined and "-hwaccel" not in joined and "-c copy" in joined
+    detect = detect_command(
+        "ffmpeg", "rtsp://sub", silence_s=8, motion=MotionSettings(), hwaccel="videotoolbox"
+    )
+    joined = " ".join(detect)
+    assert detect.count("-i") == 1 and "rtsp://sub" in joined and "pipe:1" in joined
+    assert "segment" not in joined and "-hwaccel videotoolbox" in joined
+
+
+@needs_ffmpeg
+async def test_motion_from_a_second_stream_cuts_clips_from_the_main_one(
+    tmp_path: Path, street: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    camera = FakeRtspCamera(street, credentials=("admin", PASSWORD))
+    await camera.reserve_port()
+    await camera.wake(120)
+    target = RtspTarget.parse(camera.url("admin", PASSWORD), "test")
+    detect = RtspTarget.parse(camera.url("admin", PASSWORD), "test-sub")
+    dataset = tmp_path / "street"
+    collector = ContinuousCollector(target, settings_for(dataset), continuous_for(), detect=detect)
+    caplog.set_level(logging.INFO)
+    await run_until(collector, asyncio.Event(), lambda: collector.stats.clips >= 1, timeout=40)
+    await camera.sleep()
+    assert collector.stats.clips >= 1, caplog.text
+    assert "motion from rtsp://" in caplog.text and PASSWORD not in caplog.text
+    assert list((dataset / "ring").glob("*.mkv"))
 
 
 def test_command_behind_a_restreamer_stamps_packets_on_arrival() -> None:

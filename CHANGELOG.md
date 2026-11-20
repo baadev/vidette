@@ -11,6 +11,10 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **`vidette collect --continuous --detect-url-file`** ([docs/collect.md](docs/collect.md)):
+  the motion gate reads a second stream of the same camera (its sub-stream) and the main
+  stream is only copied into the ring, never decoded. A 4K camera's collector went from
+  about 10 % to 4.5 % of one core on a test Mac.
 - **The cameras' own detectors as evidence** ([docs/camera-ai.md](docs/camera-ai.md),
   [ADR-0024](docs/architecture/adr/0024-camera-onboard-ai-as-evidence.md)): cameras listed
   under `understanding.camera_ai.cameras` (Reolink HTTP API for now; credentials from a

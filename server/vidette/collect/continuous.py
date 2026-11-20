@@ -113,13 +113,20 @@ def continuous_command(
     *,
     segment_s: float,
     silence_s: float,
-    motion: MotionSettings,
+    motion: MotionSettings | None,
     hwaccel: str | None,
     wallclock: bool = False,
 ) -> list[str]:
     """One input, two outputs: the ring (stream copy) and the motion branch (raw grey
-    difference frames on stdout)."""
-    hw = ["-hwaccel", hwaccel] if hwaccel else []
+    difference frames on stdout). Without `motion` (a separate detection stream, see
+    `detect_command`) only the ring: nothing is decoded."""
+    hw = ["-hwaccel", hwaccel] if hwaccel and motion is not None else []
+    branch = (
+        []
+        if motion is None
+        else ["-map", "0:v:0", "-vf", motion.filter_graph(),
+              "-f", "rawvideo", "-pix_fmt", "gray", "-flush_packets", "1", "pipe:1"]
+    )  # fmt: skip
     return [
         ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostats",
         *hw,
@@ -135,6 +142,26 @@ def continuous_command(
         # clips are cut from it without waiting for it to finish
         "-segment_format_options", f"flush_packets=1:cluster_time_limit={CLUSTER_MS}",
         "-reset_timestamps", "1", "-strftime", "1", output_pattern(ring),
+        *branch,
+    ]  # fmt: skip
+
+
+def detect_command(
+    ffmpeg: str, url: str, *, silence_s: float, motion: MotionSettings, hwaccel: str | None
+) -> list[str]:
+    """The motion branch alone, from another stream of the same camera (its sub-stream,
+    `--detect-url-file`): a 640×360 stream costs a fraction of decoding the 4K main one,
+    whose recording is then a plain copy. Masks are fractions of the frame, so the same
+    `--mask` values hold for both streams of one camera."""
+    hw = ["-hwaccel", hwaccel] if hwaccel else []
+    return [
+        ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostats",
+        *hw,
+        "-rtsp_transport", "tcp",
+        "-timeout", str(int(silence_s * 1_000_000)),
+        "-allowed_media_types", "video",
+        "-analyzeduration", str(PROBE_US), "-probesize", str(PROBE_US),
+        "-i", url,
         "-map", "0:v:0", "-vf", motion.filter_graph(),
         "-f", "rawvideo", "-pix_fmt", "gray", "-flush_packets", "1", "pipe:1",
     ]  # fmt: skip
@@ -242,9 +269,11 @@ class ContinuousCollector(Collector):
         *,
         clock: Callable[[], float] = time.time,
         free: Callable[[Path], int] = free_bytes,
+        detect: RtspTarget | None = None,
     ) -> None:
         super().__init__(target, settings, clock=clock)
         self.cont = continuous
+        self.detect = detect  # a second stream of the camera for the motion gate
         self.ring = Ring(settings.dataset / RING_DIR)
         self._free = free
         self._pending: list[PendingClip] = []
@@ -295,7 +324,8 @@ class ContinuousCollector(Collector):
                 "collecting continuously from %s into %s · ring %s of %s, at most %s · "
                 "clips %s to %s, pre-roll %s, post-roll %s · motion at %g fps, area %.2g%% "
                 "to %.2g%%, %d mask(s) · rotate %d° · %s",
-                self.target.redacted,
+                self.target.redacted
+                + ("" if self.detect is None else f" (motion from {self.detect.redacted})"),
                 settings.dataset,
                 format_size(sum(s.size_bytes for s in segments)),
                 format_size(self.cont.ring_max_bytes),
@@ -403,23 +433,42 @@ class ContinuousCollector(Collector):
             ring_dir,
             segment_s=cont.segment_s,
             silence_s=settings.silence_s,
-            motion=cont.motion,
+            motion=cont.motion if self.detect is None else None,
             hwaccel=cont.hwaccel,
             wallclock=settings.wallclock_timestamps,
         )
         proc = await asyncio.create_subprocess_exec(
             *command,
             stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE if self.detect is None else asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
         )
-        assert proc.stdout is not None and proc.stderr is not None
+        procs = [proc]
+        analyser = proc  # the process whose stdout carries the motion frames
+        if self.detect is not None:
+            try:
+                analyser = await asyncio.create_subprocess_exec(
+                    *detect_command(
+                        binary("ffmpeg"), self.detect.url, silence_s=settings.silence_s,
+                        motion=cont.motion, hwaccel=cont.hwaccel,
+                    ),
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )  # fmt: skip
+            except BaseException:
+                await ask_to_finish(proc)
+                await wait_or_force(proc)
+                raise
+            procs.append(analyser)
+        assert analyser.stdout is not None and proc.stderr is not None
         stderr_tail: deque[str] = deque(maxlen=_STDERR_LINES)
 
-        async def drain_stderr() -> None:
-            assert proc.stderr is not None
-            while line := await proc.stderr.readline():
-                stderr_tail.append(line.decode("utf-8", errors="replace").rstrip())
+        async def drain_stderr(one: asyncio.subprocess.Process, prefix: str) -> None:
+            assert one.stderr is not None
+            while line := await one.stderr.readline():
+                text = line.decode("utf-8", errors="replace").rstrip()
+                stderr_tail.append(prefix + text)
 
         scorer = FrameScorer(cont.motion)
         detector = MotionDetector(cont.motion, max_event_s=self._max_event_s)
@@ -433,11 +482,11 @@ class ContinuousCollector(Collector):
 
         async def read_frames() -> None:
             nonlocal frames, last_frame_mono
-            assert proc.stdout is not None
+            assert analyser.stdout is not None
             size = cont.motion.frame_bytes
             while True:
                 try:
-                    data = await proc.stdout.readexactly(size)
+                    data = await analyser.stdout.readexactly(size)
                 except (asyncio.IncompleteReadError, ConnectionError):
                     return
                 frames += 1
@@ -453,9 +502,21 @@ class ContinuousCollector(Collector):
                 if event is not None:
                     self._queue(event, "motion longer than --max" if event.capped else "motion")
 
-        stderr_task = asyncio.create_task(drain_stderr())
+        stderr_tasks = [
+            asyncio.create_task(drain_stderr(one, "" if one is proc else "detect: "))
+            for one in procs
+        ]
         reader = asyncio.create_task(read_frames())
-        exited = asyncio.create_task(proc.wait())
+
+        async def first_exit() -> None:  # either stream ending ends the session
+            waits = [asyncio.ensure_future(one.wait()) for one in procs]
+            try:
+                await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for wait in waits:
+                    wait.cancel()
+
+        exited = asyncio.create_task(first_exit())
         started = last_tick = time.monotonic()
         first_frame_deadline = PROBE_US / 1_000_000 + cont.stall_s
         stop_reason: str | None = None
@@ -487,13 +548,15 @@ class ContinuousCollector(Collector):
                     with contextlib.suppress(OSError):
                         self.save_state()
         finally:
-            if stop_reason is not None:
-                await ask_to_finish(proc)
-            clean = await wait_or_force(proc)
+            if stop_reason is not None or len(procs) > 1:
+                for one in procs:
+                    await ask_to_finish(one)
+            clean = all([await wait_or_force(one) for one in procs])
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(reader, timeout=5)
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(stderr_task, timeout=5)
+            for task in stderr_tasks:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(task, timeout=5)
             exited.cancel()
             self.counters.frames += detector.frames
             self.counters.active += detector.active_frames
@@ -506,6 +569,8 @@ class ContinuousCollector(Collector):
             self._keep_incident(final=True)
 
         stderr = self.target.scrub("\n".join(stderr_tail))
+        if self.detect is not None:
+            stderr = self.detect.scrub(stderr)
         outcome = classify(
             stderr,
             media_seconds=frames / cont.motion.fps,

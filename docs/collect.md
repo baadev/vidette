@@ -323,6 +323,16 @@ flowchart LR
   `--motion-min` (1 s) of such frames and closes after `--motion-gap` (2 s) without them.
   A leaf flicking once never opens one; leaves in a steady wind will, and the VLM draft
   and the person labelling throw those clips away (the gate errs on keeping).
+- **A second stream for the gate: `--detect-url-file`.** A 4K camera's main stream
+  costs a decoder even at 4 fps. Most cameras also send a small sub-stream of the same
+  picture (Reolink: `h264Preview_01_sub`, 640×360); with `--detect-url-file` (one line,
+  `chmod 600`) the gate reads that one, and the main stream is only copied into the ring,
+  never decoded. Masks are fractions of the picture, so they hold for both. Two RTSP
+  sessions instead of one: not for a camera or base station that serves one client at a
+  time. Either stream ending ends the session; both reconnect together. On a test Mac
+  (M-series, VideoToolbox) with a 4K HEVC camera at 25 fps the collector went from 9 to
+  11 % of one core to 4.5 %, measured side by side over 3 minutes at night; in the same
+  15 minutes the sub-stream gate opened the same events plus one tiny one.
 - **The clip** is the event plus `--preroll` (3 s) and `--postroll` (3 s), between
   `--min` and `--max`. It is cut as soon as the ring holds its end (the open segment is
   written in half-second clusters, flushed at once, so the clip need not wait up to a
