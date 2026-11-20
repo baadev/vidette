@@ -5,7 +5,7 @@ description in the judge's words, an optional plate, an optional reference photo
 cameras where it usually stands. On a clip from one of those cameras:
 
 - **both judges** are told the vehicles as one line of facts, numbered for that camera
-  ("Household vehicles …: 1: white hatchback, roof rack; 2: …"), and asked, with the
+  ("The household's own vehicles …: 1: white hatchback, roof rack; 2: …"), and asked, with the
   scenario, which of them a person touches, opens, leans into, looks inside, sits on or
   hits (`household_vehicle`, 0 for none). A plate is said to a local model always and to
   a cloud judge only with `understanding.vlm.cloud.share_identities`;
@@ -48,11 +48,12 @@ REFERENCE_SIDE = 384  # px, the longer side of a vehicle's reference photo as se
 MAX_REFERENCE_BYTES = 256 * 1024  # after shrinking; anything larger is not sent
 TTL_S = 60.0  # a changed photo is picked up within a minute
 
-# What the judge is asked to report, in the answer's instructions
+# What the judge is asked to report, in the answer's instructions. Short on purpose: a
+# local model's shared slot holds 2048 tokens with the answer, and a clip of the vehicles'
+# camera already came to about 1900 with this and the facts line (measured 20.11).
 ANSWER = (
-    "household_vehicle (the number of a household vehicle a person touches, opens, leans "
-    "into, looks inside, sits on or hits, also when parking; walking or standing by it is "
-    "not; 0 if none)"
+    "household_vehicle (number of the household vehicle a person touches, opens, leans "
+    "into, looks inside, sits on or hits; not just walking by; else 0)"
 )
 
 
@@ -76,8 +77,7 @@ def vehicles_text(vehicles: Sequence[HouseholdVehicle], *, plates: bool) -> str:
             text += f", plate {vehicle.plate}"
         listed.append(text)
     return (
-        "Household vehicles (the household's own, usually parked in view here; any other "
-        "vehicle is not theirs): " + "; ".join(listed) + "."
+        "The household's own vehicles (others are not theirs): " + "; ".join(listed) + "."
     )
 
 

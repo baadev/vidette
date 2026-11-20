@@ -230,9 +230,8 @@ def test_the_facts_line_numbers_the_vehicles_and_says_plates_only_when_allowed(
     listed = config(tmp_path).understanding.household.vehicles_at("front_door")
     told = vehicles_text(listed, plates=True)
     assert told == (
-        "Household vehicles (the household's own, usually parked in view here; any other "
-        f"vehicle is not theirs): 1: white hatchback with a roof box, plate {PLATE}; "
-        "2: dark-green pickup, black canopy."
+        "The household's own vehicles (others are not theirs): 1: white hatchback with a "
+        f"roof box, plate {PLATE}; 2: dark-green pickup, black canopy."
     )
     assert PLATE not in vehicles_text(listed, plates=False)
     assert vehicles_text([], plates=True) == ""
@@ -254,7 +253,7 @@ async def test_a_local_judge_hears_descriptions_and_plates_and_sees_no_vehicle_p
     verdict = await judge.judge(door_case(), POLICY)
     told = texts(stub.requests[0])
     assert "1: white hatchback with a roof box, plate " + PLATE in told
-    assert "household_vehicle (the number of a household vehicle a person touches" in told
+    assert "household_vehicle (number of the household vehicle a person touches" in told
     assert "household_vehicle" in schema_of(stub.requests[0])["required"]
     assert len(images(stub.requests[0])) == 2  # the clip's frames only
     assert "REFERENCE" not in told and b"photo" not in b"".join(images(stub.requests[0]))
@@ -340,7 +339,7 @@ async def test_shared_without_faces_the_vehicle_photos_stand_alone(tmp_path: Pat
     judge = vlm_judge(VidetteConfig.model_validate(data), VlmBackend.cloud, client)
     await judge.judge(door_case("street"), POLICY)
     told = texts(other.requests[0])
-    assert "Household vehicles" not in told and "household_vehicle" not in told
+    assert "own vehicles" not in told and "household_vehicle" not in told
     assert "household_vehicle" not in schema_of(other.requests[0])["properties"]
     assert len(images(other.requests[0])) == 2
 

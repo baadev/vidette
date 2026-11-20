@@ -224,9 +224,9 @@ understanding:
 ```
 
 On a clip from one of its `cameras`, both judges are told the vehicles that stand there,
-numbered ("Household vehicles …: 1: white hatchback with a roof box"), and a policy with
-levels gets one more answer field, `household_vehicle`: the number of the vehicle a person
-touches, opens, leans into, looks inside, sits on or hits (also when parking), 0 for none.
+numbered ("The household's own vehicles …: 1: white hatchback with a roof box"), and a
+policy with levels gets one more answer field, `household_vehicle`: the number of the
+vehicle a person touches, opens, leans into, looks inside, sits on or hits, 0 for none.
 The verdict keeps the vehicle's `id`. A plate is told to a local model; a cloud judge hears
 it, and sees the `reference` photos (shrunk to 384 px, after the household's face crops in
 the labelled block before the scene), only with `cloud.share_identities`

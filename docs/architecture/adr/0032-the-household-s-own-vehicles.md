@@ -29,11 +29,11 @@ cloud judge may be told the household's names and see its face crops only with
    optional `plate`, an optional `reference` photo (a local file, typically cut from one of
    the cameras' frames) and the `cameras` where it usually stands (default all).
 2. **Both judges hear them.** On a clip from one of its cameras, the facts get one line
-   listing that camera's vehicles by number ("Household vehicles …: 1: white hatchback
-   with a roof box; 2: …"), and a policy with levels asks for one more answer field,
-   `household_vehicle`: the number of a household vehicle a person touches, opens, leans
-   into, looks inside, sits on or hits (also when parking), 0 for none; walking or
-   standing by it is not. The verdict keeps the vehicle's `id`.
+   listing that camera's vehicles by number ("The household's own vehicles …: 1: white
+   hatchback with a roof box; 2: …"), and a policy with levels asks for one more answer
+   field, `household_vehicle`: the number of a household vehicle a person touches, opens,
+   leans into, looks inside, sits on or hits, 0 for none; just walking by is not. The
+   verdict keeps the vehicle's `id`.
 3. **What goes where.** The description goes to every judge: it says no more than the
    frames show. A plate goes to a local model always and to a cloud judge only with
    `share_identities`. The reference photos go only to a cloud judge with
@@ -72,11 +72,13 @@ cloud judge may be told the household's names and see its face crops only with
   the 👎 reason "ours" and calibration (ADR-0020) record it, and a scenario of a `wake:
   always` level never leaves the alerts.
 - ⚠️ A judge that reports a household vehicle for a passer-by brushing past it raises a
-  false alert; the answer field excludes "walking or standing by it" in words, and the
-  household's 👎 are the measure.
-- Compute: one line of facts (about 20 tokens a vehicle) and one answer field on clips of
-  the vehicles' cameras; for a local model with a 2048-token slot that is about 4 % more,
-  inside the slot. With `share_identities`, a 384 px photo is about 150 to 200 image
+  false alert; the answer field excludes "just walking by" in words, and the household's
+  👎 are the measure.
+- Compute: one line of facts (about 15 tokens a vehicle) and one answer field on clips of
+  the vehicles' cameras. For a local model with a 2048-token slot that holds the answer too,
+  it is tight: on the test deployment a clip of that camera came to 1925 prompt tokens with
+  the first wording (answers up to about 115), so the wording was shortened; a long answer
+  cut at the slot's end is an abstention, never a wrong alert. With `share_identities`, a 384 px photo is about 150 to 200 image
   tokens per vehicle on each cloud call of those cameras. Storage: three short fields on a
   verdict that names a vehicle. Latency: none (the photos are read and shrunk once a
   minute at most).
