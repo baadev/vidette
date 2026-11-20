@@ -37,4 +37,5 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0026](0026-cloud-judge-for-candidates.md) | Local filters, a cloud model judges the candidates | accepted, amends 0009 and 0021; amended by 0027, 0028 and 0029 |
 | [0027](0027-two-judges-who-decides.md) | Two judges: who judges which clip, and who decides when they disagree | accepted, amends 0026 |
 | [0028](0028-a-daily-cap-that-asks.md) | The cloud's daily cap can ask the owner instead of stopping | accepted, amends 0026 |
-| [0029](0029-cloud-judge-may-know-the-household.md) | Opt-in: the cloud judge may know the household's names and faces | accepted, amends 0012 and 0026 |
+| [0029](0029-cloud-judge-may-know-the-household.md) | Opt-in: the cloud judge may know the household's names and faces | accepted, amends 0012 and 0026; amended by 0030 |
+| [0030](0030-reference-photos-before-the-scene.md) | Reference photos come before the scene, each labelled; a late opinion never alerts with `decides: cloud` | accepted, amends 0029 |

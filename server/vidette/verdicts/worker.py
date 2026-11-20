@@ -59,11 +59,13 @@ Two judges (docs/cloud-judge.md, ADR-0027): in `understanding.judge.mode: compar
 cloud's verdict on a clip with a person counts at once and the local model's opinion
 follows. The whole clip waits for it in a queue of its own (`second_opinion`, one at a
 time, the alerts first, then the newest; the local model's slot and pace apply); its
-verdict is weighed with the cloud's (`decides`), kept on the event, and:
+verdict is weighed with the cloud's (`decides: either`) or only kept next to it
+(`decides: cloud`: the first verdict stands, one alert per event), and:
 
     the event is an alert ─────────────── event.updated (the alert shows both opinions)
-    dismissed or undecided, now an alert ─ event.confirmed (a late alert, both opinions)
-    undecided, now a verdict ───────────── event.dismissed
+    dismissed or undecided, now an alert ─ event.confirmed (a late alert, both opinions;
+                                          `decides: either` only)
+    undecided, now a verdict ───────────── event.dismissed (`decides: either` only)
     too old (`max_age_s`) or failed ────── the opinion is "no answer"; an alert is edited
 
 Early windows get no second opinion: their whole clip does.
@@ -105,7 +107,7 @@ from vidette.triage.service import Triager
 from vidette.triage.track import Sighting, pack, person_track
 from vidette.verdicts.base import Case, FrameSet, Judge, PolicyText, Verdict, policy_text
 from vidette.verdicts.frames import first_video, frame_set
-from vidette.verdicts.routed import arbitrate, pending_local
+from vidette.verdicts.routed import arbitrate, first_stands, pending_local
 from vidette.verdicts.windows import Window, activity_window, plan, real_times, window_frames
 
 logger = logging.getLogger(__name__)
@@ -980,7 +982,10 @@ class VerdictWorker:
                 second, _shown, _windowed = await self._judge_windows(
                     judge, case, policy, job.planned
                 )
-            results.append((policy, arbitrate(first, second, decides, text)))
+            if decides == "either":  # an alert from either: the late one may wake
+                results.append((policy, arbitrate(first, second, decides, text)))
+            else:  # the first verdict stands; the second is kept for scoring only
+                results.append((policy, first_stands(first, second, text)))
         row = await self._db.get_event(job.event_id)
         if row is None:
             return None

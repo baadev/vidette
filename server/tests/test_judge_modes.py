@@ -364,6 +364,42 @@ async def test_an_unsure_cloud_leaves_the_clip_to_the_local_model(tmp_path: Path
     assert after is not None and after.state == "dismissed"
 
 
+async def test_with_the_cloud_deciding_a_late_local_alert_never_goes_out(tmp_path: Path) -> None:
+    # One alert per event, the first verdict stands (owner, 20.11): an unsure cloud and a
+    # local alert afterwards leave the clip undecided, nothing is sent, both are kept.
+    r = await rig(tmp_path, cloud=UNSURE, local=ALERT, decides="cloud")
+    try:
+        first = await r.worker.handle(r.incident)
+        assert first is not None and first.state == "observed"
+        await r.worker.drain_second_opinions()
+        after = await r.db.get_event(r.row.id)
+    finally:
+        await r.db.close()
+    assert after is not None and after.state == "observed"
+    assert "event.confirmed" not in [t for t, _p in r.published]
+    assert [o["alert"] for o in opinions_of(after)] == [False, True]
+    assert r.worker.status.second_alerts == 0
+
+
+async def test_with_the_cloud_deciding_the_local_opinion_never_raises_an_alert(
+    tmp_path: Path,
+) -> None:
+    # The cloud alerts at the elevated level; the local model's critical opinion is kept
+    # beside it and the alert keeps its level: no second notification.
+    elevated = ALERT.model_copy(update={"label": "person_at_house", "level": "elevated"})
+    r = await rig(tmp_path, cloud=elevated, local=ALERT, decides="cloud")
+    try:
+        await r.worker.handle(r.incident)
+        await r.worker.drain_second_opinions()
+        after = await r.db.get_event(r.row.id)
+    finally:
+        await r.db.close()
+    assert after is not None and after.state == "confirmed"
+    verdict = (after.intent or {})["verdicts"][0]
+    assert (verdict["label"], verdict["level"]) == ("person_at_house", "elevated")
+    assert [t for t, _p in r.published] == ["event.confirmed", "event.updated"]
+
+
 async def test_a_second_opinion_too_late_is_no_answer_and_the_alert_says_so(
     tmp_path: Path,
 ) -> None:

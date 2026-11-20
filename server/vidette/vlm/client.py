@@ -85,7 +85,11 @@ class VisionClient(Protocol):
         schema: dict[str, Any],
         schema_name: str,
         cache_prefix: str | None = None,
-    ) -> VlmAnswer: ...
+        captions: list[str] | None = None,
+    ) -> VlmAnswer:
+        """`captions`: one line of text put right before each image (an empty one puts
+        none), so the model is told which picture is which where it sees them."""
+        ...
 
     async def aclose(self) -> None: ...
 
@@ -215,11 +219,14 @@ class VlmClient:
         schema: dict[str, Any],
         schema_name: str,
         cache_prefix: str | None = None,  # Anthropic's prompt cache; one text part here
+        captions: list[str] | None = None,
     ) -> VlmAnswer:
         endpoint = self.endpoint
         check_budget(endpoint, await self._ledger.today(endpoint.backend.value))
         content: list[dict[str, Any]] = [{"type": "text", "text": text}]
-        for image in images:
+        for image, caption in zip(images, captions or [""] * len(images), strict=True):
+            if caption:
+                content.append({"type": "text", "text": caption})
             data_url = "data:image/jpeg;base64," + base64.b64encode(image).decode("ascii")
             content.append({"type": "image_url", "image_url": {"url": data_url}})
 

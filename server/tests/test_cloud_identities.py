@@ -35,6 +35,7 @@ from vidette.people.references import (
     MAX_TOTAL,
     ReferenceFaces,
     pick_references,
+    reference_captions,
     references_for,
     references_text,
 )
@@ -43,7 +44,7 @@ from vidette.people.store import NewFace, PeopleStore
 from vidette.people.vectors import normalize
 from vidette.verdicts.base import Case
 from vidette.verdicts.frames import frame_set, to_jpegs
-from vidette.verdicts.vlm import VlmJudge, vlm_judge
+from vidette.verdicts.vlm import VlmJudge, scene_captions, vlm_judge
 from vidette.vlm.budget import MemoryLedger
 from vidette.vlm.claude import ClaudeClient
 
@@ -170,11 +171,26 @@ def test_an_unreadable_or_missing_folder_shares_no_face(tmp_path: Path) -> None:
     assert empty.get() == []
 
 
-def test_the_numbering_line_keeps_the_clip_frames_first(tmp_path: Path) -> None:
+def test_the_reference_photos_are_set_apart_from_the_scene(tmp_path: Path) -> None:
+    # A judge counted the reference faces as people present ("Alice and two more people"
+    # on a clip with Alice alone, 20.11): they are named as not part of the scene, and
+    # the frame numbers and the people count are the scene's.
     store = household(tmp_path / "people")
-    line = references_text(5, pick_references(store, per_person=2))
-    assert "images 5, 6: Alice; image 7: Bob" in line
-    assert "count the clip's frames only (1 to 4)" in line
+    picked = pick_references(store, per_person=2)
+    line = references_text(picked, 4)
+    assert "3 face photo(s) of the household's own people (Alice, Bob)" in line
+    assert "NOT part of the event: never count them as people present" in line
+    assert "about these only (1 to 4)" in line
+    assert reference_captions(picked) == [
+        "REFERENCE PHOTOS of household members, NOT part of the scene.\nReference photo 1 "
+        "of 3: Alice (not in the scene; never count as a person present)",
+        "Reference photo 2 of 3: Alice (not in the scene; never count as a person present)",
+        "Reference photo 3 of 3: Bob (not in the scene; never count as a person present)",
+    ]
+    assert scene_captions(2) == [
+        "THE SCENE: the camera's 2 frame(s) of the event, in time order.\nScene frame 1 of 2",
+        "Scene frame 2 of 2",
+    ]
 
 
 # --- what the cloud judge is sent ----------------------------------------------------------
@@ -193,13 +209,30 @@ async def test_opted_in_the_cloud_judge_gets_names_and_enrolled_crops_only(
     verdict = await judge.judge(case, LEVEL_POLICY)
     told = texts(stub.requests[0])
     assert "recognized Alice (0.62)" in told
-    assert "images 3, 4: Alice; image 5: Bob" in told  # after the 2 clip frames
+    assert "3 face photo(s) of the household's own people (Alice, Bob)" in told
+    assert "persons (different people in the scene frames only, never the reference" in told
     assert "Mr Neighbour" not in told  # a name given to an anonymous identity never goes
     assert "familiar" in told  # the fact stays, without the name
     sent = images(stub.requests[0])
     chosen = await frame_set(case, 2, work_dir=tmp_path / "frames")
     clip = await to_jpegs(chosen.paths, max_side=client.endpoint.max_image_side)
-    assert sent == [*clip, crop("alice-big"), crop("alice-mid"), crop("bob-1")]
+    # the references first, apart from the scene; every picture has its label right
+    # before it, so no photo of the household can pass for a person in the scene
+    assert sent == [crop("alice-big"), crop("alice-mid"), crop("bob-1"), *clip]
+    order = [
+        b["text"] if b["type"] == "text" else "<image>"
+        for b in stub.requests[0]["messages"][0]["content"]
+    ]
+    pictures = order[order.index("<image>") - 1 :]
+    assert [p.split("\n")[-1] for p in pictures[::2]] == [
+        "Reference photo 1 of 3: Alice (not in the scene; never count as a person present)",
+        "Reference photo 2 of 3: Alice (not in the scene; never count as a person present)",
+        "Reference photo 3 of 3: Bob (not in the scene; never count as a person present)",
+        "Scene frame 1 of 2", "Scene frame 2 of 2",
+    ]  # fmt: skip
+    assert set(pictures[1::2]) == {"<image>"}
+    assert pictures[0].startswith("REFERENCE PHOTOS of household members, NOT part of")
+    assert pictures[6].startswith("THE SCENE: the camera's 2 frame(s)")
     assert verdict.images_sent == 5
     assert verdict.alert and verdict.label == "door_try"  # frame 1 shows it
     # the frame numbers of the answer are the clip's: a reference image is never a subject
@@ -264,3 +297,34 @@ def test_validate_says_what_leaves_and_the_eval_tells_the_pipelines_apart(
     off = shared_config(tmp_path / "people", share_identities=False)
     assert "share_identities" not in " ".join(designed_feature_warnings(off))
     assert fingerprint(on, judge="x") != fingerprint(off, judge="x")
+
+
+def test_one_recognised_household_member_alone_wakes_nobody() -> None:
+    # The policy the miscount broke (20.11): an `unless_known` level wakes nobody when the
+    # face check recognised everyone the judge counted. The reference photos counted as
+    # people ("persons": 3 for one person) made the same clip an alert.
+    from vidette.core.config import Wake
+    from vidette.telegram.routing import decide
+
+    alice = {"seen": [{"n": 1, "status": "known", "person": "alice", "name": "Alice"}]}
+    assert decide(Wake.unless_known, alice, 1, quiet=False) == "digest"
+    assert decide(Wake.unless_known, alice, 3, quiet=False) == "alert"
+    # a face too small to tell still wakes (ADR-0012: an uncertain match never silences)
+    unclear = {"seen": [*alice["seen"], {"n": 2, "status": "unclear"}]}
+    assert decide(Wake.unless_known, unclear, 1, quiet=False) == "alert"
+    # and what the policy alerts on wakes whoever does it
+    assert decide(Wake.always, alice, 1, quiet=False) == "alert"
+
+
+async def test_the_scene_count_is_the_judges_count_with_references_shown(tmp_path: Path) -> None:
+    # The judge's answer about people is read as the scene's: with three reference photos
+    # sent, "persons": 1 stays 1 and a household member alone is not an alert.
+    household(tmp_path / "people")
+    config = shared_config(tmp_path / "people")
+    answer = {"scenario": "door_try", "description": "Alice walks to the door.", "persons": 1,
+              "first_person_frame": 1, "subject_frames": [1], "confidence": 0.9}  # fmt: skip
+    stub = StubAnthropic(lambda _p: message(answer))
+    judge = vlm_judge(config, VlmBackend.cloud, claude_client(stub))
+    verdict = await judge.judge(door_case(), LEVEL_POLICY)
+    assert verdict.persons == 1 and verdict.images_sent == 5
+    assert not verdict.abstained  # frame 1 is the scene's first frame, not a reference photo

@@ -185,6 +185,7 @@ class ClaudeClient:
         schema: dict[str, Any],
         schema_name: str,
         cache_prefix: str | None = None,
+        captions: list[str] | None = None,
     ) -> VlmAnswer:
         endpoint = self.endpoint
         check_budget(endpoint, await self._ledger.today(endpoint.backend.value))
@@ -197,7 +198,9 @@ class ClaudeClient:
             blocks.append({"type": "text", "text": text[len(cache_prefix) :]})
         else:
             blocks.append({"type": "text", "text": text})
-        for image in images:
+        for image, caption in zip(images, captions or [""] * len(images), strict=True):
+            if caption:  # which picture this is, where the model sees it
+                blocks.append({"type": "text", "text": caption})
             data = base64.standard_b64encode(image).decode("ascii")
             blocks.append(
                 {

@@ -144,6 +144,17 @@ def arbitrate(cloud: Verdict, local: Verdict, decides: Decides, policy: PolicyTe
     return combine(cloud, local, chosen, policy, f"{chosen} (both judged, {decides} decides)")
 
 
+def first_stands(cloud: Verdict, local: Verdict, policy: PolicyText) -> Verdict:
+    """A late second opinion with `decides: cloud`: the first verdict (the cloud's)
+    stands and the local model's opinion is kept on it for scoring. One alert per event:
+    a second opinion never makes one (not even after an unsure cloud) and never raises
+    one; it may only settle a clip the cloud could not decide as not an alert."""
+    chosen: JudgeKind = "cloud"
+    if not answered(cloud) and answered(local) and not says_alert(local, policy):
+        chosen = "local"
+    return combine(cloud, local, chosen, policy, f"{chosen} (both judged, the first stands)")
+
+
 def with_pending(cloud: Verdict, policy: PolicyText) -> Verdict:
     """The cloud's verdict, the local model's opinion to follow."""
     return cloud.model_copy(

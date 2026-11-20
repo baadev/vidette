@@ -47,10 +47,13 @@ out, or the clip is dismissed) and the local model's opinion follows:
   the same frames, windows and face check the cloud had; every call goes through the
   local model's slot and pace like any other;
 - when it answers, the event keeps both opinions (`intent.verdicts[].opinions`) and
-  - an alert already sent is edited: "local: still thinking" becomes its answer (a
-    higher level buzzes once more);
+  - an alert already sent is edited: "local: still thinking" becomes its answer (an
+    edit, no notification; with `decides: either` a higher level buzzes once more);
   - with `decides: either`, a clip the cloud dismissed or could not tell becomes a late
     alert when the local model alerts;
+  - with `decides: cloud` the first verdict stands: one alert per event, the local
+    opinion is kept for scoring only, never a late alert and never a higher level (a clip
+    the cloud could not tell and the local model calls quiet is settled as dismissed);
 - an opinion that does not come within 15 minutes of the clip, fails, or is lost to a
   restart is kept as "no answer".
 
@@ -133,11 +136,16 @@ check) also carries:
 
 - the names of the people the face check recognized in the clip ("recognized Sam (0.62)"
   instead of "1 person the household enrolled as known");
-- after the clip's frames, the names of the people enrolled in `people.dir` and
-  `reference_faces` (default 2, at most 2) of their reference face crops each, at most 6
-  in all: the aligned 112 × 112 JPEG crops cut from the photos you enrolled, the largest
-  face first, one of everyone before anyone's second; and one line telling the judge
-  which images are whose and that its frame numbers count the clip's frames only.
+- before the clip's frames, apart from them, the names of the people enrolled in
+  `people.dir` and `reference_faces` (default 2, at most 2) of their reference face crops
+  each, at most 6 in all: the aligned 112 × 112 JPEG crops cut from the photos you
+  enrolled, the largest face first, one of everyone before anyone's second. Each photo
+  comes right after a line naming it ("Reference photo 1 of 3: Sam (not in the scene;
+  never count as a person present)"), the scene's frames after "THE SCENE", each labelled
+  "Scene frame n", and the judge is told that the people count and frame numbers of its
+  answer are the scene's only ([ADR-0030](architecture/adr/0030-reference-photos-before-the-scene.md):
+  placed after the frames with one numbering line, the references were counted as
+  people present).
 
 | | Off (default) | `share_identities: true` |
 |---|---|---|

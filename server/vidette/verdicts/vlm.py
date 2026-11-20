@@ -29,7 +29,13 @@ from typing import Any
 
 from vidette.core.config import OTHER_SCENARIO, VidetteConfig, VlmBackend
 from vidette.ffmpeg import MediaToolError
-from vidette.people.references import ReferenceFaces, references_for, references_text
+from vidette.people.references import (
+    ReferenceFace,
+    ReferenceFaces,
+    reference_captions,
+    references_for,
+    references_text,
+)
 from vidette.people.report import people_line
 from vidette.verdicts.base import Case, FrameSet, PolicyText, Verdict
 from vidette.verdicts.frames import frame_set, to_jpegs
@@ -199,6 +205,23 @@ def _frame_time(value: object, frames: FrameSet) -> float | None:
     return timed[index][1] if index < len(timed) else None
 
 
+def scene_captions(frames: int) -> list[str]:
+    """The line right before each of the clip's frames when reference photos come first."""
+    head = f"THE SCENE: the camera's {frames} frame(s) of the event, in time order.\n"
+    return [f"{head if n == 1 else ''}Scene frame {n} of {frames}" for n in range(1, frames + 1)]
+
+
+def layout(
+    clip: list[bytes], references: list[ReferenceFace]
+) -> tuple[list[bytes], list[str] | None]:
+    """The images of a call and the caption before each: the clip's frames alone, or
+    the reference photos first, then the scene's frames, every picture labelled."""
+    if not references:
+        return clip, None
+    images = [face.jpeg for face in references] + clip
+    return images, reference_captions(references) + scene_captions(len(clip))
+
+
 def _subject_numbers(value: object, count: int) -> list[int] | None:
     """The frame numbers (1-based) the judge said show its subject, clearest first, only
     those that exist; None when it did not answer the question at all (an older prompt)."""
@@ -268,10 +291,16 @@ class VlmJudge:
             timing=frames,
             share_names=shared,
         )
-        if references:  # after the clip's frames, so frame numbers 1..N stay the clip's
-            facts += "\n" + references_text(len(clip) + 1, references)
-        images = clip + [face.jpeg for face in references]
+        if references:  # before the scene, apart from it, every picture labelled
+            facts += "\n" + references_text(references, len(clip))
+        images, captions = layout(clip, references)
         sentence = "one sentence about what is visible"
+        persons = (
+            "persons (different people in the scene frames only, never the reference "
+            "photos, 0 if none)"
+            if references
+            else "persons (different people over all frames, 0 if none)"
+        )
         if self.language:
             sentence += f", in {self.language}"
         prefix = f'Policy "{policy.name}": {" ".join(policy.description.split())}\n\n'
@@ -280,7 +309,7 @@ class VlmJudge:
             text = prefix + (
                 f"{facts}\n\n"
                 "Answer with JSON: scenario (an id above, or unsure), description "
-                f"({sentence}), persons (different people over all frames, 0 if none), "
+                f"({sentence}), {persons}, "
                 "first_person_frame (first frame with a person, 0 if none), subject_frames "
                 "(frames that clearly show your scenario's person, animal or vehicle, clearest "
                 "first; [] if none), confidence (0 to 1)."
@@ -304,6 +333,7 @@ class VlmJudge:
                     schema=schema,
                     schema_name=schema_name,
                     cache_prefix=prefix,
+                    captions=captions,
                 )
                 break
             except VlmError as exc:
@@ -314,7 +344,7 @@ class VlmJudge:
                     logger.info("%s: %s; retrying at %d px", self.name, exc, side)
                     try:
                         clip = await to_jpegs(frames.paths, max_side=side)
-                        images = clip + [face.jpeg for face in references]
+                        images, captions = layout(clip, references)
                         continue
                     except (MediaToolError, OSError):
                         pass

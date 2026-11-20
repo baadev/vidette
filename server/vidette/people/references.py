@@ -133,21 +133,33 @@ def references_for(people: PeopleConfig, per_person: int) -> ReferenceFaces:
     return ReferenceFaces(store, per_person=per_person)
 
 
-def references_text(first_number: int, faces: list[ReferenceFace]) -> str:
-    """The line that tells the judge which images are references and whose they are,
-    with the clip's frames keeping numbers 1 to `first_number - 1`."""
-    by_name: dict[str, list[int]] = {}
-    for number, face in enumerate(faces, start=first_number):
-        by_name.setdefault(face.name, []).append(number)
-    whose = "; ".join(
-        f"{'images' if len(numbers) > 1 else 'image'} {', '.join(str(n) for n in numbers)}: {name}"
-        for name, numbers in by_name.items()
-    )
-    last = first_number + len(faces) - 1
+def references_text(faces: list[ReferenceFace], frames: int) -> str:
+    """What the judge is told about the reference photos. They come before the scene,
+    each labelled with its name (`reference_captions`), and the scene's frames after
+    them, each labelled too: a judge once counted the reference faces as people present
+    ("Alice and two more people" on a clip with Alice alone), so the photos are set apart
+    in the text and next to each picture."""
+    names = ", ".join(dict.fromkeys(face.name for face in faces))
     return (
-        f"After the clip's frames come {len(faces)} reference face photo(s) of people the "
-        f"household enrolled as its own, not part of the event (images {first_number} to "
-        f"{last}): {whose}. Use them only to tell whether someone in the clip is one of "
-        "them; a face too small or turned away is not evidence either way. Frame numbers in "
-        f"your answer count the clip's frames only (1 to {first_number - 1})."
+        f"Reference photos: before the scene come {len(faces)} face photo(s) of the "
+        f"household's own people ({names}), each labelled with its name. They are NOT from "
+        "this camera and NOT part of the event: never count them as people present and "
+        "never give them as frames. Use them only to tell whether a person in the scene is "
+        "one of the household; a face too small or turned away is not evidence either way. "
+        "A person you recognise is one of the household: their ordinary presence is not a "
+        "stranger's (take the policy's scenario for the household's own people when it has "
+        "one), while anything the policy alerts on still counts whoever does it. Then come "
+        f"the scene's {frames} frame(s), each labelled \"Scene frame n\": frame numbers and "
+        f"the number of people in your answer are about these only (1 to {frames})."
     )
+
+
+def reference_captions(faces: list[ReferenceFace]) -> list[str]:
+    """The line right before each reference photo."""
+    total = len(faces)
+    head = "REFERENCE PHOTOS of household members, NOT part of the scene.\n"
+    return [
+        f"{head if n == 1 else ''}Reference photo {n} of {total}: {face.name} (not in the "
+        "scene; never count as a person present)"
+        for n, face in enumerate(faces, start=1)
+    ]

@@ -519,6 +519,17 @@ released; no images published from it; the last release is v0.1.3.
   Setup pages. Dependencies `numpy` and `onnxruntime`.
 
 ### Fixed
+- **The cloud judge counted the household's reference photos as people present**
+  ([ADR-0030](docs/architecture/adr/0030-reference-photos-before-the-scene.md)): with
+  `share_identities` on it answered two or three people for one, so a household member
+  alone woke everyone. The reference photos now come before the scene, apart from it,
+  each right after a line naming it; the scene's frames follow, each labelled; the
+  people count is asked for the scene only. Replayed on three real clips: one person each
+  (two before), the household member on the stairs no longer an alert.
+- **With `decides: cloud` a late local opinion could still send a second alert** when the
+  cloud had answered "unsure". The first verdict now stands: the local opinion is kept on
+  the event (the alert's line is edited, without a notification), never a late alert or
+  a higher level.
 - **"Probably the same person" only between two sure people, and only when the model
   agrees** ([ADR-0023](docs/architecture/adr/0023-same-person-by-look-needs-a-person-and-a-second-opinion.md)).
   An alert about an animal the detector had scored 0.476 as a person said it was probably
