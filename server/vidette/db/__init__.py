@@ -901,6 +901,35 @@ class Database:
             rows = await cur.fetchall()
         return [_calibration(row) for row in rows]
 
+    # --- cameras added from the web app (vidette.cameras) ---------------------------------
+
+    async def list_managed_cameras(self) -> list[tuple[str, dict[str, Any]]]:
+        async with self._db.execute(
+            "SELECT id, config FROM managed_cameras ORDER BY created_at, id"
+        ) as cur:
+            rows = await cur.fetchall()
+        return [(str(row["id"]), json.loads(row["config"])) for row in rows]
+
+    async def put_managed_camera(self, camera_id: str, config: dict[str, Any]) -> None:
+        now = time.time()
+        async with self._write_lock:
+            await self._db.execute(
+                "INSERT INTO managed_cameras (id, config, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET config = excluded.config, "
+                "updated_at = excluded.updated_at",
+                (camera_id, json.dumps(config), now, now),
+            )
+            await self._db.commit()
+
+    async def delete_managed_camera(self, camera_id: str) -> bool:
+        async with self._write_lock:
+            cur = await self._db.execute(
+                "DELETE FROM managed_cameras WHERE id = ?", (camera_id,)
+            )
+            await self._db.commit()
+            return cur.rowcount > 0
+
     # --- meta (key/value: schema version, VAPID keys, …) -------------------------------------
     async def get_meta(self, key: str) -> str | None:
         async with self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)) as cur:

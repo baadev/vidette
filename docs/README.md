@@ -10,6 +10,7 @@ the top; absence of a banner means it describes reality.
 |---|---|
 | Run it | [getting-started.md](getting-started.md) |
 | Connect it to Frigate | [frigate.md](frigate.md) |
+| Add a camera from the web app and see how each one is doing | [cameras-in-the-app.md](cameras-in-the-app.md) |
 | Measure a policy | [eval.md](eval.md) |
 | Tell the judge who it saw (opt-in face recognition) | [people.md](people.md) |
 | Get alerts in Telegram, with buttons that teach it | [telegram.md](telegram.md) |

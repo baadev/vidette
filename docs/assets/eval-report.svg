@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 250" width="880" height="250" role="img" aria-labelledby="t d" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+  <title id="t">Illustration of a vidette eval report</title>
+  <desc id="d">A drawn terminal showing the report format on the five-entry synthetic sample set that ships with the repository. The numbers show the format and mean nothing about real footage.</desc>
+  <rect width="880" height="250" rx="12" fill="#0f1620"/>
+  <rect width="880" height="34" rx="12" fill="#17212b"/>
+  <rect y="22" width="880" height="12" fill="#17212b"/>
+  <circle cx="22" cy="17" r="5" fill="#ff6b5e"/><circle cx="40" cy="17" r="5" fill="#d9b44a"/><circle cx="58" cy="17" r="5" fill="#5fbf7a"/>
+  <text x="864" y="22" fill="#7f91a4" font-size="12" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Illustration: the synthetic sample set, format only</text>
+  <g font-size="13" fill="#c8d4e0">
+    <text x="20" y="64" fill="#5fbf7a">$ uv run vidette eval ../datasets/synthetic-sample</text>
+    <g fill="#7f91a4"><text x="20" y="98" text-anchor="start">judge</text><text x="222" y="98" text-anchor="end">alerts</text><text x="262" y="98" text-anchor="end">TP</text><text x="296" y="98" text-anchor="end">FP</text><text x="330" y="98" text-anchor="end">FN</text><text x="372" y="98" text-anchor="end">abst</text><text x="396" y="98" text-anchor="start">precision (95% CI)</text><text x="572" y="98" text-anchor="start">recall (95% CI)</text><text x="860" y="98" text-anchor="end">false alarms/day</text></g>
+    <g><text x="20" y="122" text-anchor="start">always</text><text x="222" y="122" text-anchor="end">5</text><text x="262" y="122" text-anchor="end">1</text><text x="296" y="122" text-anchor="end">4</text><text x="330" y="122" text-anchor="end">0</text><text x="372" y="122" text-anchor="end">0</text><text x="396" y="122" text-anchor="start">0.20 (0.04-0.62)</text><text x="572" y="122" text-anchor="start">1.00 (0.21-1.00)</text><text x="860" y="122" text-anchor="end">4.0</text></g>
+    <g><text x="20" y="146" text-anchor="start">frigate-severity</text><text x="222" y="146" text-anchor="end">2</text><text x="262" y="146" text-anchor="end">1</text><text x="296" y="146" text-anchor="end">1</text><text x="330" y="146" text-anchor="end">0</text><text x="372" y="146" text-anchor="end">0</text><text x="396" y="146" text-anchor="start">0.50 (0.09-0.91)</text><text x="572" y="146" text-anchor="start">1.00 (0.21-1.00)</text><text x="860" y="146" text-anchor="end">1.0</text></g>
+    <text x="20" y="190" fill="#7f91a4" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Intervals are printed so that nobody reads 1.00 on one alert as a guarantee.</text>
+    <text x="20" y="212" fill="#7f91a4" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Five synthetic entries (flat boxes drawn with ffmpeg): they show the format, not accuracy.</text>
+  </g>
+</svg>

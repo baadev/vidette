@@ -1152,11 +1152,65 @@ class AssistantConfig(StrictModel):
     timeout_s: float = Field(default=300, gt=0)  # one model call; a shared server queues
 
 
+class DiscoveryConfig(StrictModel):
+    """Looking for cameras on the home network from the web app (docs/cameras-in-the-app.md).
+
+    Only private networks are ever scanned, only when someone presses the button, and only
+    a handful of camera ports per address. `exclude` lists addresses that must never be
+    touched (a work computer, a NAS); `VIDETTE_DISCOVERY_EXCLUDE` (comma-separated) and the
+    file `~/.config/vidette/discovery-exclude` (one address per line) add to it."""
+
+    enabled: bool = True
+    exclude: list[str] = Field(default_factory=list)
+
+    @field_validator("exclude")
+    @classmethod
+    def _addresses(cls, value: list[str]) -> list[str]:
+        import ipaddress
+
+        for item in value:
+            try:
+                ipaddress.ip_network(item, strict=False)
+            except ValueError:
+                raise ValueError(
+                    f"managed_cameras.discovery.exclude: '{item}' is not an IP address or a "
+                    "network like 192.0.2.0/28"
+                ) from None
+        return value
+
+
+class ManagedCamerasConfig(StrictModel):
+    """Cameras added from the web app: Vidette records their motion clips itself and keeps
+    the recorder running (docs/cameras-in-the-app.md). The list lives in the database;
+    this section only says where the footage goes and how much room it may take."""
+
+    # Where each camera's clips go (`<dir>/<camera>`); default: `<storage.media_dir>/cameras`.
+    dir: Path | None = None
+    max_size: str = "15GB"  # per camera; the oldest clips nothing needs make room
+    min_free: str = "10GB"  # recording stops below this much free disk
+    ring_size: str = "1GB"  # per camera: the last minutes kept to cut clips out of
+    early: str = "8s"  # judge the first seconds of a clip while it is still recorded
+    discovery: DiscoveryConfig = Field(default_factory=DiscoveryConfig)
+
+    @model_validator(mode="after")
+    def _check(self) -> ManagedCamerasConfig:
+        from vidette.units import parse_size
+
+        for key in ("max_size", "min_free", "ring_size"):
+            try:
+                parse_size(getattr(self, key))
+            except ValueError as exc:
+                raise ValueError(f"managed_cameras.{key}: {exc}") from None
+        _duration(self.early, "managed_cameras.early")
+        return self
+
+
 class VidetteConfig(StrictModel):
     server: ServerConfig = ServerConfig()
     storage: StorageConfig = StorageConfig()
     frigate: FrigateConfig | None = None
     clip_folders: list[ClipFolderConfig] = Field(default_factory=list)
+    managed_cameras: ManagedCamerasConfig = Field(default_factory=ManagedCamerasConfig)
     understanding: UnderstandingConfig = UnderstandingConfig()
     policies: list[PolicyConfig] = Field(default_factory=list)
     calibration: CalibrationConfig = Field(default_factory=CalibrationConfig)

@@ -1,0 +1,733 @@
+/* Cameras page, the add-camera steps, the setup checklist. Tokens from app.css. */
+
+.vcam-page {
+  max-width: 52rem;
+  margin: 0 auto;
+}
+
+.vcam-header {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.vcam-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.vcam-card {
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr);
+  gap: 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.75rem;
+}
+
+.vcam-card.vcam-bad {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--line));
+}
+
+.vcam-thumb {
+  aspect-ratio: 16 / 10;
+  border-radius: 8px;
+  background: var(--bg);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.vcam-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vcam-thumb-empty {
+  color: var(--line);
+  display: grid;
+}
+
+.vcam-body {
+  display: grid;
+  gap: 0.4rem;
+  align-content: start;
+  min-width: 0;
+}
+
+.vcam-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.vcam-name {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.vcam-rename {
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 0.15rem 0.5rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.vcam-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.vcam-state-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.vcam-state-ok {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
+}
+
+.vcam-state-ok .vcam-state-dot {
+  background: var(--ok);
+}
+
+.vcam-state-bad {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--line));
+}
+
+.vcam-state-bad .vcam-state-dot {
+  background: var(--danger);
+}
+
+.vcam-state-warn {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.vcam-state-warn .vcam-state-dot {
+  background: var(--accent);
+}
+
+.vcam-facts {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.vcam-problems {
+  list-style: none;
+  margin: 0.15rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.vcam-problem {
+  font-size: 0.9rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 8px;
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.vcam-problem strong {
+  font-weight: 600;
+}
+
+.vcam-problem span {
+  color: var(--muted);
+}
+
+.vcam-problem-error {
+  border-left-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.vcam-problem-info {
+  border-left-color: var(--muted);
+  background: color-mix(in srgb, var(--muted) 8%, transparent);
+}
+
+.vcam-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-top: 0.25rem;
+}
+
+button.vcam-danger:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.vcam-origin,
+.vcam-error,
+.vcam-disk {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.vcam-origin {
+  color: var(--muted);
+}
+
+.vcam-disk {
+  text-align: center;
+}
+
+.vcam-banner {
+  margin: 0;
+  padding: 0.6rem 0.9rem;
+  border-radius: 10px;
+  font-size: 0.92rem;
+  border: 1px solid var(--line);
+}
+
+.vcam-banner a {
+  color: var(--accent);
+}
+
+.vcam-banner-warn {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.vcam-banner-bad {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--line));
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.vcam-empty {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: center;
+  padding: 2.5rem 1.5rem;
+}
+
+.vcam-empty h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 1.15rem;
+}
+
+.vcam-empty p {
+  margin: 0;
+  max-width: 28rem;
+}
+
+.vcam-skeleton {
+  pointer-events: none;
+}
+
+.vcam-bone {
+  display: block;
+  height: 0.8rem;
+  width: 70%;
+  border-radius: 4px;
+  background: var(--line);
+  animation: vcam-pulse 1.4s ease-in-out infinite;
+}
+
+.vcam-bone-title {
+  width: 35%;
+  height: 1.1rem;
+}
+
+@keyframes vcam-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* --- add a camera ------------------------------------------------------------------- */
+
+.vcam-add {
+  display: grid;
+  gap: 1rem;
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+
+.vcam-add-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.vcam-add-step {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.card h2.vcam-add-title {
+  margin: 0.15rem 0 0;
+  font-size: 1.2rem;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+}
+
+.vcam-add-body {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.vcam-add-body .field {
+  margin-bottom: 0;
+}
+
+.vcam-add-choices {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+button.vcam-add-wide {
+  padding: 0.55rem 1.1rem;
+  font-size: 1rem;
+}
+
+.vcam-add-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.vcam-add-hint {
+  margin-top: -0.35rem;
+}
+
+.field select {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+}
+
+.vcam-more {
+  justify-self: start;
+  background: none;
+  border: none;
+  color: var(--muted);
+  padding: 0;
+  font-size: 0.9rem;
+}
+
+.vcam-more:hover {
+  color: var(--text);
+}
+
+.vcam-add-more {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+}
+
+.vcam-add-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.25rem;
+}
+
+.vcam-add-foot .ghost {
+  padding: 0.55rem 1rem;
+  font-size: 0.95rem;
+}
+
+.vcam-add-wait {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--muted);
+}
+
+.vcam-spinner {
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  animation: vcam-spin 0.9s linear infinite;
+}
+
+@keyframes vcam-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vcam-spinner,
+  .vcam-bone {
+    animation: none;
+  }
+}
+
+.vcam-add-none {
+  margin: 0;
+  color: var(--muted);
+}
+
+.vcam-add-problem {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  font-size: 0.92rem;
+}
+
+.vcam-add-problem span {
+  color: var(--muted);
+}
+
+.vcam-found {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.vcam-found li {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.vcam-found-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  text-align: left;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.7rem 0.9rem;
+}
+
+.vcam-found-row:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.vcam-found-name {
+  display: grid;
+  font-weight: 600;
+}
+
+.vcam-found-host {
+  font-weight: 400;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.vcam-found-ok {
+  color: var(--ok);
+  font-size: 0.9rem;
+}
+
+.vcam-found-off {
+  color: var(--accent);
+  font-size: 0.9rem;
+}
+
+.vcam-preview {
+  background: #000;
+  border-radius: 10px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+}
+
+.vcam-preview-img {
+  max-width: 100%;
+  max-height: 100%;
+  display: block;
+  transition: transform 0.2s ease;
+}
+
+.vcam-rot-90 {
+  transform: rotate(90deg) scale(0.5625);
+}
+
+.vcam-rot-180 {
+  transform: rotate(180deg);
+}
+
+.vcam-rot-270 {
+  transform: rotate(270deg) scale(0.5625);
+}
+
+.vcam-add-facts {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.vcam-rotate {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.vcam-rotate-label {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin-right: 0.35rem;
+}
+
+button.vcam-rotate-on {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.vcam-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+
+/* --- setup checklist ---------------------------------------------------------------- */
+
+.checklist {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.checklist-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.card.checklist h2,
+.card.recipients h2 {
+  margin: 0;
+}
+
+.checklist-count {
+  margin-left: auto;
+  font-size: 0.85rem;
+  color: var(--accent);
+}
+
+.checklist-count-done {
+  color: var(--ok);
+}
+
+.checklist-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.checklist-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.checklist-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.checklist-step {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.checklist-step-done {
+  border-color: transparent;
+  padding-block: 0.25rem;
+  color: var(--muted);
+}
+
+.checklist-mark {
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted);
+  display: grid;
+  place-items: center;
+  font-size: 0.8rem;
+}
+
+.checklist-step-done .checklist-mark {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+.checklist-text {
+  display: grid;
+  gap: 0.1rem;
+}
+
+.checklist-text strong {
+  font-weight: 600;
+}
+
+.checklist-step-done .checklist-text strong {
+  font-weight: 400;
+}
+
+.checklist-text span {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.checklist-optional {
+  font-weight: 400;
+}
+
+.checklist-text .checklist-config {
+  font-size: 0.8rem;
+  color: var(--accent);
+}
+
+.checklist-go {
+  color: var(--bg);
+  background: var(--accent);
+  border-radius: 8px;
+  padding: 0.35rem 0.9rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.checklist-step:nth-child(n) .checklist-go[target] {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--line));
+}
+
+.recipients {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.recipients-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.3rem;
+}
+
+.recipients-sub {
+  color: var(--muted);
+  font-size: 0.88rem;
+  padding-left: 1.05rem;
+}
+
+.dot.idle {
+  background: var(--muted);
+}
+
+.lang-switch {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.75rem;
+  padding: 0.2rem 0.5rem;
+  letter-spacing: 0.05em;
+}
+
+.lang-switch:hover {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+@media (max-width: 40rem) {
+  .vcam-card {
+    grid-template-columns: 1fr;
+  }
+
+  .vcam-thumb {
+    aspect-ratio: 16 / 9;
+  }
+
+  .vcam-add-pair {
+    grid-template-columns: 1fr;
+  }
+
+  .vcam-add-choices > button {
+    flex: 1 1 100%;
+  }
+
+  .checklist-step {
+    grid-template-columns: 1.5rem minmax(0, 1fr);
+  }
+
+  .checklist-go {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .vcam-add-foot .primary {
+    flex: 1;
+  }
+}
+
+.setup-above {
+  max-width: 52rem;
+  margin: 0 auto 1.25rem;
+}
+
+.setup-above:empty {
+  display: none;
+}

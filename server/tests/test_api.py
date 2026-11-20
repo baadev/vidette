@@ -89,8 +89,9 @@ def test_auth_builtin_gates_the_api(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
 
 def test_frozen_nvr_routes_are_gone(client: TestClient) -> None:
-    """ADR-0009: recording, streams and camera management left the v0.2 line."""
-    for path in ("/api/v1/cameras", "/api/v1/recordings", "/api/v1/config/cameras"):
+    """ADR-0009: recording and streams left the v0.2 line. `/api/v1/cameras` is back as
+    the list of cameras added from the web app (ADR-0024, tests/test_cameras.py)."""
+    for path in ("/api/v1/recordings", "/api/v1/streams", "/api/v1/config/cameras"):
         assert client.get(path).status_code == 404, path
 
 

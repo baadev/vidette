@@ -1,30 +1,62 @@
 name: Bug report
-description: Something behaves wrong (docs confusion counts as a bug too)
+description: Something behaves wrong. A confusing docs page counts as a bug too.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks — bug reports at this stage are unusually valuable. **Never paste credentials
-        or camera URLs with passwords**; replace secrets with `***`.
+        Thank you. Before you paste anything, remove what is private: **no passwords, bot
+        tokens, chat ids or camera URLs with credentials** (write `***`), no home or LAN
+        addresses (write `192.0.2.10`), and **no footage, frames or faces of real people**.
+        A description in words is enough; if a clip is needed we will ask how to share it
+        safely.
   - type: input
     id: version
     attributes:
-      label: Version / commit
-      placeholder: v0.0.1 / main @ abc1234
+      label: Version or commit
+      description: The output of `git rev-parse --short HEAD` in your checkout, and the branch.
+      placeholder: v0.2 @ abc1234
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Cameras (adding, recording, health)
+        - Frigate source
+        - Clip folders / vidette collect
+        - Judge (verdicts, policies, levels)
+        - Telegram bot (alerts, buttons, digest)
+        - Assistant / MCP
+        - Incidents across cameras
+        - People and identities
+        - vidette eval / label
+        - Web app
+        - Install, config, docs
+        - Other
     validations:
       required: true
   - type: dropdown
     id: deploy
     attributes:
-      label: Deployment
-      options: [docker compose, docker (manual), source checkout, other]
+      label: How it runs
+      options:
+        - source checkout (uv run vidette …)
+        - docker compose from the checkout
+        - macOS launchd templates
+        - other
     validations:
       required: true
+  - type: input
+    id: model
+    attributes:
+      label: Judge backend and model (if the judge is involved)
+      placeholder: local, Ollama, qwen2.5vl:7b
   - type: textarea
     id: what
     attributes:
-      label: What happened vs. what you expected
+      label: What happened, and what you expected
     validations:
       required: true
   - type: textarea
@@ -39,10 +71,19 @@ body:
   - type: textarea
     id: config
     attributes:
-      label: Relevant config (secrets redacted)
+      label: Relevant config (secrets and addresses replaced)
+      description: "`uv run vidette validate <config>` output helps too."
       render: yaml
   - type: textarea
     id: logs
     attributes:
-      label: Logs (`docker compose logs vidette`)
+      label: Logs
+      description: The lines around the problem. Check them for tokens and addresses first.
       render: shell
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: Nothing above contains credentials, tokens, real addresses or footage of real people.
+          required: true

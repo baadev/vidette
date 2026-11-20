@@ -87,6 +87,24 @@ clip_folders:                     # incidents from folders of finished clips (AD
 For cameras Frigate cannot use, such as a battery camera collected with `vidette collect`.
 Each clip is one incident; details and limits: [clip-folders.md](clip-folders.md).
 
+## `managed_cameras`
+
+```yaml
+managed_cameras:                  # cameras added from the web app (cameras-in-the-app.md)
+  dir: null                       # default <storage.media_dir>/cameras; outside any git repo
+  max_size: 15GB                  # clips per camera; the oldest nothing needs make room
+  min_free: 10GB                  # recording stops below this much free disk
+  ring_size: 1GB                  # per camera: the last minutes, to cut clips with pre-roll
+  early: 8s                       # judge a clip's first seconds while it is recorded; 0s: off
+  discovery:
+    enabled: true                 # the "Find cameras on my network" button
+    exclude: []                   # addresses or networks never to touch
+```
+
+The cameras themselves are not listed here: they are added on the Cameras page and kept in
+the database. `VIDETTE_DISCOVERY_EXCLUDE` and `~/.config/vidette/discovery-exclude` add to
+`exclude`. Details: [cameras-in-the-app.md](cameras-in-the-app.md).
+
 ## `understanding`
 
 ```yaml

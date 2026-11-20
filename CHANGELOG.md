@@ -34,6 +34,26 @@ released; no images published from it; the last release is v0.1.3.
   report says how many wrong alerts would still fire, how many right ones would, the
   precision and a per-reason table. Replays are cached per pipeline fingerprint;
   `--set KEY=VALUE` measures a variant without editing the config.
+- **Cameras in the web app** (branch `product-polish`,
+  [docs/cameras-in-the-app.md](docs/cameras-in-the-app.md),
+  [ADR-0025](docs/architecture/adr/0025-cameras-managed-from-the-web-app.md)). A Cameras
+  page adds a camera in three steps: find it on the home network (a port check of the
+  private /24, one ONVIF question, a never-touch list in `managed_cameras.discovery.exclude`),
+  test the login with a live picture and plain reasons when it fails, name it. The server
+  then runs one `vidette collect` per camera, restarts it with backoff and stops it
+  cleanly; the camera's folder joins the clip folders without a restart. The RTSP URL is
+  kept in one private file, never in the database or an API answer. New config section
+  `managed_cameras`. Tested against the fake RTSP camera; not run on a real one; needs
+  ffmpeg, which the Docker image does not have.
+- **Camera health** on the same page for every camera (added in the app, a clip folder, or
+  listed under Frigate): state, newest picture, last clip, clips in 24 h, picture size and
+  frame rate, disk use, the model's time per clip, and problems as codes the app turns
+  into one sentence and one thing to do. `GET /api/v1/cameras`.
+- **Setup checklist** (`GET /api/v1/setup`): what a new install still needs, shown on the
+  Events page until done and on the System page, with "who gets the alerts" in plain words.
+- **The web app speaks English and Russian** for navigation, Cameras, the checklist and
+  the Events page's frame (`web/src/i18n.ts`); the language follows the bot's, else the
+  browser's, and a switch in the header.
 - **Incidents across cameras** ([docs/incidents.md](docs/incidents.md),
   [ADR-0022](docs/architecture/adr/0022-incidents-across-cameras.md)). When an alert goes
   out, the other cameras' events with a person within `incident.link_within` (3 min) are

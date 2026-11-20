@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 560" width="880" height="560" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">Synthetic illustration of a Vidette alert in Telegram</title>
+  <desc id="d">A drawn mock-up, not a screenshot: three sketched frames of a figure at a door, the judge's explanation in words, a line linking a second camera, and four answer buttons.</desc>
+  <rect width="880" height="560" rx="18" fill="#0f1620"/>
+  <!-- chat header -->
+  <rect width="880" height="56" rx="18" fill="#17212b"/>
+  <rect y="38" width="880" height="18" fill="#17212b"/>
+  <circle cx="40" cy="28" r="16" fill="#7c5cff"/>
+  <path d="M33 22h14v9a7 7 0 0 1-14 0z" fill="#fff"/>
+  <text x="68" y="25" fill="#fff" font-size="15" font-weight="600">Vidette</text>
+  <text x="68" y="43" fill="#7f91a4" font-size="12">bot</text>
+  <text x="864" y="33" fill="#7f91a4" font-size="12" text-anchor="end">Synthetic illustration, staged data</text>
+
+  <!-- message bubble -->
+  <rect x="24" y="76" width="560" height="460" rx="14" fill="#182533"/>
+  <!-- three drawn frames -->
+  <g>
+    <rect x="36" y="88" width="264" height="170" rx="8" fill="#243447"/>
+    <rect x="36" y="198" width="264" height="60" fill="#1c2a3a"/>
+    <rect x="196" y="112" width="62" height="116" rx="3" fill="#3a5068"/>
+    <circle cx="246" cy="172" r="4" fill="#d9b44a"/>
+    <circle cx="150" cy="150" r="12" fill="#9fb3c8"/>
+    <rect x="138" y="164" width="24" height="46" rx="8" fill="#9fb3c8"/>
+    <rect x="160" y="170" width="34" height="8" rx="4" fill="#9fb3c8"/>
+    <rect x="124" y="130" width="54" height="96" rx="4" fill="none" stroke="#ff6b5e" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="44" y="250" fill="#c8d4e0" font-size="11">front_door  22:14:05</text>
+  </g>
+  <g>
+    <rect x="308" y="88" width="130" height="81" rx="8" fill="#243447"/>
+    <rect x="388" y="98" width="30" height="58" rx="2" fill="#3a5068"/>
+    <circle cx="352" cy="118" r="7" fill="#9fb3c8"/>
+    <rect x="345" y="126" width="14" height="28" rx="5" fill="#9fb3c8"/>
+    <rect x="308" y="177" width="130" height="81" rx="8" fill="#243447"/>
+    <rect x="388" y="187" width="30" height="58" rx="2" fill="#3a5068"/>
+    <circle cx="372" cy="207" r="7" fill="#9fb3c8"/>
+    <rect x="365" y="215" width="14" height="28" rx="5" fill="#9fb3c8"/>
+  </g>
+  <g>
+    <rect x="446" y="88" width="126" height="170" rx="8" fill="#1c2a3a"/>
+    <circle cx="509" cy="173" r="24" fill="#0f1620" opacity=".8"/>
+    <path d="M502 161v24l20-12z" fill="#fff"/>
+    <text x="509" y="246" fill="#c8d4e0" font-size="11" text-anchor="middle">clip 0:12</text>
+  </g>
+
+  <!-- text -->
+  <g font-size="15" fill="#e6edf3">
+    <rect x="40" y="276" width="10" height="10" rx="2" fill="#ff6b5e"/>
+    <text x="58" y="286" font-weight="600">Alert: critical</text>
+    <text x="40" y="312" fill="#9fb3c8">Front door, 22:14:05</text>
+    <text x="40" y="338" fill="#9fb3c8">Face check: stranger #12, 2nd time today</text>
+    <text x="40" y="368">A person walks up to the door, stops and tries</text>
+    <text x="40" y="388">the handle twice, then looks through the window.</text>
+    <text x="40" y="418" fill="#8ab4ff" font-size="14">Linked: the same person (by face) on Yard,</text>
+    <text x="40" y="436" fill="#8ab4ff" font-size="14">about 22:13, walking along the fence.</text>
+  </g>
+  <!-- buttons -->
+  <g font-size="14" fill="#e6edf3" text-anchor="middle">
+    <rect x="36" y="456" width="266" height="32" rx="8" fill="#2b3b4d"/>
+    <text x="169" y="477">Right</text>
+    <rect x="308" y="456" width="264" height="32" rx="8" fill="#2b3b4d"/>
+    <text x="440" y="477">False alarm</text>
+    <rect x="36" y="494" width="266" height="32" rx="8" fill="#2b3b4d"/>
+    <text x="169" y="515">Who is it?</text>
+    <rect x="308" y="494" width="264" height="32" rx="8" fill="#2b3b4d"/>
+    <text x="440" y="515">Not sure</text>
+  </g>
+
+  <!-- annotations -->
+  <g font-size="13" fill="#c8d4e0">
+    <path d="M592 150h28" stroke="#7c5cff" stroke-width="2"/>
+    <circle cx="592" cy="150" r="3" fill="#7c5cff"/>
+    <text x="628" y="146" font-weight="600" fill="#fff">Frames that show the subject</text>
+    <text x="628" y="164">picked by the judge, plus the clip</text>
+
+    <path d="M592 378h28" stroke="#7c5cff" stroke-width="2"/>
+    <circle cx="592" cy="378" r="3" fill="#7c5cff"/>
+    <text x="628" y="374" font-weight="600" fill="#fff">What happened, in words</text>
+    <text x="628" y="392">and which level of your policy it hit</text>
+
+    <path d="M592 426h28" stroke="#7c5cff" stroke-width="2"/>
+    <circle cx="592" cy="426" r="3" fill="#7c5cff"/>
+    <text x="628" y="422" font-weight="600" fill="#fff">The other cameras</text>
+    <text x="628" y="440">linked into one incident</text>
+
+    <path d="M592 490h28" stroke="#7c5cff" stroke-width="2"/>
+    <circle cx="592" cy="490" r="3" fill="#7c5cff"/>
+    <text x="628" y="486" font-weight="600" fill="#fff">Every answer is a label</text>
+    <text x="628" y="504">it calibrates alerts and feeds</text>
+    <text x="628" y="522">vidette eval</text>
+  </g>
+</svg>

@@ -210,6 +210,7 @@ class ClipFolderSource:
             for folder in folders
         }
         self._tasks: list[asyncio.Task[None]] = []
+        self._started_polling = False
         self._early_seen: set[str] = set()
         self._started = clock()  # early windows from before this start are not judged
 
@@ -217,15 +218,47 @@ class ClipFolderSource:
         return list(self._status.values())
 
     def start(self) -> None:
-        if self._tasks:
+        if self._started_polling:
             return
+        self._started_polling = True
         for folder in self._folders:
-            self._tasks.append(
-                asyncio.create_task(self._poll(folder), name=f"clip-folder:{folder.path}")
-            )
+            self._watch(folder)
+
+    def _watch(self, folder: ClipFolderConfig) -> None:
+        self._tasks.append(
+            asyncio.create_task(self._poll(folder), name=f"clip-folder:{folder.path}")
+        )
+
+    def add(self, folder: ClipFolderConfig) -> None:
+        """Watch one more folder from now on (a camera added from the web app). The list
+        given at construction is the config's own, so the rest of the server sees the
+        new folder too."""
+        key = str(folder.path)
+        if key in self._status:
+            return
+        self._folders.append(folder)
+        self._status[key] = FolderStatus(
+            path=key, camera=folder.camera, exists=folder.path.is_dir()
+        )
+        if self._started_polling:
+            self._watch(folder)
+
+    async def remove(self, path: Path) -> None:
+        """Stop watching a folder (its camera was removed); its clips stay on disk."""
+        key = str(path)
+        self._status.pop(key, None)
+        self._folders[:] = [f for f in self._folders if str(f.path) != key]
+        name = f"clip-folder:{path}"
+        gone = [task for task in self._tasks if task.get_name() == name]
+        self._tasks = [task for task in self._tasks if task.get_name() != name]
+        for task in gone:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
     async def stop(self) -> None:
         tasks, self._tasks = self._tasks, []
+        self._started_polling = False
         for task in tasks:
             task.cancel()
         for task in tasks:

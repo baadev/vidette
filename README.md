@@ -2,21 +2,54 @@
 
 # Vidette
 
-**Alert policies in plain language, judged by a vision model on top of the recorder you
-already have, measured before you trust them.**
+**Your cameras see everything. Vidette tells you what happened.**
+
+A self-hosted AI layer for home cameras. It judges each clip against rules you write in
+plain language, explains the verdict, alerts you in Telegram, and measures how often it
+is right.
 
 *A **vidette** was a mounted sentry posted ahead of the picket line: the first to see
 trouble coming, and the one trusted to tell a passing farmer from an approaching threat.*
 
-[![v0.2](https://img.shields.io/badge/v0.2-development%20line-8a2be2)](ROADMAP.md)
-[![Last release](https://img.shields.io/github/v/release/baadev/vidette?label=last%20release&color=lightgrey)](https://github.com/baadev/vidette/releases)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Stage: v0.2 development line](https://img.shields.io/badge/stage-v0.2%20development%20line-8a2be2)](ROADMAP.md)
 [![CI](https://github.com/baadev/vidette/actions/workflows/ci.yml/badge.svg?branch=v0.2)](https://github.com/baadev/vidette/actions/workflows/ci.yml?query=branch%3Av0.2)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Last release](https://img.shields.io/github/v/release/baadev/vidette?label=last%20release&color=lightgrey)](https://github.com/baadev/vidette/releases)
 
-[Status](#status) · [What it does](#what-it-does-today) · [How it works](#how-it-works) ·
-[Try it](#try-it) · [Roadmap](ROADMAP.md) · [Docs](docs/README.md)
+[What it does](#what-it-does-in-30-seconds) · [Why Vidette](#why-vidette) ·
+[Quickstart](#quickstart) · [Status](#status) · [Roadmap](#roadmap) · [Docs](docs/README.md)
+
+<img src="docs/assets/telegram-alert.svg" width="820" alt="A drawn mock-up of a Vidette alert in Telegram: three frames that show the subject, the judge's explanation in words, a link to a second camera, and four answer buttons">
+
+<sub>A drawn illustration with staged data, not a screenshot. No real footage is published in this repository.</sub>
 
 </div>
+
+## What it does in 30 seconds
+
+You write a rule the way you would say it to a neighbour:
+
+> **"Wake us when someone tries to get in. Ignore passers-by, couriers, cats and
+> headlights."**
+
+Then, for every clip your cameras record:
+
+1. **It judges what happened.** A vision-language model (on your own machine, or a cloud
+   one if you opt in) looks at the frames that matter and names one scenario of your policy:
+   `door_attempt`, `passer_by`, and so on.
+2. **It explains itself.** The alert in Telegram carries the frames that show the
+   subject, the clip, and one or two sentences on what the judge saw.
+3. **It learns from your answer.** 👍 / 👎 under the alert becomes a labelled clip, and
+   repeated 👎 on one scenario of one camera makes that scenario quieter, with an Undo.
+4. **You can ask it.** "Where else was this person?", "What happened at the gate after
+   9?" A small assistant answers from the events, in the same chat.
+5. **It links cameras.** Events on several cameras within minutes of an alert become
+   one incident, with a line per camera in the alert.
+6. **It measures itself.** `vidette eval` scores the same judge on your labelled clips:
+   precision, recall, false alarms per day, with confidence intervals.
+
+Everything runs on your own machine. No account, no telemetry, no cloud unless you
+configure one.
 
 ## Status
 
@@ -25,38 +58,243 @@ trouble coming, and the one trusted to tell a passing farmer from an approaching
 > [`nvr-core`](https://github.com/baadev/vidette/tree/nvr-core) with its images unchanged.
 > Why the turn: [ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md).
 >
-> Vidette is no longer an NVR; a recorder records and detects.
-> [Frigate](https://frigate.video)'s review items, or a folder of clips (which
-> `vidette collect` can fill from a camera Frigate cannot use), are its incidents. Vidette
-> judges each one under a policy you wrote in plain words, decides who should be woken,
-> sends the alert to Telegram with the frames that show the person, and turns every
-> 👍 / 👎 into a labelled clip that `vidette eval` can score.
+> **What is measured.** Every part is tested against fakes (an RTSP camera, an
+> OpenAI-compatible model, the Telegram API), and the clip-folder path has been running
+> on a test deployment with a local model since November 2026. The first numbers from
+> that deployment are in [docs/eval.md](docs/eval.md#first-numbers-on-a-test-deployment):
+> 32 reviewed clips, 3 of which should alert. On that set the live judge's precision was
+> 0.17 (95 % CI 0.05 to 0.45) and its recall 0.67 (0.21 to 0.94).
 >
-> **No accuracy figure yet worth the name.** Every part below is tested against fakes (an
-> RTSP camera, an OpenAI-compatible model, the Telegram API), and the clip-folder path has
-> been running on a test deployment with a local model since November 2026. The first
-> numbers from that deployment are in [docs/eval.md](docs/eval.md#first-numbers-on-a-test-deployment):
-> 32 reviewed clips, 3 of which should alert, so they describe that setup, not Vidette.
+> **What is not.** Three positives cannot carry a recall figure, so those numbers describe
+> one setup, not Vidette. There is no accuracy figure yet worth the name, none for face
+> recognition, and none for the assistant. We print the weak numbers because the tool
+> that produced them is the point: you can run it on your own clips before you trust
+> anything here.
 
-## Why
+## Why Vidette
 
 A camera that sees everything is easy. A notification you do not learn to ignore is hard.
-Frigate already finds the person in the frame, and since 0.17 it can describe the scene and
-rate a threat level. What you still cannot do is say, in your own words, which situations
-should reach you, check how often that rule would have woken you last week, and see the
-error rates before you rely on it.
 
-> You tell Vidette:
->
-> **"Wake us when someone tries to get in. Ignore passers-by, couriers, cats and
-> headlights."**
->
-> It asks a vision-language model a structured question about the few frames that matter,
-> applies your rule, and stays quiet about everything else. And it tells you, with numbers
-> from your own clips, how often it gets that right.
+Most camera software answers "is there a person in the frame?". That question fires for
+the courier, the neighbour, and you taking out the bins. The question you care about is
+"did something happen that I should know about?", and the answer depends on your house
+and your rules. Vidette is built around that second question.
 
-That last part is the product as much as the first: a policy you cannot measure is a
-vibe, and a security system that runs on vibes gets switched off.
+- **It judges and explains.** A verdict is a named scenario from your policy plus a
+  sentence on what the judge saw, with the frames it points at. A scenario no frame shows
+  is an abstention, never an alert.
+- **Alerts carry understanding and take feedback.** The alert says what, where, who the
+  local face check recognized, and what the other cameras saw. Your 👍 / 👎 changes what
+  wakes you next time, one visible step at a time.
+- **You can ask questions.** In plain words, in Telegram, or from your own assistant over
+  MCP with the same read-only tools.
+- **Incidents, not single clips.** Events on neighbouring cameras within minutes are
+  linked, by face when there is one, otherwise only by time.
+- **Private by default.** The judge runs on your network. A cloud model is a separate
+  config section and a confirmation, and receives a few still frames per incident.
+- **It measures itself.** `vidette eval` is in the box, and nothing in this repository
+  claims an accuracy figure that did not come out of it on a named dataset. A policy you
+  cannot measure is a vibe, and a security system that runs on vibes gets switched off.
+
+### How it compares
+
+Vidette is not a replacement for a recorder. [Frigate](https://frigate.video) is the NVR
+Vidette is designed to sit on top of: Frigate records, detects and groups activity into
+review items, and Vidette judges those. If you want real-time object detection, a
+timeline and deep Home Assistant integration today, use Frigate, and we mean that.
+
+| | Vidette | Frigate | Scrypted, Blue Iris | Vendor apps (Eufy, Reolink, …) |
+|---|---|---|---|---|
+| Centre of gravity | Deciding which incidents deserve your attention, and saying why | NVR: recording, real-time object detection, tracking, review | NVR and camera management; Scrypted also bridges cameras into smart-home ecosystems | Live view, recording and notifications for that vendor's cameras |
+| An alert is based on | A scenario of a policy you wrote in plain words, matched by a vision model | Detected objects, zones and review severity; optional GenAI descriptions | Motion and object detection | Motion and object classes such as person, vehicle, pet |
+| Explains the alert in words | Yes, with the frames that show it | With GenAI configured, descriptions and summaries | Not the focus, as far as we know | Varies by vendor and plan |
+| Feedback changes later alerts | 👍 / 👎 per scenario and camera, visible and reversible | Not the focus, as far as we know | Not the focus, as far as we know | Varies |
+| Tool to measure alert quality on your clips | `vidette eval` | None that we know of | None that we know of | None that we know of |
+| Recording, live view, timeline | No. Use a recorder; Vidette keeps motion clips only for cameras without one | Yes, its core | Yes | Yes |
+| Maturity | Development line, one test deployment | Mature, large community | Mature | Shipping products |
+| Where it runs | Your machine; cloud model opt-in | Your machine | Your machine | Vendor app; cloud features vary by vendor |
+
+This table describes each project as we understand it in November 2026, and they move
+fast. If a cell is wrong or out of date, [open an issue](https://github.com/baadev/vidette/issues)
+and it gets fixed. Where both overlap (Frigate's GenAI summaries), `vidette eval` scores
+Frigate's own output as a baseline (`frigate-genai`), so the comparison can be a number
+on your clips.
+
+## How it works
+
+```mermaid
+flowchart LR
+    C[Cameras] --> F["Frigate
+record · detect · review items"]
+    C --> K["vidette collect
+wake on motion · continuous"]
+    K --> D[(Clip folder)]
+    F -- "MQTT, HTTP" --> I[Incident]
+    D --> I
+    I --> P["Face check
+opt-in, local"]
+    P --> J{"Judge
+your policy and its levels
+local or cloud VLM, budgeted"}
+    J -- "a level that wakes" --> T[["Telegram alert
+frames · clip · why"]]
+    J -- otherwise --> S["Kept, quiet
+evening digest"]
+    T -- "👍 / 👎 and a reason" --> L[Labelled clips]
+    L --> E["vidette eval
+precision · recall · false alarms/day · cost"]
+    J -. same judge .-> E
+```
+
+- **The recorder does the cheap tiers** (motion, detection, tracking, zones). Vidette
+  records nothing for Frigate's cameras; `vidette collect` exists only for cameras Frigate
+  cannot use.
+- **Vidette owns the expensive, rare tier**: one judgment per incident, against your
+  policy, on a call budget.
+- **The judge that runs at home is the one `vidette eval` scores**: same interface, same
+  incident type, so offline numbers and live behaviour come from the same code path.
+
+## Quickstart
+
+You need [uv](https://docs.astral.sh/uv/) and a checkout of the `v0.2` branch.
+
+### Without a camera, in five minutes
+
+```bash
+git clone -b v0.2 https://github.com/baadev/vidette && cd vidette/server
+uv sync --locked
+uv run vidette eval ../datasets/synthetic-sample
+```
+
+Precision, recall and false alarms per day for the four baselines on a five-entry
+synthetic set. Its numbers mean nothing; it shows the format.
+
+### Your own camera, without Frigate
+
+> **New on the `product-polish` line:** the web app's **Cameras** page can stand in for
+> the address file and the `vidette collect` terminal below: it finds the camera, tests
+> it and runs the recorder for you
+> ([cameras from the web app](#new-cameras-from-the-web-app)). The steps below are the
+> command-line path and work on every `v0.2` checkout.
+
+Also needed: ffmpeg, an RTSP camera, a vision model behind an OpenAI-compatible API (for
+example `ollama pull qwen2.5vl:7b`), a Telegram bot from
+[@BotFather](https://t.me/BotFather) and Node.js for the web app.
+
+1. **The camera's address**, readable by you only:
+
+   ```bash
+   mkdir -p ~/.config/vidette
+   printf '%s\n' 'rtsp://USER:PASSWORD@192.0.2.10:554/live0' > ~/.config/vidette/rtsp-url
+   chmod 600 ~/.config/vidette/rtsp-url
+   ```
+
+2. **The bot's token and your chat id** ([how to find it](docs/telegram.md#set-up)) in
+   `~/.config/vidette/telegram.env` (`chmod 600`):
+
+   ```
+   VIDETTE_TELEGRAM_BOT_TOKEN=<token from BotFather>
+   VIDETTE_TELEGRAM_ALLOWED_CHATS=<your chat id>
+   ```
+
+3. **The service's config**, `~/.config/vidette/serve.yaml`:
+
+   ```yaml
+   storage:
+     media_dir: ${HOME}/vidette-data/media
+     database: ${HOME}/vidette-data/vidette.db
+
+   clip_folders:
+     - path: ${HOME}/vidette-data/porch      # the folder vidette collect fills
+
+   understanding:
+     vlm:
+       backend: local                         # none | local | cloud
+       local:
+         base_url: http://localhost:11434/v1  # Ollama, llama.cpp, vLLM
+         model: qwen2.5vl:7b
+
+   policies:
+     - name: home
+       description: >-
+         A private house. Wake us for people who try to get in; ignore people
+         walking past, couriers who leave a parcel, cats and headlights.
+       levels:
+         critical:
+           wake: always                       # even for people we know, even in quiet hours
+           scenarios:
+             door_attempt: someone pulls or tries the door handle, a window or the gate
+         elevated:
+           wake: unless_known                 # quiet when the face check knows everyone
+           scenarios:
+             person_at_house: a person who stops at the house and stays, with no errand
+         none:
+           wake: never                        # the vocabulary for the evening digest
+           scenarios:
+             passer_by: walks past without stopping or touching anything
+
+   notifications:
+     telegram:
+       token: ${VIDETTE_TELEGRAM_BOT_TOKEN}
+       allowed_chats: ${VIDETTE_TELEGRAM_ALLOWED_CHATS}
+   ```
+
+   `unless_known` needs [known people](docs/people.md); without them it wakes like
+   `unless_quiet`, and `vidette validate` says so.
+
+4. **Judge and alert** (from `vidette/server`):
+
+   ```bash
+   (cd ../web && npm ci && npm run build)
+   uv run vidette telegram --config ~/.config/vidette/serve.yaml \
+       --env-file ~/.config/vidette/telegram.env check
+   VIDETTE_WEB_DIST="$PWD/../web/dist" uv run vidette serve --host 127.0.0.1 \
+       --config ~/.config/vidette/serve.yaml --env-file ~/.config/vidette/telegram.env
+   ```
+
+   Open http://127.0.0.1:8642 and create the admin account.
+
+5. **Record**, in a second terminal (a battery camera wakes on motion; add `--continuous`
+   for one that streams all the time):
+
+   ```bash
+   uv run vidette collect ~/vidette-data/porch --camera porch --check
+   uv run vidette collect ~/vidette-data/porch --camera porch --early 8s \
+       --prune-oldest --max-size 15GB --serve-config ~/.config/vidette/serve.yaml
+   ```
+
+   Every clip it keeps reaches the judge within seconds; when the verdict's level wakes
+   someone, the alert arrives in Telegram with its buttons. On a Mac, launchd templates
+   for both processes are in [deploy/macos/](deploy/macos/).
+
+### Next to Frigate
+
+[docs/getting-started.md](docs/getting-started.md) and [docs/frigate.md](docs/frigate.md):
+a `frigate:` section instead of `clip_folders:`, and compose builds the image from the
+checkout.
+
+## New: cameras from the web app
+
+> 🚧 New on the `product-polish` line, not yet on `v0.2`. The screenshots below are taken
+> from a staged setup with synthetic cameras.
+
+Until now a camera without Frigate meant an address file and a `vidette collect` process
+per camera. On this line the web app does it:
+
+- **Add a camera in the browser.** Vidette looks for cameras on your network; you enter
+  the camera's login, see a live snapshot to confirm it works, give it a name and save.
+- **No per-camera service files.** The server starts the recorder for each camera and
+  keeps it running.
+- **A health page.** For each camera: online or offline, the last clip, resolution and
+  frame rate, disk use, how long the judge takes, and any problem in plain language with
+  what to do about it.
+- **A setup checklist on first run**, so a new install says what is still missing.
+
+Details: [docs/cameras-in-the-app.md](docs/cameras-in-the-app.md).
+
+| Cameras and their health | Adding a camera | First-run checklist |
+|---|---|---|
+| <img src="docs/assets/screens/cameras.png" width="270" alt="The Cameras page: each camera with its status, last clip and any problem in plain language"> | <img src="docs/assets/screens/add-camera.png" width="270" alt="Adding a camera: cameras found on the network, login, a test snapshot and a name"> | <img src="docs/assets/screens/setup.png" width="270" alt="The setup checklist shown on first run"> |
 
 ## What it does today
 
@@ -173,152 +411,9 @@ Events (with the other cameras and answers about faces), People and Identities, 
 (sources, the judge switch, the day's budget). An account is created on first start; there
 are no default credentials.
 
-## How it works
-
-```mermaid
-flowchart LR
-    C[Cameras] --> F["Frigate
-record · detect · review items"]
-    C --> K["vidette collect
-wake on motion · continuous"]
-    K --> D[(Clip folder)]
-    F -- "MQTT, HTTP" --> I[Incident]
-    D --> I
-    I --> P["Face check
-opt-in, local"]
-    P --> J{"Judge
-your policy and its levels
-local or cloud VLM, budgeted"}
-    J -- "a level that wakes" --> T[["Telegram alert
-frames · clip · why"]]
-    J -- otherwise --> S["Kept, quiet
-evening digest"]
-    T -- "👍 / 👎 and a reason" --> L[Labelled clips]
-    L --> E["vidette eval
-precision · recall · false alarms/day · cost"]
-    J -. same judge .-> E
-```
-
-- **The recorder does the cheap tiers** (motion, detection, tracking, zones). Vidette
-  records nothing for Frigate's cameras; `vidette collect` exists only for cameras Frigate
-  cannot use.
-- **Vidette owns the expensive, rare tier**: one judgment per incident, against your
-  policy, on a call budget.
-- **The judge that runs at home is the one `vidette eval` scores**: same interface, same
-  incident type, so offline numbers and live behaviour come from the same code path.
-
-## Try it
-
-You need [uv](https://docs.astral.sh/uv/) and a checkout of the `v0.2` branch.
-
-### Without a camera, in five minutes
-
-```bash
-git clone -b v0.2 https://github.com/baadev/vidette && cd vidette/server
-uv sync --locked
-uv run vidette eval ../datasets/synthetic-sample
-```
-
-Precision, recall and false alarms per day for the four baselines on a five-entry
-synthetic set. Its numbers mean nothing; it shows the format.
-
-### Your own camera, without Frigate
-
-Also needed: ffmpeg, an RTSP camera, a vision model behind an OpenAI-compatible API (for
-example `ollama pull qwen2.5vl:7b`), a Telegram bot from
-[@BotFather](https://t.me/BotFather) and Node.js for the web app.
-
-1. **The camera's address**, readable by you only:
-
-   ```bash
-   mkdir -p ~/.config/vidette
-   printf '%s\n' 'rtsp://USER:PASSWORD@192.0.2.10:554/live0' > ~/.config/vidette/rtsp-url
-   chmod 600 ~/.config/vidette/rtsp-url
-   ```
-
-2. **The bot's token and your chat id** ([how to find it](docs/telegram.md#set-up)) in
-   `~/.config/vidette/telegram.env` (`chmod 600`):
-
-   ```
-   VIDETTE_TELEGRAM_BOT_TOKEN=<token from BotFather>
-   VIDETTE_TELEGRAM_ALLOWED_CHATS=<your chat id>
-   ```
-
-3. **The service's config**, `~/.config/vidette/serve.yaml`:
-
-   ```yaml
-   storage:
-     media_dir: ${HOME}/vidette-data/media
-     database: ${HOME}/vidette-data/vidette.db
-
-   clip_folders:
-     - path: ${HOME}/vidette-data/porch      # the folder vidette collect fills
-
-   understanding:
-     vlm:
-       backend: local                         # none | local | cloud
-       local:
-         base_url: http://localhost:11434/v1  # Ollama, llama.cpp, vLLM
-         model: qwen2.5vl:7b
-
-   policies:
-     - name: home
-       description: >-
-         A private house. Wake us for people who try to get in; ignore people
-         walking past, couriers who leave a parcel, cats and headlights.
-       levels:
-         critical:
-           wake: always                       # even for people we know, even in quiet hours
-           scenarios:
-             door_attempt: someone pulls or tries the door handle, a window or the gate
-         elevated:
-           wake: unless_known                 # quiet when the face check knows everyone
-           scenarios:
-             person_at_house: a person who stops at the house and stays, with no errand
-         none:
-           wake: never                        # the vocabulary for the evening digest
-           scenarios:
-             passer_by: walks past without stopping or touching anything
-
-   notifications:
-     telegram:
-       token: ${VIDETTE_TELEGRAM_BOT_TOKEN}
-       allowed_chats: ${VIDETTE_TELEGRAM_ALLOWED_CHATS}
-   ```
-
-   `unless_known` needs [known people](docs/people.md); without them it wakes like
-   `unless_quiet`, and `vidette validate` says so.
-
-4. **Judge and alert** (from `vidette/server`):
-
-   ```bash
-   (cd ../web && npm ci && npm run build)
-   uv run vidette telegram --config ~/.config/vidette/serve.yaml \
-       --env-file ~/.config/vidette/telegram.env check
-   VIDETTE_WEB_DIST="$PWD/../web/dist" uv run vidette serve --host 127.0.0.1 \
-       --config ~/.config/vidette/serve.yaml --env-file ~/.config/vidette/telegram.env
-   ```
-
-   Open http://127.0.0.1:8642 and create the admin account.
-
-5. **Record**, in a second terminal (a battery camera wakes on motion; add `--continuous`
-   for one that streams all the time):
-
-   ```bash
-   uv run vidette collect ~/vidette-data/porch --camera porch --check
-   uv run vidette collect ~/vidette-data/porch --camera porch --early 8s \
-       --prune-oldest --max-size 15GB --serve-config ~/.config/vidette/serve.yaml
-   ```
-
-   Every clip it keeps reaches the judge within seconds; when the verdict's level wakes
-   someone, the alert arrives in Telegram with its buttons. On a Mac, launchd templates
-   for both processes are in [deploy/macos/](deploy/macos/).
-
-### Next to Frigate
-
-[docs/getting-started.md](docs/getting-started.md) and [docs/frigate.md](docs/frigate.md):
-a `frigate:` section instead of `clip_folders:`, and compose builds the image from the
-checkout.
+<div align="center">
+<img src="docs/assets/eval-report.svg" width="820" alt="A drawn terminal with the vidette eval report format on the five-entry synthetic sample set">
+</div>
 
 ## Feature status
 
@@ -343,8 +438,28 @@ everything else: [ROADMAP.md](ROADMAP.md).
 | Dry run of a policy over past events, Frigate and clip folders alike, with calibration | ✅ read-only over the stored verdicts |
 | Calibration from 👍 / 👎, never past the floor of critical scenarios | ✅ tested against fakes; replayed over a test deployment |
 | Pre-filter before the live judge: now / later / skip from a local detector and the clip's motion, never a skip without a detector check | 🚧 replayed over a test deployment's stored events; running live there |
+| Cameras added from the web app: find, log in, test with a live snapshot, name, save; the server runs and supervises the recorder | 🚧 new on the `product-polish` line ([docs](docs/cameras-in-the-app.md)) |
+| Camera health page and first-run setup checklist | 🚧 new on the `product-polish` line |
 | Published accuracy on a labelled set of real clips | 🚧 first numbers on a test deployment (32 reviewed clips, 3 positives) |
 | v0.2.0 release with its own images | 📐 |
+
+## Roadmap
+
+The short version; [ROADMAP.md](ROADMAP.md) is the source of truth and is updated in the
+same change as the code. We promise sequence, not dates.
+
+- **Now, `v0.2`:** the judge, policies with levels, Telegram alerts with feedback,
+  incidents across cameras, the assistant, known people, `vidette eval`. Built and
+  running on a test deployment; mostly 🚧 because little of it is measured yet.
+- **Next:** cameras, health and setup in the web app (the `product-polish` line); a
+  labelled set of real clips large enough for a recall figure; the v0.2.0 release with its
+  own images.
+- **Designed:** a plain-language policy shown back as an inspectable spec; a Home
+  Assistant sensor over MQTT.
+- **Exploring:** more incident sources (Scrypted, Home Assistant camera events), a Home
+  Assistant add-on, contributing the policy layer upstream to Frigate if it fits there.
+- **Out of scope:** a full NVR (live view, timeline, export), which a recorder such as
+  Frigate already does well, and naming people nobody enrolled.
 
 ## The privacy promise
 

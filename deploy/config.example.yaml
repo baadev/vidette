@@ -40,6 +40,19 @@ frigate:
 #     poll_every: 10s
 #     settle: 5s                # unchanged this long before it is read (uploads)
 
+# Cameras added from the web app's Cameras page (docs/cameras-in-the-app.md): Vidette
+# records their motion clips itself and keeps the recorder running. The list lives in the
+# database; this section only sets where the footage goes and how much room it may take.
+# managed_cameras:
+#   dir: /clips/cameras        # default: <storage.media_dir>/cameras; outside any git repo
+#   max_size: 15GB             # per camera; the oldest clips nothing needs make room
+#   min_free: 10GB             # recording stops below this much free disk
+#   ring_size: 1GB             # per camera: the last minutes, to cut clips with pre-roll
+#   early: 8s                  # judge the first seconds while the clip is still recorded
+#   discovery:
+#     enabled: true            # the "Find cameras on my network" button
+#     exclude: []              # addresses or networks never to touch, e.g. [192.0.2.50]
+
 understanding:
   vlm:                     # the VLM judge (docs/vlm.md); one OpenAI-compatible client
     backend: none          # none | local | cloud; the System page can switch it

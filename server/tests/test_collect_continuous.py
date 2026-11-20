@@ -714,16 +714,22 @@ def test_with_a_detection_stream_the_main_one_is_only_copied() -> None:
 async def test_motion_from_a_second_stream_cuts_clips_from_the_main_one(
     tmp_path: Path, street: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    # The fake camera takes one client per server (like a busy base station), so the main
+    # and the sub-stream are two fakes, as a real camera serves both at once.
     camera = FakeRtspCamera(street, credentials=("admin", PASSWORD))
+    sub = FakeRtspCamera(street, credentials=("admin", PASSWORD))
     await camera.reserve_port()
+    await sub.reserve_port()
     await camera.wake(120)
+    await sub.wake(120)
     target = RtspTarget.parse(camera.url("admin", PASSWORD), "test")
-    detect = RtspTarget.parse(camera.url("admin", PASSWORD), "test-sub")
+    detect = RtspTarget.parse(sub.url("admin", PASSWORD), "test-sub")
     dataset = tmp_path / "street"
     collector = ContinuousCollector(target, settings_for(dataset), continuous_for(), detect=detect)
     caplog.set_level(logging.INFO)
     await run_until(collector, asyncio.Event(), lambda: collector.stats.clips >= 1, timeout=40)
     await camera.sleep()
+    await sub.sleep()
     assert collector.stats.clips >= 1, caplog.text
     assert "motion from rtsp://" in caplog.text and PASSWORD not in caplog.text
     assert list((dataset / "ring").glob("*.mkv"))
