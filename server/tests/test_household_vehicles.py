@@ -120,7 +120,7 @@ def recognised(*others: SeenPerson) -> PeopleReport:
     return PeopleReport(
         checked_at=AT, engine="test", threshold=0.4, enrolled=2, frames_checked=4,
         frames_with_readable_faces=1,
-        seen=[SeenPerson(n=1, status="known", person="alice", name="Alice", score=0.6,
+        seen=[SeenPerson(n=1, status="known", person="ada", name="Ada", score=0.6,
                          frames=[0], face_px=90), *others],
     )  # fmt: skip
 
@@ -277,7 +277,7 @@ async def test_a_cloud_judge_hears_descriptions_only_unless_the_household_shares
 async def test_shared_the_vehicle_photos_follow_the_faces_before_the_scene(
     tmp_path: Path,
 ) -> None:
-    household(tmp_path / "people")  # Alice (2 crops) and Bob (1): the faces of ADR-0029
+    household(tmp_path / "people")  # Ada (2 crops) and Bob (1): the faces of ADR-0029
     cfg = config(tmp_path, share=True, people=True)
     stub = StubAnthropic(answer("car_use", 1))
     client = claude_client(stub, claude_endpoint(api_key=KEY, share_identities=True))
@@ -292,7 +292,7 @@ async def test_shared_the_vehicle_photos_follow_the_faces_before_the_scene(
     chosen = await frame_set(case, 2, work_dir=tmp_path / "frames")
     clip = await to_jpegs(chosen.paths, max_side=client.endpoint.max_image_side)
     assert images(params) == [
-        crop("alice-big"), crop("alice-mid"), crop("bob-1"),
+        crop("ada-big"), crop("ada-mid"), crop("bob-1"),
         crop("hatchback-photo"), crop("pickup-photo"), *clip,
     ]  # fmt: skip
     order = [
@@ -300,8 +300,8 @@ async def test_shared_the_vehicle_photos_follow_the_faces_before_the_scene(
     ]
     pictures = order[order.index("<image>") - 1 :]
     assert [p.split("\n")[-1] for p in pictures[::2]] == [
-        "Reference photo 1 of 5: Alice (not in the scene; never count as a person present)",
-        "Reference photo 2 of 5: Alice (not in the scene; never count as a person present)",
+        "Reference photo 1 of 5: Ada (not in the scene; never count as a person present)",
+        "Reference photo 2 of 5: Ada (not in the scene; never count as a person present)",
         "Reference photo 3 of 5: Bob (not in the scene; never count as a person present)",
         "Reference photo 4 of 5: household vehicle 1, white hatchback with a roof box (taken "
         "earlier, not in the scene)",
@@ -392,15 +392,15 @@ def test_anyone_not_recognised_at_our_vehicle_is_the_stranger_scenario(
 
 
 def test_the_household_using_its_own_vehicle_is_the_household_scenario() -> None:
-    alice = recognised()
-    assert household_only(alice, 1)
-    lowered = apply_rule(POLICY, verdict("car_tampering"), alice, shown=True)
+    ada = recognised()
+    assert household_only(ada, 1)
+    lowered = apply_rule(POLICY, verdict("car_tampering"), ada, shown=True)
     assert (lowered.label, lowered.level, lowered.alert) == ("car_use", "none", False)
     assert (lowered.vehicle_rule, lowered.named) == ("household", "car_tampering")
-    kept = apply_rule(POLICY, verdict("car_use"), alice, shown=True)
+    kept = apply_rule(POLICY, verdict("car_use"), ada, shown=True)
     assert (kept.label, kept.vehicle_rule, kept.named) == ("car_use", "household", None)
     # what the policy alerts on besides the car still counts whoever does it
-    hit = apply_rule(POLICY, verdict("car_damage"), alice, shown=True)
+    hit = apply_rule(POLICY, verdict("car_damage"), ada, shown=True)
     assert hit.label == "car_damage" and hit.alert
 
 

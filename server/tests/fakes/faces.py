@@ -2,7 +2,7 @@
 
 A test "photo" is plain text naming the faces in it, one token each:
 
-    b"face:alice/1 face:alice/2 small face:bob/1"
+    b"face:ada/1 face:ada/2 small face:bob/1"
 
 - `face:<identity>/<variant>` is a readable face. Its embedding is a fixed random
   direction for the identity plus noise for the variant, so two variants of one

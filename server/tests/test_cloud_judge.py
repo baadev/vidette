@@ -490,7 +490,7 @@ def known_alice(frames: int) -> PeopleReport:
     return PeopleReport(
         checked_at=datetime(2026, 11, 20, tzinfo=UTC), engine="test", threshold=0.4,
         enrolled=2, frames_checked=frames, frames_with_readable_faces=1,
-        seen=[SeenPerson(n=1, status="known", person="p1", name="Alice", score=0.62,
+        seen=[SeenPerson(n=1, status="known", person="p1", name="Ada", score=0.62,
                          frames=[0], face_px=120)],
     )  # fmt: skip
 
@@ -524,7 +524,7 @@ async def test_a_cloud_judge_never_hears_a_name_and_sees_only_the_clip_frames(
     assert verdict.alert and verdict.label == "door_try"
     params = stub.requests[0]
     told = texts(params)
-    assert "Alice" not in told and "p1" not in told
+    assert "Ada" not in told and "p1" not in told
     assert "1 person the household enrolled as known" in told
     sent = images(params)
     assert len(sent) == 2  # frames_per_call: only the frames the decision needs
@@ -539,7 +539,7 @@ async def test_a_cloud_judge_never_hears_a_name_and_sees_only_the_clip_frames(
         sdk=local_stub.factory,
     )  # fmt: skip
     await VlmJudge(client=local, frames_per_call=2).judge(case, LEVEL_POLICY)
-    assert "Alice" in texts(local_stub.requests[0])
+    assert "Ada" in texts(local_stub.requests[0])
     # the policy (the part every call shares) is what is cached, nothing of the clip
     prefix = params["messages"][0]["content"][0]
     assert prefix["cache_control"] == {"type": "ephemeral"}

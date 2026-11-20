@@ -28,7 +28,7 @@ answered "unsure".
    is: the policy, the clip's facts and one paragraph saying that the photos before the
    scene are the household's own people, not from this camera, never people present and
    never frames; then the photos, each right after a line naming it ("Reference photo 1 of
-   3: Alice (not in the scene; never count as a person present)", the first one under a
+   3: Ada (not in the scene; never count as a person present)", the first one under a
    heading); then "THE SCENE: the camera's N frame(s) of the event", each frame right after
    "Scene frame n of N". The answer's `persons` is asked for "in the scene frames only,
    never the reference photos"; frame numbers are the scene's (1 to N), as before.

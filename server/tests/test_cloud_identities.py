@@ -83,27 +83,27 @@ def household(root: Path) -> PeopleStore:
     store = store_with(
         root,
         {
-            "Alice": [("alice-small", 60, "enrolled"), ("alice-big", 200, "enrolled"),
-                      ("alice-mid", 120, "enrolled"), ("alice-cam", 300, "confirmed")],
+            "Ada": [("ada-small", 60, "enrolled"), ("ada-big", 200, "enrolled"),
+                      ("ada-mid", 120, "enrolled"), ("ada-cam", 300, "confirmed")],
             "Bob": [("bob-1", 90, "enrolled")],
         },
     )  # fmt: skip
     # what must never go: a whole photo, and a folder nobody enrolled
-    store.add_photo("alice", crop("alice-whole-photo"), ".jpg")
+    store.add_photo("ada", crop("ada-whole-photo"), ".jpg")
     (root / "dropped").mkdir(mode=0o700)
     (root / "dropped" / "x.jpg").write_bytes(crop("not-enrolled"))
     return store
 
 
 def report(frames: int) -> PeopleReport:
-    """Alice recognised; a stranger the household gave a name to and marked familiar."""
+    """Ada recognised; a stranger the household gave a name to and marked familiar."""
     familiar = IdentityBrief(id=7, name="Mr Neighbour", status="familiar", at=AT.timestamp(),
                              first_seen=AT.timestamp())  # fmt: skip
     return PeopleReport(
         checked_at=AT, engine="test", threshold=0.4, enrolled=2, frames_checked=frames,
         frames_with_readable_faces=1,
         seen=[
-            SeenPerson(n=1, status="known", person="alice", name="Alice", score=0.62,
+            SeenPerson(n=1, status="known", person="ada", name="Ada", score=0.62,
                        frames=[0], face_px=120),
             SeenPerson(n=2, status="unknown", score=0.1, closest="bob", identity=familiar),
         ],
@@ -141,13 +141,13 @@ def test_only_enrolled_crops_of_enrolled_people_the_sharpest_first(tmp_path: Pat
     store = household(tmp_path / "people")
     picked = pick_references(store, per_person=2)
     assert [(f.name, f.jpeg) for f in picked] == [
-        ("Alice", crop("alice-big")), ("Alice", crop("alice-mid")), ("Bob", crop("bob-1")),
+        ("Ada", crop("ada-big")), ("Ada", crop("ada-mid")), ("Bob", crop("bob-1")),
     ]  # fmt: skip
     sent = b"".join(f.jpeg for f in picked)
-    for never in (b"alice-cam", b"alice-whole-photo", b"not-enrolled", b"alice-small"):
+    for never in (b"ada-cam", b"ada-whole-photo", b"not-enrolled", b"ada-small"):
         assert never not in sent
     assert [f.jpeg for f in pick_references(store, per_person=1)] == [
-        crop("alice-big"), crop("bob-1"),
+        crop("ada-big"), crop("bob-1"),
     ]  # fmt: skip
     assert pick_references(store, per_person=0) == []
     assert len(pick_references(store, per_person=9)) == 3  # never more than 2 each
@@ -172,19 +172,19 @@ def test_an_unreadable_or_missing_folder_shares_no_face(tmp_path: Path) -> None:
 
 
 def test_the_reference_photos_are_set_apart_from_the_scene(tmp_path: Path) -> None:
-    # A judge counted the reference faces as people present ("Alice and two more people"
-    # on a clip with Alice alone, 20.11): they are named as not part of the scene, and
+    # A judge counted the reference faces as people present ("Ada and two more people"
+    # on a clip with Ada alone, 20.11): they are named as not part of the scene, and
     # the frame numbers and the people count are the scene's.
     store = household(tmp_path / "people")
     picked = pick_references(store, per_person=2)
     line = references_text(picked, 4)
-    assert "3 face photo(s) of the household's own people (Alice, Bob)" in line
+    assert "3 face photo(s) of the household's own people (Ada, Bob)" in line
     assert "NOT part of the event: never count them as people present" in line
     assert "about these only (1 to 4)" in line
     assert reference_captions(picked) == [
         "REFERENCE PHOTOS of household members, NOT part of the scene.\nReference photo 1 "
-        "of 3: Alice (not in the scene; never count as a person present)",
-        "Reference photo 2 of 3: Alice (not in the scene; never count as a person present)",
+        "of 3: Ada (not in the scene; never count as a person present)",
+        "Reference photo 2 of 3: Ada (not in the scene; never count as a person present)",
         "Reference photo 3 of 3: Bob (not in the scene; never count as a person present)",
     ]
     assert scene_captions(2) == [
@@ -208,8 +208,8 @@ async def test_opted_in_the_cloud_judge_gets_names_and_enrolled_crops_only(
     case = door_case()
     verdict = await judge.judge(case, LEVEL_POLICY)
     told = texts(stub.requests[0])
-    assert "recognized Alice (0.62)" in told
-    assert "3 face photo(s) of the household's own people (Alice, Bob)" in told
+    assert "recognized Ada (0.62)" in told
+    assert "3 face photo(s) of the household's own people (Ada, Bob)" in told
     assert "persons (different people in the scene frames only, never the reference" in told
     assert "Mr Neighbour" not in told  # a name given to an anonymous identity never goes
     assert "familiar" in told  # the fact stays, without the name
@@ -218,15 +218,15 @@ async def test_opted_in_the_cloud_judge_gets_names_and_enrolled_crops_only(
     clip = await to_jpegs(chosen.paths, max_side=client.endpoint.max_image_side)
     # the references first, apart from the scene; every picture has its label right
     # before it, so no photo of the household can pass for a person in the scene
-    assert sent == [crop("alice-big"), crop("alice-mid"), crop("bob-1"), *clip]
+    assert sent == [crop("ada-big"), crop("ada-mid"), crop("bob-1"), *clip]
     order = [
         b["text"] if b["type"] == "text" else "<image>"
         for b in stub.requests[0]["messages"][0]["content"]
     ]
     pictures = order[order.index("<image>") - 1 :]
     assert [p.split("\n")[-1] for p in pictures[::2]] == [
-        "Reference photo 1 of 3: Alice (not in the scene; never count as a person present)",
-        "Reference photo 2 of 3: Alice (not in the scene; never count as a person present)",
+        "Reference photo 1 of 3: Ada (not in the scene; never count as a person present)",
+        "Reference photo 2 of 3: Ada (not in the scene; never count as a person present)",
         "Reference photo 3 of 3: Bob (not in the scene; never count as a person present)",
         "Scene frame 1 of 2", "Scene frame 2 of 2",
     ]  # fmt: skip
@@ -241,7 +241,7 @@ async def test_opted_in_the_cloud_judge_gets_names_and_enrolled_crops_only(
     )  # fmt: skip
     judge = vlm_judge(config, VlmBackend.cloud, claude_client(only_reference))
     assert (await judge.judge(case, LEVEL_POLICY)).abstained
-    for record in (tmp_path / "people" / "alice").glob("faces.json"):
+    for record in (tmp_path / "people" / "ada").glob("faces.json"):
         embeddings = [line for line in record.read_text().splitlines() if "embedding" in line]
         assert embeddings and not any(e.split('"')[3] in told for e in embeddings)
 
@@ -254,7 +254,7 @@ async def test_off_by_default_and_never_for_a_local_model(tmp_path: Path) -> Non
     assert vlm_judge(off, VlmBackend.cloud, client).identities is None
     await vlm_judge(off, VlmBackend.cloud, client).judge(door_case(), LEVEL_POLICY)
     told = texts(stub.requests[0])
-    assert "Alice" not in told and "Bob" not in told and "reference" not in told
+    assert "Ada" not in told and "Bob" not in told and "reference" not in told
     assert len(images(stub.requests[0])) == 2
     # the opt-in is the cloud judge's: a local model is built and told as before
     on = shared_config(tmp_path / "people")
@@ -276,7 +276,7 @@ async def test_names_without_faces_when_reference_faces_is_zero(tmp_path: Path) 
     judge = vlm_judge(config, VlmBackend.cloud, claude_client(stub))
     await judge.judge(door_case(), LEVEL_POLICY)
     told = texts(stub.requests[0])
-    assert "recognized Alice" in told and "reference face" not in told
+    assert "recognized Ada" in told and "reference face" not in told
     assert len(images(stub.requests[0])) == 2
 
 
@@ -306,14 +306,14 @@ def test_one_recognised_household_member_alone_wakes_nobody() -> None:
     from vidette.core.config import Wake
     from vidette.telegram.routing import decide
 
-    alice = {"seen": [{"n": 1, "status": "known", "person": "alice", "name": "Alice"}]}
-    assert decide(Wake.unless_known, alice, 1, quiet=False) == "digest"
-    assert decide(Wake.unless_known, alice, 3, quiet=False) == "alert"
+    ada = {"seen": [{"n": 1, "status": "known", "person": "ada", "name": "Ada"}]}
+    assert decide(Wake.unless_known, ada, 1, quiet=False) == "digest"
+    assert decide(Wake.unless_known, ada, 3, quiet=False) == "alert"
     # a face too small to tell still wakes (ADR-0012: an uncertain match never silences)
-    unclear = {"seen": [*alice["seen"], {"n": 2, "status": "unclear"}]}
+    unclear = {"seen": [*ada["seen"], {"n": 2, "status": "unclear"}]}
     assert decide(Wake.unless_known, unclear, 1, quiet=False) == "alert"
     # and what the policy alerts on wakes whoever does it
-    assert decide(Wake.always, alice, 1, quiet=False) == "alert"
+    assert decide(Wake.always, ada, 1, quiet=False) == "alert"
 
 
 async def test_the_scene_count_is_the_judges_count_with_references_shown(tmp_path: Path) -> None:
@@ -321,7 +321,7 @@ async def test_the_scene_count_is_the_judges_count_with_references_shown(tmp_pat
     # sent, "persons": 1 stays 1 and a household member alone is not an alert.
     household(tmp_path / "people")
     config = shared_config(tmp_path / "people")
-    answer = {"scenario": "door_try", "description": "Alice walks to the door.", "persons": 1,
+    answer = {"scenario": "door_try", "description": "Ada walks to the door.", "persons": 1,
               "first_person_frame": 1, "subject_frames": [1], "confidence": 0.9}  # fmt: skip
     stub = StubAnthropic(lambda _p: message(answer))
     judge = vlm_judge(config, VlmBackend.cloud, claude_client(stub))

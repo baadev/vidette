@@ -137,7 +137,7 @@ def references_text(faces: list[ReferenceFace], frames: int, *, then: str = "") 
     """What the judge is told about the reference photos. They come before the scene,
     each labelled with its name (`reference_captions`), and the scene's frames after
     them, each labelled too: a judge once counted the reference faces as people present
-    ("Alice and two more people" on a clip with Alice alone), so the photos are set apart
+    ("Ada and two more people" on a clip with Ada alone), so the photos are set apart
     in the text and next to each picture. `then`: what comes between the faces and the
     scene (the household's vehicles' photos, ADR-0032)."""
     names = ", ".join(dict.fromkeys(face.name for face in faces))

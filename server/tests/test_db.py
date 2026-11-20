@@ -42,7 +42,7 @@ async def test_migrations_are_idempotent(tmp_path: Path) -> None:
     first = Database(path)
     await first.connect()
     await first.connect()  # connect() on a live instance is a no-op
-    user_id = await first.create_user("alice", "hash-a")
+    user_id = await first.create_user("ada", "hash-a")
     await first.close()
 
     # A fresh process opening the same file must not re-run migrations or lose data.
@@ -50,7 +50,7 @@ async def test_migrations_are_idempotent(tmp_path: Path) -> None:
     await second.connect()
     try:
         user = await second.get_user(user_id)
-        assert user is not None and user.username == "alice"
+        assert user is not None and user.username == "ada"
         assert await second.count_users() == 1
     finally:
         await second.close()
@@ -84,14 +84,14 @@ async def test_use_before_connect_is_a_clear_error(tmp_path: Path) -> None:
 
 async def test_create_user_and_lookup(db: Database) -> None:
     assert await db.count_users() == 0
-    user_id = await db.create_user("alice", "argon2$abc", role="viewer")
+    user_id = await db.create_user("ada", "argon2$abc", role="viewer")
     assert await db.count_users() == 1
 
-    by_name = await db.get_user_by_username("alice")
+    by_name = await db.get_user_by_username("ada")
     by_id = await db.get_user(user_id)
     assert by_name == by_id
     assert by_name is not None
-    assert by_name.username == "alice"
+    assert by_name.username == "ada"
     assert by_name.password_hash == "argon2$abc"
     assert by_name.role == "viewer"
     assert by_name.created_at > 0
@@ -101,9 +101,9 @@ async def test_create_user_and_lookup(db: Database) -> None:
 
 
 async def test_create_user_duplicate_username(db: Database) -> None:
-    await db.create_user("alice", "hash-1")
+    await db.create_user("ada", "hash-1")
     with pytest.raises(ValueError, match="username already exists"):
-        await db.create_user("alice", "hash-2")
+        await db.create_user("ada", "hash-2")
     assert await db.count_users() == 1
 
 
@@ -111,7 +111,7 @@ async def test_create_user_duplicate_username(db: Database) -> None:
 
 
 async def test_session_create_get_delete_purge(db: Database) -> None:
-    user_id = await db.create_user("alice", "hash")
+    user_id = await db.create_user("ada", "hash")
     await db.create_session("tok-live", user_id, expires_at=2_000.0)
     await db.create_session("tok-expired", user_id, expires_at=1_000.0)
 
@@ -137,7 +137,7 @@ async def test_session_create_get_delete_purge(db: Database) -> None:
 
 
 async def test_api_token_lifecycle(db: Database) -> None:
-    user_id = await db.create_user("alice", "hash")
+    user_id = await db.create_user("ada", "hash")
     token_id = await db.create_api_token("ha-bridge", "hash-1", "read:events", user_id)
 
     token = await db.get_api_token_by_hash("hash-1")

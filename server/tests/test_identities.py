@@ -244,10 +244,10 @@ def test_an_unknown_person_in_a_clip_gets_an_identity_and_a_known_one_does_not(
     tmp_path: Path, store: IdentityStore
 ) -> None:
     people = PeopleStore(tmp_path / "people")
-    alice = people.create("Alice")
+    ada = people.create("Ada")
     people.add_faces(
-        alice.id,
-        [NewFace(identity_vector("alice", str(i)), f"a{i}".encode(), 100, "t") for i in range(3)],
+        ada.id,
+        [NewFace(identity_vector("ada", str(i)), f"a{i}".encode(), 100, "t") for i in range(3)],
         kind="enrolled",
     )
     calls: list[float] = []
@@ -257,7 +257,7 @@ def test_an_unknown_person_in_a_clip_gets_an_identity_and_a_known_one_does_not(
         return store.assign(faces, at(0), known_score=known, weak=weak).brief
 
     report = build_report(
-        [frame("face:alice/x", "face:dave/1"), frame("face:dave/2")],
+        [frame("face:ada/x", "face:dave/1"), frame("face:dave/2")],
         people.gallery(),
         engine="fake",
         threshold=0.4,
