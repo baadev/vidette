@@ -214,6 +214,8 @@ def test_answers_are_the_same_labels_a_sheet_reply_writes(tmp_path: Path) -> Non
     assert noted.scenario == "other"
     again = answer(root, "a", "cat")  # a second tap changes nothing
     assert again.already and again.scenario == "passer_by"
+    fixed = answer(root, "b", "ok", again=True)  # a correction: the draft was right after all
+    assert (fixed.scenario, fixed.accepted, fixed.already) == ("cat", True, False)
     entries = {e.id: e for e in load_dataset(root).labels.entries}
     assert all(e.status == "reviewed" for e in entries.values())
     assert entries["d"].notes == "a neighbour waters the plants"
@@ -322,7 +324,8 @@ async def test_label_sends_one_small_clip_at_a_time_and_each_answer_is_a_label(
         await settle(b)
         edit = b.fake.last("editMessageCaption")
         assert edit.params["caption"].endswith("\n✓ курьер")
-        assert edit.params["reply_markup"] == {"inline_keyboard": []}
+        assert edit.params["reply_markup"]["inline_keyboard"] == [
+            [{"text": "↩️ исправить", "callback_data": "l:0:e1:fx"}]]  # fmt: skip
         assert b.fake.last("answerCallbackQuery").params["text"] == "Записал: курьер"
         entry = next(e for e in load_dataset(root).labels.entries if e.id == "e1")
         assert (entry.scenario, entry.status) == ("courier_at_door", "reviewed")
@@ -373,6 +376,124 @@ async def test_label_sends_one_small_clip_at_a_time_and_each_answer_is_a_label(
         assert len(b.fake.all("sendVideo")) == 3  # the replaced camera's clip never came
         gone = next(e for e in load_dataset(root).labels.entries if e.id == "gone")
         assert gone.status == "draft"
+    finally:
+        await b.service.api.aclose()
+        await b.db.close()
+
+
+def markup_of(call: Call) -> list[str]:
+    """The callback data of every button an edit left under a message."""
+    markup = call.params["reply_markup"]
+    markup = json.loads(markup) if isinstance(markup, str) else markup
+    return [button["callback_data"] for row in markup["inline_keyboard"] for button in row]
+
+
+def entry_of(root: Path, entry_id: str) -> Any:
+    return next(e for e in load_dataset(root).labels.entries if e.id == entry_id)
+
+
+async def test_an_answer_is_corrected_once_with_the_same_edit_as_label_apply(
+    tmp_path: Path,
+) -> None:
+    b = await bot(tmp_path)
+    root = make_set(b.root, [
+        ("e1", AFTER + timedelta(minutes=2), "passer_by"),
+        ("e2", AFTER + timedelta(minutes=1), None),
+    ], camera="front_door")  # fmt: skip
+    caption = "🏷 1 из 2 · Дверь · 20.11 07:04\nПохоже: прохожие."
+    # The session has moved on to another clip: a correction must leave it there.
+    on_screen = {"sid": "s1", "items": [[0, "e1"], [0, "e2"]], "pos": 1, "thread": None,
+                 "started": 0.0, "msg": 601}  # fmt: skip
+    await b.db.set_meta(f"telegram.review:{OWNER}", json.dumps(on_screen))
+    try:
+        # A mis-tap: «животное». The message keeps "✓ животное" and one button, ↩️.
+        await b.service.handle_update(press(500, "l:0:e1:an", caption, update=50))
+        await settle(b)
+        closed = b.fake.last("editMessageCaption")
+        assert closed.params["caption"].endswith("\n✓ животное")
+        assert markup_of(closed) == ["l:0:e1:fx"]
+        assert closed.params["reply_markup"]["inline_keyboard"][0][0]["text"] == "↩️ исправить"
+        twin = tmp_path / "twin"  # the same set, to be corrected by `label apply`
+        shutil.copytree(root, twin)
+
+        # A stray answer without ↩️ still changes nothing.
+        answered = caption + "\n✓ животное"
+        await b.service.handle_update(press(500, "l:0:e1:hh", answered, update=51))
+        assert b.fake.last("answerCallbackQuery").params["text"] == "Уже отмечено: животное"
+        assert entry_of(root, "e1").scenario == "animal"
+
+        # ↩️: the six buttons for the same clip come back.
+        await b.service.handle_update(press(500, "l:0:e1:fx", answered, update=52))
+        assert markup_of(b.fake.last("editMessageReplyMarkup")) == [
+            f"l:0:e1:{c}" for c in ("ok", "al", "cu", "hh", "an", "ot")]  # fmt: skip
+        assert b.fake.last("answerCallbackQuery").params["text"] == "Выберите верный ответ"
+
+        # «свои»: the label is overwritten, "✓ свои" replaces "✓ животное", ↩️ stays.
+        await b.service.handle_update(press(500, "l:0:e1:hh", answered, update=53))
+        await settle(b)
+        assert b.fake.last("answerCallbackQuery").params["text"] == "Исправил: свои"
+        fixed = b.fake.last("editMessageCaption")
+        assert fixed.params["caption"] == caption + "\n✓ свои"
+        assert markup_of(fixed) == ["l:0:e1:fx"]
+        assert main(["label", "apply", str(twin), "1 свои"]) == 0
+        assert entry_of(root, "e1") == entry_of(twin, "e1")  # the same edit as label apply
+        assert (entry_of(root, "e1").scenario, entry_of(root, "e1").status) == (
+            "household_member", "reviewed")  # fmt: skip
+
+        # A double tap on the correction's buttons applies nothing more.
+        await b.service.handle_update(press(500, "l:0:e1:cu", answered, update=54))
+        await settle(b)
+        assert b.fake.last("answerCallbackQuery").params["text"] == "Уже отмечено: свои"
+        assert entry_of(root, "e1").scenario == "household_member"
+        # No next clip, no "done": the session is where it was.
+        assert b.fake.all("sendVideo") == [] and b.fake.all("sendMessage") == []
+        assert await session(b) == on_screen
+
+        # «другое» while correcting: the typed words are the answer, once.
+        await b.service.handle_update(press(500, "l:0:e1:fx", answered, update=55))
+        await b.service.handle_update(press(500, "l:0:e1:ot", answered, update=56))
+        prompt = b.fake.last("sendMessage")
+        assert prompt.params["reply_markup"]["force_reply"] is True
+        await b.service.handle_update({"update_id": 57, "message": {
+            "message_id": 77, "date": 0, "chat": {"id": OWNER}, "text": "кот на заборе",
+            "reply_to_message": {"message_id": b.fake.next_id},
+        }})  # fmt: skip
+        await settle(b)
+        assert (entry_of(root, "e1").scenario, entry_of(root, "e1").notes) == (
+            "cat", "кот на заборе")  # fmt: skip
+        assert b.fake.last("editMessageCaption").params["caption"].endswith("\n✓ кот")
+        assert await session(b) == on_screen
+
+        # The window: 48 h after the last answer, ↩️ only takes its button away.
+        b.clock[0] += 48 * 3600 + 60
+        await b.service.handle_update(press(500, "l:0:e1:fx", answered, update=58))
+        assert b.fake.last("answerCallbackQuery").params["text"].startswith(
+            "Ответу больше 48 ч"
+        )
+        assert markup_of(b.fake.last("editMessageReplyMarkup")) == []
+        assert entry_of(root, "e1").scenario == "cat"
+    finally:
+        await b.service.api.aclose()
+        await b.db.close()
+
+
+async def test_a_correction_left_open_closes_with_the_window(tmp_path: Path) -> None:
+    b = await bot(tmp_path)
+    root = make_set(b.root, [("e1", AFTER, "passer_by")], camera="front_door")
+    caption = "🏷 1 из 1 · Дверь\nПохоже: прохожие."
+    try:
+        await b.service.handle_update(press(500, "l:0:e1:ok", caption, update=60))
+        await settle(b)
+        assert entry_of(root, "e1").scenario == "passer_by"
+        b.clock[0] += 47 * 3600
+        await b.service.handle_update(press(500, "l:0:e1:fx", caption, update=61))
+        stored = json.loads(await b.db.get_meta(f"telegram.review_answers:{OWNER}") or "{}")
+        assert stored["500"]["fix"] is True and stored["500"]["e"] == "e1"  # survives a restart
+        b.clock[0] += 2 * 3600  # the six buttons were left there past the window
+        await b.service.handle_update(press(500, "l:0:e1:an", caption, update=62))
+        assert b.fake.last("answerCallbackQuery").params["text"] == "Уже отмечено: прохожие"
+        assert markup_of(b.fake.last("editMessageCaption")) == []  # no ↩️ any more
+        assert entry_of(root, "e1").scenario == "passer_by"
     finally:
         await b.service.api.aclose()
         await b.db.close()

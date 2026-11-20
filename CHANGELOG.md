@@ -22,6 +22,13 @@ released; no images published from it; the last release is v0.1.3.
   telegram label` starts one from the command line. Optional daily offer
   (`notifications.telegram.review.offer`, `offer_at` limited to 09:00 to 22:00). Settings
   under `notifications.telegram.review`.
+- **Correcting an answer in the bot** ([docs/label.md](docs/label.md#correcting-an-answer)):
+  an answered review clip keeps "✓ courier" and one button, "↩️ correct", which brings
+  back the six answer buttons for that clip. The next tap overwrites the label with the
+  same edit as `vidette label apply DIR "N word"`, once (a double tap writes nothing more),
+  without sending the next clip or moving the session. It works for 48 hours after the
+  message's last answer; the open corrections are kept in the database, so a restart keeps
+  them.
 - **The camera behind each clip** ([docs/label.md](docs/label.md#cameras-what-recorded-each-clip)):
   `devices:` in a dataset's `labels.yaml` declares per camera which hardware recorded it
   and since when (`vendor`, `model`, `quality`, `since`, `until`, `replaced`); every entry

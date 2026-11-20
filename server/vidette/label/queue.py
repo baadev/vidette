@@ -6,7 +6,8 @@ filtered by the device that recorded it (`vidette.eval.devices`): by default cli
 replaced cameras are not offered, they stay in the set as they are.
 
 An answer goes through the same code as a reply to a contact sheet (`apply_reply`, "N
-ok", "N courier", "N ?"), so `vidette eval` reads it exactly as it read sheet replies.
+ok", "N courier", "N ?"), so `vidette eval` reads it exactly as it read sheet replies; a
+correction of an answer (`again`) is the same edit as `vidette label apply`.
 Writes take the same lock as the Telegram alert buttons (`feedback.py`): one
 `labels.yaml` edit at a time in this process.
 """
@@ -136,11 +137,14 @@ def answer(
     *,
     scenarios: Mapping[str, str] | None = None,
     note: str | None = None,
+    again: bool = False,
 ) -> Answered:
     """Review one entry: `word` is "ok" (the draft is right), "?" (cannot tell) or a
     scenario. `scenarios` (id → meaning) are added to the vocabulary first when missing,
     with `other`, as the alert buttons do. An entry answered meanwhile is left as it is
-    (`already`). Blocking; run it in a thread. Raises FeedbackError."""
+    (`already`), unless `again`: a correction, which overwrites the answer exactly as
+    `vidette label apply DIR "N word"` would. Blocking; run it in a thread. Raises
+    FeedbackError."""
     with feedback.LOCK:
         try:
             if scenarios:
@@ -149,7 +153,7 @@ def answer(
             entry = next((e for e in dataset.labels.entries if e.id == entry_id), None)
             if entry is None or entry.number is None:
                 raise feedback.FeedbackError(f"{entry_id} is not in {root / LABELS_FILE}")
-            if not pending(entry):
+            if not pending(entry) and not again:
                 return Answered(entry.scenario, accepted=False, already=True)
             applied = apply_reply(
                 root, f"{entry.number} {word}", store=None, engine=lambda: None

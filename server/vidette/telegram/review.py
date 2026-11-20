@@ -13,8 +13,11 @@
             other     "what is it?": a few words, read as a scenario name or kept as the
                       note of `other`
         the answer is a reviewed label (the same `apply_reply` as a contact sheet's
-        reply); the message is edited to "✓ courier" without buttons, so a second tap
-        changes nothing; then the next clip comes
+        reply); the message is edited to "✓ courier" with one button left, ↩️ correct,
+        so a second tap on an answer changes nothing; then the next clip comes
+            ↩️ correct  for 48 h after the message's last answer (FIX_WINDOW_S): the six
+                        buttons again; the next tap overwrites the label once, as
+                        `vidette label apply DIR "N word"` would; no next clip is sent
 
     once a day at `review.offer_at` (09:00 to 22:00 local): "N waiting, look at K?" when
     drafts are waiting, never at night, at most once a day per chat
@@ -22,6 +25,8 @@
 The session (which clips, which one is on screen) is kept in the database, so a restart
 or `vidette telegram label` (a session started from the command line) continues it; the
 buttons say which dataset and entry they are about, so they work on any old message too.
+The answers open to correction (which message, which entry, when, whether ↩️ was tapped)
+are kept there as well, one small record per chat that drops what is past the window.
 Failures are logged and said in a toast, never raised into the bot's update loop.
 """
 
@@ -59,6 +64,9 @@ OFFER_KEY = "telegram.review_offer_day:{chat}"
 OFFER_CHECK_S = 60.0
 OFFER_WINDOW_MIN = 120  # an offer missed at `offer_at` still goes this long after it
 PREFIX = "l"  # l:<folder>:<entry>:<code>[:<n>]
+FIX = "fx"  # l:<folder>:<entry>:fx: "↩️ correct" under an answered clip
+FIX_WINDOW_S = 48 * 3600  # an answer given in the bot can be corrected there this long
+ANSWERS_KEY = "telegram.review_answers:{chat}"  # message → the answer given on it
 GO = "lg"  # lg:<count>: the daily offer's button
 CLIP_SOURCE = "clip-folder"  # events of clip folders: source_ref is the clip's path
 LINE_MAX = 170  # the model's line under the guess, at most this many characters
@@ -406,9 +414,14 @@ class LabelReview:
                 await self._close(chat, message_id, caption, None)
                 return t("review.gone"), False
             scenario, waiting = state
-            if not waiting:  # a second tap, or answered elsewhere: say what it is
+            given = None if waiting else await self._given(chat, message_id, folder, entry_id)
+            if code == FIX:
+                return await self._reopen(chat, message_id, folder, item, waiting, given), False
+            correcting = given is not None and given.get("fix") is True
+            if not waiting and not correcting:  # a second tap, or answered elsewhere
                 what = self.title(scenario, item.camera)
-                await self._close(chat, message_id, caption, what)
+                fix = None if given is None else (folder, entry_id)
+                await self._close(chat, message_id, caption, what, fix=fix)
                 return t("review.already", what=what), False
             if code == "ot":
                 await self._ask(chat, message, folder, entry_id, caption)
@@ -421,7 +434,9 @@ class LabelReview:
             word = await self._word(chat, message_id, folder, item, code, parts)
             if word is None or word.startswith("!"):
                 return (None if word is None else word[1:]), False
-            return await self._record(chat, message_id, caption, item, word, note=None)
+            return await self._record(
+                chat, message_id, caption, folder, item, word, note=None, again=correcting
+            )
 
     async def _word(
         self,
@@ -472,16 +487,19 @@ class LabelReview:
         chat: int,
         message_id: int,
         caption: str,
+        folder: int,
         item: QueueItem,
         word: str,
         *,
         note: str | None,
+        again: bool = False,
     ) -> tuple[str, bool]:
-        """Write the answer and close the clip's message; (toast, answered now)."""
+        """Write the answer (`again`: a correction of the one given on this message) and
+        close the clip's message; (toast, whether the next clip is due: a first answer)."""
         try:
             answered = await asyncio.to_thread(
                 review_queue.answer, item.root, item.entry_id, word,
-                scenarios=self._scenarios(item.camera), note=note,
+                scenarios=self._scenarios(item.camera), note=note, again=again,
             )  # fmt: skip
         except FeedbackError as exc:
             logger.warning("review answer for %s not written: %s", item.entry_id, exc)
@@ -489,18 +507,108 @@ class LabelReview:
         what = self.title(answered.scenario, item.camera)
         if note and answered.scenario in (OTHER_SCENARIO, UNLABELLED):
             what = f"{what}: {note}"
-        await self._close(chat, message_id, caption, what)
+        if not answered.already:  # the window to correct it starts now; ↩️ is closed again
+            await self._remember(chat, message_id, folder, item.entry_id)
+        given = await self._given(chat, message_id, folder, item.entry_id)
+        await self._close(
+            chat, message_id, caption, what, fix=None if given is None else (folder, item.entry_id)
+        )
+        if again:
+            return t("review.fixed", what=what), False
         return t("review.saved", what=what), not answered.already
 
-    async def _close(self, chat: int, message_id: int, caption: str, what: str | None) -> None:
-        """The clip's message without buttons, "✓ what" under the caption."""
+    async def _close(
+        self,
+        chat: int,
+        message_id: int,
+        caption: str,
+        what: str | None,
+        *,
+        fix: tuple[int, str] | None = None,
+    ) -> None:
+        """The clip's message with "✓ what" under the caption and no answer buttons; one
+        button, ↩️ correct, while the answer may still be corrected (`fix`: folder, entry)."""
         lines = [line for line in caption.split("\n") if not line.startswith("✓ ")]
         if what is not None:
             lines.append(escape(t("review.answered", what=what), quote=False))
+        markup = None
+        if fix is not None:
+            data = f"{PREFIX}:{fix[0]}:{fix[1]}:{FIX}"
+            markup = {"inline_keyboard": [[{"text": t("review.kb.fix"), "callback_data": data}]]}
         try:
-            await self.api.edit_message_caption(chat, message_id, "\n".join(lines).strip())
+            await self.api.edit_message_caption(
+                chat, message_id, "\n".join(lines).strip(), reply_markup=markup
+            )
         except TelegramError as exc:
             logger.info("review message %s not edited: %s", message_id, exc)
+
+    # --- correcting an answer -----------------------------------------------------------
+
+    async def _answers(self, chat: int) -> dict[str, dict[str, Any]]:
+        """The chat's answers that may still be corrected: message id → {"f": folder, "e":
+        entry, "at": when it was answered, "fix": ↩️ was tapped, the buttons are back}.
+        Answers older than FIX_WINDOW_S drop out here."""
+        raw = await self.db.get_meta(ANSWERS_KEY.format(chat=chat))
+        try:
+            data = json.loads(raw) if raw else {}
+        except ValueError:
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        now = self._clock()
+        return {
+            key: value
+            for key, value in data.items()
+            if isinstance(value, dict)
+            and isinstance(value.get("at"), int | float)
+            and now - value["at"] <= FIX_WINDOW_S
+        }
+
+    async def _given(
+        self, chat: int, message_id: int, folder: int, entry_id: str
+    ) -> dict[str, Any] | None:
+        """The answer given on this message, while it may still be corrected."""
+        found = (await self._answers(chat)).get(str(message_id))
+        if found is None or found.get("f") != folder or found.get("e") != entry_id:
+            return None
+        return found
+
+    async def _remember(
+        self,
+        chat: int,
+        message_id: int,
+        folder: int,
+        entry_id: str,
+        *,
+        at: float | None = None,
+        fix: bool = False,
+    ) -> None:
+        answers = await self._answers(chat)
+        answers[str(message_id)] = {
+            "f": folder, "e": entry_id, "at": self._clock() if at is None else at, "fix": fix,
+        }  # fmt: skip
+        await self.db.set_meta(ANSWERS_KEY.format(chat=chat), json.dumps(answers))
+
+    async def _reopen(
+        self,
+        chat: int,
+        message_id: int,
+        folder: int,
+        item: QueueItem,
+        waiting: bool,
+        given: Mapping[str, Any] | None,
+    ) -> str | None:
+        """↩️ correct: the six buttons again, while the answer may be corrected; the next
+        tap is a correction (once: it closes the message again)."""
+        if not waiting:
+            if given is None:  # past the window, or answered before ↩️ existed
+                await self.api.edit_message_reply_markup(chat, message_id, None)
+                return t("review.fix_late", hours=FIX_WINDOW_S // 3600)
+            await self._remember(
+                chat, message_id, folder, item.entry_id, at=float(given["at"]), fix=True
+            )
+        await self.api.edit_message_reply_markup(chat, message_id, self.keyboard(folder, item))
+        return None if waiting else t("review.fix_pick")
 
     async def _ask(
         self, chat: int, message: Mapping[str, Any], folder: int, entry_id: str, caption: str
@@ -536,6 +644,11 @@ class LabelReview:
             item = await asyncio.to_thread(review_queue.find, roots[folder], entry_id)
             if item is None:
                 return True
+            state = await asyncio.to_thread(review_queue.state, item.root, entry_id)
+            given = None
+            if state is not None and not state[1]:
+                given = await self._given(chat, clip_id, folder, entry_id)
+            again = given is not None and given.get("fix") is True
             try:
                 labels = (await asyncio.to_thread(load_dataset, item.root)).labels
             except DatasetError as exc:
@@ -544,7 +657,9 @@ class LabelReview:
             word, note = review_queue.text_answer(text, labels, self.titles(item.camera))
             if word == OK and item.proposal is None:
                 word = DONT_KNOW
-            _toast, moved = await self._record(chat, clip_id, caption, item, word, note=note)
+            _toast, moved = await self._record(
+                chat, clip_id, caption, folder, item, word, note=note, again=again
+            )
         if moved:
             await self._later(self._next(chat, clip_id), "review: next clip")
         return True

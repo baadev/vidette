@@ -62,10 +62,47 @@ the clips where two judges disagreed to the same queue ([deep.md](deep.md)).
 
 An answer goes through the same code as a contact sheet's reply, into the same
 `labels.yaml`, so `vidette eval` reads it the same way. The message is edited to
-"✓ courier" and loses its buttons (a second tap changes nothing), and the next clip
-comes. Buttons on an older message still work. When the session ends the bot says how
+"✓ courier" and loses its answer buttons (a second tap changes nothing), and the next
+clip comes. Buttons on an older message still work. When the session ends the bot says how
 many still wait; `/label` again starts the next batch, or continues one that was
 interrupted (a restart of the service included).
+
+### Correcting an answer
+
+A tap on the wrong button is fixed under the same message. An answered clip keeps one
+button, "↩️ correct" ("↩️ исправить"):
+
+```text
+🏷 3 из 10 · Двор · 15.01 10:05 · слабая камера
+Похоже: курьер у двери. Человек подходит к двери и оставляет пакет.
+✓ животное
+[ ↩️ исправить ]
+```
+
+It brings back the six buttons for that clip. The next answer overwrites the label with
+the same edit as `vidette label apply DIR "N word"`: the result is the entry you would
+get from a corrected reply, status `reviewed`, the model's draft kept. The message then
+reads "✓ свои" with "↩️ correct" under it again. "Other" asks for a few words, as it does
+for a first answer; a note it writes replaces the entry's `notes`, and other answers
+leave `notes` as they are, as `label apply` does.
+
+- **Once per tap.** "↩️ correct" opens one correction; the first answer closes it, so a
+  double tap, or a tap on a stale button, says "already marked" and writes nothing.
+- **No new clip.** The session has moved on; a correction does not send the next clip or
+  change which one is on screen.
+- **48 hours.** "↩️ correct" works for 48 hours after the last answer given on that message
+  (a correction restarts the 48 hours). After that a tap only removes the button and says
+  to use `vidette label apply`; six buttons left open past the window answer "already
+  marked" and close. There is no record of when a label was used by `vidette eval` or for
+  training to stop at instead: `eval` reads `labels.yaml` afresh on every run, so a later
+  correction is simply measured from then on. The window is a fixed 48 hours, not a
+  setting.
+- **What counts.** Only answers given in the bot have the button; a clip answered on a
+  contact sheet or with `label apply` is corrected the same way, by `label apply`.
+
+The answers open to correction (message, entry, time, whether "↩️ correct" was tapped)
+are kept in the database next to the session, one small record per chat that sheds
+answers older than 48 hours, so a restart keeps them.
 
 The video is the part of the recording around what the judge saw (from `clip_pad`
 before the person is first seen to `clip_pad` after, as under an alert,
