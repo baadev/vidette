@@ -65,6 +65,9 @@ class DetectedFace:
     frontal: float = 0.0  # eye distance / face width (about 0.45 for a face looking ahead)
     quality: float = 0.0  # SFace's raw feature norm
     sharpness: float = 0.0  # variance of the Laplacian of the aligned crop, grey levels²
+    # the image the face was found in, as given: (width, height) in pixels; (0, 0) when
+    # unknown. With the box it says where in the frame the face is (people.tracks).
+    frame: tuple[int, int] = (0, 0)
 
 
 SHARP_REF = 150.0  # a crop this sharp or sharper counts as fully sharp in `moment_score`
@@ -172,6 +175,7 @@ class OpenCvFaceEngine:
     def faces(self, image: bytes, *, max_side: int | None = None) -> list[DetectedFace]:
         cv2 = self._cv2
         img = self._decode(image)
+        given = (int(img.shape[1]), int(img.shape[0]))
         scale = 1.0
         if max_side is not None and max(img.shape[:2]) > max_side:
             scale = max_side / max(img.shape[:2])
@@ -224,6 +228,7 @@ class OpenCvFaceEngine:
                         frontal=round(frontal, 3),
                         quality=round(quality, 2),
                         sharpness=round(sharpness, 1),
+                        frame=given,
                     )
                 )
         return out

@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from vidette.ffmpeg import sample_frames
+from vidette.ffmpeg import probe, sample_frames
 from vidette.triage.detector import ObjectDetector
 
 Box = tuple[float, float, float, float]
@@ -127,10 +127,13 @@ async def person_track(
         if not paths:
             return []
         found = await asyncio.to_thread(_detect, detector, paths)
+        duration = (await probe(video)).duration_s
     finally:
         with contextlib.suppress(OSError):
             shutil.rmtree(temp)
-    step = every_s
+    # sample_frames takes fewer frames a second from a clip longer than max_frames frames
+    # allow; the times must say so, or a long clip's people land early
+    step = max(every_s, duration / max_frames) if duration > 0 else every_s
     return [
         Sighting(round(index * step, 2), s.score, s.box)
         for index, frame in enumerate(found)

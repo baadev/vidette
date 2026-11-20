@@ -10,6 +10,7 @@
     vidette people remove Sam
     vidette people identities list               # anonymous identities (track_unknown)
     vidette people identities backfill           # the clip folders' old clips, oldest first
+    vidette people identities tidy --since 2026-11-20  # ones today's rules would not start
     vidette people merge                         # what the merge pass would join (ADR-0018)
     vidette people merge --apply                 # do it (a backup first, every merge audited)
     vidette people merge --undo RUN | --unmerge ID | --log
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import sys
 from pathlib import Path
@@ -171,6 +173,19 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--verbose", action="store_true", help="every unknown face: why it joined, or not"
     )
     id_actions.add_parser("expire", help="apply retention now (unnamed, unflagged identities)")
+    tidy = id_actions.add_parser(
+        "tidy",
+        help="remove identities today's rules would not have started (dry run by default)",
+        description="ADR-0034: a face too small or blurred to be recognised again never "
+        "starts an identity. Identities made before that rule from such faces only (every "
+        "face weak, or smaller than people.identities.start_min_face_px) are listed, and "
+        "with --apply removed after a backup, like retention would remove them later. "
+        "Anything a person decided is kept: a name, a mark, a promotion, a sighting added "
+        "by hand or kept apart, a face answered on an event card or in Telegram.",
+    )
+    tidy.add_argument("--since", default=None, help="made on or after this time, ISO 8601")
+    tidy.add_argument("--camera", default=None, help="every sighting on this camera")
+    tidy.add_argument("--apply", action="store_true", help="remove them (after a backup)")
     forget = id_actions.add_parser("delete", help="delete an identity with all its faces")
     forget.add_argument("identity", type=int)
     forget.add_argument("--yes", action="store_true", help="do not ask")
@@ -567,6 +582,8 @@ def _identities(config: PeopleConfig, args: argparse.Namespace) -> int:
         gone = store.expire()
         print(f"{gone} identit{'y' if gone == 1 else 'ies'} past retention deleted")
         return 0
+    if command == "tidy":
+        return _tidy(store, args)
     if command == "delete":
         row = store.require(args.identity)
         if not args.yes:
@@ -581,6 +598,70 @@ def _identities(config: PeopleConfig, args: argparse.Namespace) -> int:
         print(f"deleted #{row.id} and everything stored for it")
         return 0
     return 2
+
+
+def _decided_identities(args: argparse.Namespace) -> set[int]:
+    """Identities a person answered about on a face (an event card, Telegram, a clip's
+    report): the face reports keep the answer, the identity store does not."""
+    from vidette.clipfolder import find_clips
+    from vidette.db import read_events
+
+    full, _source = cli_config(args.config)
+    reports: list[object] = []
+    if full.storage.database.exists():
+        reports += [(row.intent or {}).get("people") for row in read_events(full.storage.database)]
+    for folder in full.clip_folders:
+        for clip in find_clips(folder.path):
+            with contextlib.suppress(OSError, ValueError):
+                reports.append(json.loads(clip.with_suffix(".json").read_text()).get("people"))
+    decided: set[int] = set()
+    for report in reports:
+        if not isinstance(report, dict):
+            continue
+        for seen in report.get("seen") or []:
+            identity = seen.get("identity") if isinstance(seen, dict) else None
+            number = identity.get("id") if isinstance(identity, dict) else None
+            if seen.get("confirmed") and isinstance(number, int):
+                decided.add(number)
+    return decided
+
+
+def _tidy(store: IdentityStore, args: argparse.Namespace) -> int:
+    from collections import Counter
+    from datetime import datetime
+
+    since = None if args.since is None else datetime.fromisoformat(args.since).timestamp()
+    found = store.unstartable(since=since, camera=args.camera)
+    decided = _decided_identities(args)
+    kept = [r.id for r in found if r.id in decided]
+    rows = [r for r in found if r.id not in decided]
+    chosen = [r.id for r in rows]
+    before = store.stats()
+    cameras = Counter(camera for r in rows for camera in r.cameras[:1])
+    weak = sum(1 for r in rows if r.weak)
+    print(
+        f"identities: {before['identities']}; today's rules would not have started "
+        f"{len(chosen)} of them ({weak} with no face clear enough to compare, "
+        f"{len(chosen) - weak} with readable faces under "
+        f"{store.settings.start_min_face_px}px), by camera: "
+        + (", ".join(f"{c} {n}" for c, n in cameras.most_common()) or "none")
+    )
+    if kept:
+        print(f"  kept: {len(kept)} a person answered about on a face")
+    if not args.apply:
+        print("dry run: nothing changed (--apply to remove them after a backup)")
+        return 0
+    if not chosen:
+        return 0
+    backup = store.backup()
+    sightings = sum(store.delete(identity) for identity in chosen)
+    after = store.stats()
+    print(f"backup: {backup}")
+    print(
+        f"removed {len(chosen)} identities with {sightings} sighting(s); identities "
+        f"{before['identities']} → {after['identities']}"
+    )
+    return 0
 
 
 def _merge(config: PeopleConfig, args: argparse.Namespace) -> int:

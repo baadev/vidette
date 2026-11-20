@@ -98,22 +98,49 @@ def test_a_face_that_comes_back_joins_its_identity_and_a_new_face_starts_one(
     assert store.sighting_crop(rows[1].cover) is not None
 
 
-def test_small_faces_start_weak_identities_that_nothing_joins_automatically(
+def test_a_face_too_small_or_blurred_to_recognise_again_never_starts_an_identity(
     store: IdentityStore,
 ) -> None:
-    small = store.assign([face("dave", "1", px=30)], at(0))
-    assert small.reason == "new weak" and small.brief is not None and small.brief.weak
-    again = store.assign([face("dave", "1", px=30)], at(0))  # the same clip checked twice
-    assert again.brief is not None and again.brief.id == small.brief.id
-    clear = store.assign([face("dave", "1")], at(10))  # the same face, readable: no join
-    assert clear.reason == "new" and clear.brief is not None and clear.brief.id == 2
-    assert store.assign([face("dave", "2", px=30)], at(20), weak=True).reason == "new weak"
-    rows = {row.id: row for row in store.entries()}
-    assert rows[1].weak and not rows[2].weak
-    suggested = store.similar(2)
-    assert suggested and suggested[0].weak  # a weak look-alike: offered, never merged
-    pairs = store.duplicates()
-    assert any({d.a, d.b} == {1, 2} for d in pairs)
+    """ADR-0034: an unreadable face never starts or joins an identity; a readable one
+    under `start_min_face_px` joins one it clearly matches, and starts none."""
+    unreadable = store.assign([face("dave", "1", px=30)], at(0), weak=True)
+    assert unreadable.reason == "unreadable" and unreadable.brief is None
+    small = store.assign([face("dave", "1", px=48)], at(5))
+    assert small.reason == "too small to start" and small.brief is None
+    assert store.entries() == [] and store.stats()["sightings"] == 0
+    clear = store.assign([face("dave", "2", px=64)], at(10))
+    assert clear.reason == "new" and clear.brief is not None and clear.brief.id == 1
+    again = store.assign([face("dave", "3", px=48)], at(20, clip="d"))  # small, but clearly him
+    assert again.reason == "joined" and again.brief is not None and again.brief.sightings == 2
+    assert store.assign([face("dave", "4", px=48)], at(30), weak=True).brief is None
+    assert store.stats()["identities"] == 1
+
+
+def test_identities_the_rules_would_not_start_are_found_and_decisions_are_kept(
+    store: IdentityStore,
+) -> None:
+    """`vidette people identities tidy`: identities made from weak or small faces only,
+    nobody decided anything about, on one camera since a time."""
+
+    def legacy(who: str, px: int, ctx: SightingContext, *, weak: bool) -> int:
+        with store._write() as conn:  # as live matching made them before ADR-0034
+            identity = store._new_identity(conn)
+            store._add_sighting(conn, identity, [face(who, "1", px)], [face(who, "1", px)], ctx,
+                                weak=weak)  # fmt: skip
+        return identity
+
+    blurred = legacy("a", 30, at(0, camera="street"), weak=True)
+    small = legacy("b", 48, at(10, camera="street"), weak=False)
+    big = legacy("c", 90, at(20, camera="street"), weak=False)
+    yard = legacy("d", 30, at(30, camera="yard"), weak=True)
+    named = legacy("e", 30, at(40, camera="street"), weak=True)
+    store.rename(named, "Postman")
+    by_hand = store.add_manual(at(50, camera="street"), face("f", "1", 30), weak=True)[0]
+    found = [row.id for row in store.unstartable(camera="street")]
+    assert found == [blurred, small]
+    assert big not in found and yard not in found and named not in found and by_hand not in found
+    assert [r.id for r in store.unstartable()] == [blurred, small, yard]
+    assert store.unstartable(since=T0 + 2 * DAY) == []  # all were made earlier
 
 
 def test_a_face_close_to_someone_enrolled_gets_an_identity_marked_so(
@@ -500,12 +527,14 @@ def test_the_alert_says_which_stranger_and_how_often() -> None:
     assert "Курьер" not in who_line(people(named), 1, names=False)
     flagged = brief(status="suspicious", sightings=1, recent=[(T0 + 3600, "yard")])
     assert who_line(people(flagged), 1, names=False).startswith("⚠️ подозрительный №12")
-    assert who_line(people(None), 1, names=False) == "незнакомец"
-    assert who_line(people(None, None), 2, names=False) == "незнакомцы: 2"
-    two = who_line(people(brief(), None), 2, names=False)
-    assert two.startswith("незнакомцы: 2 (незнакомец №12, 3-й раз") and two.endswith(
-        "; незнакомец)"
-    )
+    assert who_line(people(None), 1, names=False) == "1 незнакомец"
+    assert who_line(people(None, None), 2, names=False) == "2 незнакомца"
+    assert who_line(people(brief(), None), 2, names=False) == "2 незнакомца", "never a list"
+    assert who_line(people(brief(), None), 1, names=False) == "1 незнакомец", "the judge saw one"
+    many = who_line(people(*[None] * 10), None, names=False)
+    assert many == "10 незнакомцев"
+    marked = who_line(people(flagged, None, None), 3, names=False)
+    assert marked.startswith("⚠️ подозрительный №12") and marked.endswith(" и 2 незнакомца")
 
 
 # --- the web API ---------------------------------------------------------------------------------

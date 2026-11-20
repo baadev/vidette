@@ -101,6 +101,15 @@ def _familiar(person: Mapping[str, Any]) -> bool:
     return brief is not None and brief.status == "familiar"
 
 
+def _numbered(person: Mapping[str, Any]) -> bool:
+    """A stranger worth naming by number: an anonymous identity (ADR-0014) the face check
+    could read, or one the household marked suspicious."""
+    brief = _brief(person.get("identity"))
+    if brief is None:
+        return False
+    return brief.status == "suspicious" or person.get("status") == "unknown"
+
+
 def who_line(
     people: Mapping[str, Any] | None,
     persons: int | None,
@@ -108,8 +117,12 @@ def who_line(
     names: bool,
     camera_name: Callable[[str], str] | None = None,
 ) -> str:
-    """ "one of us: Sam" / "familiar: Neighbour" / "stranger #12, 3rd time today" /
-    "no face found", from the event's face report."""
+    """ "one of us: Sam" / "our people: Sam, Ada" / "one of us: Sam and 1 stranger (small
+    face)" / "stranger #12, 3rd time today" / "no face found", from the event's face
+    report. One short line: strangers are counted as people (each seen person of the
+    report is one person, ADR-0034), never listed one by one, and never more than the
+    judge counted beyond the people recognised; one stranger with an identity number is
+    named by it, and so is anyone the household marked suspicious."""
     if people is None or "seen" not in people:
         if persons == 0:
             return t("who.no_people")
@@ -117,13 +130,13 @@ def who_line(
     seen = [p for p in people.get("seen") or [] if isinstance(p, Mapping)]
     known = [p for p in seen if p.get("status") == "known"]
     familiar = [p for p in seen if p.get("status") != "known" and _familiar(p)]
-    unknown = [p for p in seen if p.get("status") == "unknown" and not _familiar(p)]
-    unclear = [p for p in seen if p.get("status") == "unclear" and not _familiar(p)]
+    others = [p for p in seen if p.get("status") in ("unknown", "unclear") and not _familiar(p)]
     parts: list[str] = []
     if known:
         if names:
             listed = ", ".join(escape(str(p.get("name") or p.get("person"))) for p in known)
-            parts.append(t("who.ours_named", names=listed))
+            key = "who.ours_named_many" if len(known) > 1 else "who.ours_named"
+            parts.append(t(key, names=listed))
         else:
             parts.append(t("who.ours_many") if len(known) > 1 else t("who.ours_one"))
     if familiar:
@@ -132,18 +145,29 @@ def who_line(
             parts.append(t("who.familiar_named", names=escape(", ".join(named))))
         else:
             parts.append(t("who.familiar_many") if len(familiar) > 1 else t("who.familiar_one"))
-    others = [(p, False) for p in unknown] + [(p, True) for p in unclear]
     if others:
-        phrases = [
-            stranger_phrase(p.get("identity"), names=names, camera_name=camera_name, small=small)
-            for p, small in others
+        count = len(others)
+        if persons is not None:  # the judge saw this many people; ours are among them
+            count = min(count, max(1, persons - len(known) - len(familiar)))
+        flagged = [
+            p for p in others if (b := _brief(p.get("identity"))) and b.status == "suspicious"
         ]
-        if len(others) == 1:
-            parts.append(phrases[0])
-        elif all(phrase in (t("who.stranger"), t("who.small_face")) for phrase in phrases):
-            parts.append(t("who.strangers", n=len(others)))
+        if count == 1 and len(others) == 1 and _numbered(others[0]):
+            parts.append(
+                stranger_phrase(
+                    others[0].get("identity"), names=names, camera_name=camera_name,
+                    small=others[0].get("status") == "unclear",
+                )
+            )  # fmt: skip
         else:
-            parts.append(t("who.strangers_list", n=len(others), list="; ".join(phrases)))
+            for person in flagged[:1]:  # the household asked to hear about them
+                parts.append(stranger_phrase(person.get("identity"), names=names))
+                count -= 1
+            if count > 0:
+                phrase = n("n.strangers", count)
+                if all(p.get("status") == "unclear" for p in others if p not in flagged):
+                    phrase += t("who.small_suffix" if count == 1 else "who.small_suffix_many")
+                parts.append(phrase)
     if parts:
         return t("who.and").join(parts)
     if persons == 0:

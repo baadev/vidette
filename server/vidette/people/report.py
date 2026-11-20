@@ -12,6 +12,11 @@ Three kinds of face, so "not recognized" is never confused with "a stranger":
 - **unclear**: a face was found but is too small, blurred or turned away to tell. Such
   faces are only counted per frame; they say nothing about who it is.
 
+A *seen person* is one person, not one face (ADR-0034): with the person detector's
+tracks, every face on the track of someone recognised is counted as that person
+(`by_track`), small and blurred ones included, and a track nobody was recognised on is
+one unknown or unclear person however many faces it showed.
+
 With `people.track_unknown` (ADR-0014) an unknown face that is big and clear enough is
 also matched against the anonymous identities seen before, and the seen person carries an
 `IdentityBrief`: the identity's number, and when and where it was seen. That is counts
@@ -94,8 +99,9 @@ class Effect(BaseModel):
 
 
 class SeenPerson(BaseModel):
-    """One person in a clip: faces grouped across frames (by name, by likeness, or, for
-    faces too small to compare, by where they are from one frame to the next)."""
+    """One person in a clip: faces grouped across frames (by the person track they are on,
+    by name, by likeness, or, for faces too small to compare, by where they are from one
+    frame to the next)."""
 
     n: int = Field(ge=1)  # 1-based within the report; "5.2 Robin" names it on a sheet
     # known: matched someone enrolled; unknown: readable, matched nobody; unclear: a face
@@ -115,6 +121,10 @@ class SeenPerson(BaseModel):
     effects: list[Effect] = Field(default_factory=list)  # what the decision changed
     identity: IdentityBrief | None = None  # people.track_unknown (ADR-0014, ADR-0016)
     best_at_s: float | None = None  # when in the clip the best picture of this face is
+    # the person tracks of the clip this person's faces were on (ADR-0034), and how many
+    # of the faces counted here are theirs only by being on their track
+    tracks: list[int] = Field(default_factory=list)
+    by_track: int = 0
 
 
 class PeopleReport(BaseModel):
@@ -129,6 +139,9 @@ class PeopleReport(BaseModel):
     # frames looked at again around the faces, for the best moment (ADR-0016); not part
     # of the counts above, which stay comparable with checks before it
     extra_frames: int = 0
+    # person tracks the faces were put on (ADR-0034); None: no person detector was asked,
+    # faces were grouped by likeness and place only
+    tracks: int | None = None
     seen: list[SeenPerson] = Field(default_factory=list)
 
     @property
@@ -222,6 +235,9 @@ def people_line(
                 f"; {_plural(len(familiar), 'person')} the household marked as familiar "
                 "(a neighbour or a regular visitor)"
             )
+    followed = sum(p.by_track for p in [*known, *familiar])
+    if followed:
+        found += f" ({followed} more faces followed to them through the clip)"
     parts = [
         found,
         f"faces matching nobody enrolled: {len(report.strangers)}",

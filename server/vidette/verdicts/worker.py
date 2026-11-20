@@ -100,13 +100,13 @@ from vidette.events.payload import canonical_payload
 from vidette.ffmpeg import MediaToolError, extract_frame
 from vidette.frigate.client import Frame
 from vidette.incident.mode import IncidentMode
-from vidette.people.check import CropWriter, crop_writer
+from vidette.people.check import CropWriter, PersonSource, crop_writer
 from vidette.people.report import PeopleReport
 from vidette.preferences.guard import lowering
 from vidette.preferences.memory import PreferenceMemory
 from vidette.triage.rules import RANK_LATER, TriageClass, rank, weak_boxes
 from vidette.triage.service import Triager
-from vidette.triage.track import Sighting, pack, person_track
+from vidette.triage.track import Sighting, pack, person_track, stored_sightings
 from vidette.verdicts.base import Case, FrameSet, Judge, PolicyText, Verdict, policy_text
 from vidette.verdicts.frames import first_video, frame_set
 from vidette.verdicts.routed import arbitrate, first_stands, pending_local
@@ -137,7 +137,12 @@ UNANSWERED_LOOKBACK_S = 6 * 3600.0  # second opinions lost with a restart: looke
 class FaceCheck(Protocol):
     """The slice of PeopleCheck the worker uses."""
 
-    async def check(self, case: Case, crops: CropWriter | None = None) -> PeopleReport: ...
+    async def check(
+        self,
+        case: Case,
+        crops: CropWriter | None = None,
+        persons: PersonSource | None = None,
+    ) -> PeopleReport: ...
 
 
 class IncidentHint(Protocol):
@@ -772,12 +777,17 @@ class VerdictWorker:
         )
         if chosen is not None:
             case = replace(case, frames=chosen)
+        # the person's track first: the windows are judged around it, and the face check
+        # puts each face on its person with it (ADR-0034)
+        planned = None if incident.partial else await self._windows(case, chosen, row)
         people: dict[str, Any] | None = None
         report: PeopleReport | None = None
         if self._people is not None:
             try:
                 report = await self._people.check(
-                    case, crop_writer(self._media_dir, f"faces/{row.id}")
+                    case,
+                    crop_writer(self._media_dir, f"faces/{row.id}"),
+                    persons=self._persons(case, row, planned),
                 )
             except Exception as exc:  # a face check never blocks the verdict
                 logger.warning("face check failed on %s: %s", row.id, exc)
@@ -785,7 +795,6 @@ class VerdictWorker:
             else:
                 case = replace(case, people=report)
                 people = report.model_dump(mode="json")
-        planned = None if incident.partial else await self._windows(case, chosen, row)
         judged_case = case  # what every judge is given (a second opinion too)
         windowed: dict[str, Any] | None = None
         results: list[tuple[PolicyConfig, Verdict]] = []
@@ -1088,6 +1097,45 @@ class VerdictWorker:
                     )  # fmt: skip
                 else:
                     await self._db.update_event(row.id, intent=intent)
+
+    def _persons(
+        self,
+        case: Case,
+        row: EventRow,
+        planned: tuple[list[Sighting], list[Window], list[FrameSet]] | None,
+    ) -> PersonSource | None:
+        """Where the person detector saw people in the clip, for the face check: the
+        track the windows were planned on, else one made when the check asks (it asks
+        only when there are faces in two frames or more), else what the pre-filter kept.
+        None without any of them."""
+        if planned is not None:
+            track = planned[0]
+
+            async def planned_track() -> list[Sighting]:
+                return track
+
+            return planned_track
+        stored = stored_sightings(row.intent)
+        detector = self._triage.detector if self._triage is not None else None
+        video = first_video(case)
+        if detector is None or video is None:
+            if not stored:
+                return None
+
+            async def kept() -> list[Sighting]:
+                return stored
+
+            return kept
+        every = self._config.understanding.windows.seconds("track_every")
+
+        async def made() -> list[Sighting]:
+            try:
+                return await person_track(video, detector, every_s=every, work_dir=self._media_dir)
+            except (MediaToolError, OSError) as exc:
+                logger.info("no person track for the faces of %s: %s", row.id, exc)
+                return stored
+
+        return made
 
     async def _windows(
         self, case: Case, chosen: FrameSet | None, row: EventRow

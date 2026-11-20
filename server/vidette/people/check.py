@@ -7,23 +7,32 @@ Wherever a face was found, the clip is looked at again around it, `extra_fps` (6
 a second for at most `extra_frames` (24) more frames (ADR-0016): a walking face is sharp
 for a moment between blurred ones, and that moment is the one worth keeping.
 
-Grouping: readable faces that match a person are grouped by that person; faces that
-match nobody are grouped by likeness (one stranger walking through ten frames is one
-unknown face, not ten), and an unmatched face that looks like a face already matched in
-the same clip joins that person instead of counting as a stranger. Faces too small or
-blurred to compare are followed from frame to frame by where they are (a face near the
-same place a moment later is the same person): next to a readable face they are that
-person; on their own, seen in at least two frames, they are an *unclear* person.
+Grouping, one person at a time (ADR-0034): with the person detector's boxes over the
+clip (`persons`, vidette.people.tracks), each face is put on the track of the person
+whose box holds it. A track with a face recognised as someone enrolled is that person,
+with every other face on it, small and blurred ones included; a track with no
+recognised face is one person nobody enrolled; a track with faces of two enrolled
+people is not trusted. Faces on no track (no detector, a moment it missed, two people
+close together) are grouped as before: readable faces that match a person by that
+person; faces that match nobody by likeness (one stranger walking through ten frames is
+one unknown face, not ten), and an unmatched face that looks like a face already matched
+in the same clip joins that person. Faces too small or blurred to compare are followed
+from frame to frame by where they are (a face near the same place a moment later is the
+same person): next to a readable face they are that person; on their own, seen in at
+least two frames, they are an *unclear* person. A face is never taken to be someone's
+because it is in the same clip as them: only being on their track says so.
 
 Each person's picture (the crop kept with the report, the crop and embeddings an
 identity keeps) is the best moment: detector confidence × sharpness × size ×
 frontalness (`engine.moment_score`), readable faces first.
 
-Anonymous identities (ADR-0014, ADR-0016): a check built with an `IdentityStore` (only
-`vidette serve` and `vidette people identities backfill` build one) gives every person
-it saw who is not enrolled an identity: unknown faces join the one they clearly match or
-start one, unclear faces start a weak one. Decisions about faces afterwards:
-`vidette.people.decisions` (re-exported here as `confirm`).
+Anonymous identities (ADR-0014, ADR-0016, ADR-0034): a check built with an
+`IdentityStore` (only `vidette serve` and `vidette people identities backfill` build
+one) offers every person it saw who is not enrolled to the store: readable faces join
+the identity they clearly match, and start one only when a face is big enough to be
+recognised again; a person with no readable face gets none (an "unclear" person, never
+a numbered stranger). Decisions about faces afterwards: `vidette.people.decisions`
+(re-exported here as `confirm`).
 """
 
 from __future__ import annotations
@@ -32,7 +41,7 @@ import asyncio
 import logging
 import sqlite3
 import tempfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -43,7 +52,9 @@ from vidette.people.engine import DetectedFace, FaceEngine, moment_score
 from vidette.people.identities import GroupFace, IdentityError, IdentityStore, SightingContext
 from vidette.people.report import IdentityBrief, PeopleReport, SeenPerson
 from vidette.people.store import Gallery, Match, PeopleStore
+from vidette.people.tracks import PersonTrack, link, track_of
 from vidette.people.vectors import Vector, cosine
+from vidette.triage.track import Sighting
 from vidette.verdicts.base import Case
 
 logger = logging.getLogger(__name__)
@@ -57,6 +68,9 @@ TRACK_DISTANCE = 2.5  # ...whose centres are within this many face widths: one p
 MIN_UNCLEAR_FACES = 2  # an unclear person must be seen in two frames (detector noise)
 
 CropWriter = Callable[[int, bytes], str]  # (seen number, JPEG) -> path stored in the report
+# The person detector's boxes over the clip, asked for only when faces need linking: the
+# verdict worker's dense track, or one it makes then (vidette.triage.track).
+PersonSource = Callable[[], Awaitable[Sequence[Sighting]]]
 # (a person's faces, their best score for anyone enrolled, weak) -> the identity
 IdentityAssigner = Callable[[list[GroupFace], float, bool], IdentityBrief | None]
 
@@ -65,6 +79,7 @@ __all__ = [
     "Confirmation",
     "CropWriter",
     "PeopleCheck",
+    "PersonSource",
     "build_report",
     "confirm",
     "crop_writer",
@@ -90,6 +105,8 @@ class _Obs:
     face: DetectedFace
     match: Match | None  # readable faces only
     readable: bool
+    track: int | None = None  # the person track it is on (vidette.people.tracks)
+    by_track: bool = False  # it joined its person only because it is on their track
 
     @property
     def embedding(self) -> Vector:
@@ -102,6 +119,16 @@ class _Group:
     person: str | None
     name: str | None
     obs: list[_Obs] = field(default_factory=list)
+    tracked: bool = False  # a person track with no recognised face on it
+
+
+def _on_track(face: DetectedFace, t: float | None, tracks: Sequence[PersonTrack]) -> int | None:
+    """The person track a face is on, from where it is in its frame at its time."""
+    width, height = face.frame
+    if not tracks or t is None or width <= 0 or height <= 0:
+        return None
+    x, y, w, h = face.box
+    return track_of(((x + w / 2) / width, (y + h / 2) / height), h / height, t, tracks)
 
 
 def _near(a: _Obs, b: _Obs) -> float | None:
@@ -123,6 +150,12 @@ def _near(a: _Obs, b: _Obs) -> float | None:
     return distance if distance <= TRACK_DISTANCE else None
 
 
+def _borrowed(group: _Group, obs: _Obs) -> bool:
+    """A face an enrolled person has only by being on their track: it makes nothing else
+    theirs, by likeness or by place (only their own recognised faces do)."""
+    return group.person is not None and obs.by_track
+
+
 def _own_score(group: _Group) -> float:
     return max(
         o.match.score for o in group.obs if o.match is not None and o.match.person == group.person
@@ -140,13 +173,15 @@ def build_report(
     identities: IdentityAssigner | None = None,
     times: list[float | None] | None = None,
     extra: list[bool] | None = None,
+    tracks: Sequence[PersonTrack] | None = None,
 ) -> PeopleReport:
     """Group the faces found in each frame into the people seen in the clip; with
-    `identities`, give each one who is not enrolled an anonymous identity. `times`: each
+    `identities`, offer each one who is not enrolled to the identity store. `times`: each
     frame's time in the clip; `extra`: frames looked at again around faces, left out of
-    the frame counts."""
+    the frame counts; `tracks`: the person detector's tracks over the clip (ADR-0034)."""
     times = times if times is not None and len(times) == len(frames) else [None] * len(frames)
     extra = extra if extra is not None and len(extra) == len(frames) else [False] * len(frames)
+    tracks = tracks or []
     observations: list[_Obs] = []
     readable_frames = unclear_frames = 0
     for index, faces in enumerate(frames):
@@ -157,25 +192,52 @@ def build_report(
             elif faces:
                 unclear_frames += 1
         for face in faces:
+            track = _on_track(face, times[index], tracks)
             if face.readable and face.embedding is not None:
                 match = gallery.match(face.embedding)
-                observations.append(_Obs(index, times[index], face, match, True))
+                observations.append(_Obs(index, times[index], face, match, True, track))
             else:
-                observations.append(_Obs(index, times[index], face, None, False))
+                observations.append(_Obs(index, times[index], face, None, False, track))
 
     known: dict[str, _Group] = {}
     for obs in observations:
         if obs.match is not None and obs.match.person is not None:
             group = known.setdefault(obs.match.person, _Group(obs.match.person, obs.match.name))
             group.obs.append(obs)
-    unknown: list[_Group] = []
+    # One person = one track (ADR-0034): a track with one enrolled person's face on it is
+    # that person, every face on it; a track with faces of two enrolled people is not
+    # trusted (the detector may have swapped them), its other faces go on as untracked.
+    owners: dict[int, set[str]] = {}
     for obs in observations:
-        if not obs.readable or (obs.match is not None and obs.match.person is not None):
+        if obs.track is not None and obs.match is not None and obs.match.person is not None:
+            owners.setdefault(obs.track, set()).add(obs.match.person)
+    placed = {id(o) for g in known.values() for o in g.obs}
+    by_track: dict[int, _Group] = {}
+    for obs in observations:
+        if id(obs) in placed or obs.track is None:
+            continue
+        people_on_it = owners.get(obs.track, set())
+        if len(people_on_it) > 1:
+            continue
+        if people_on_it:
+            group = known[next(iter(people_on_it))]
+        else:
+            group = by_track.setdefault(obs.track, _Group(None, None, tracked=True))
+        group.obs.append(obs)
+        obs.by_track = True
+        placed.add(id(obs))
+    unknown: list[_Group] = [g for g in by_track.values() if any(o.readable for o in g.obs)]
+    unclear: list[_Group] = [g for g in by_track.values() if not any(o.readable for o in g.obs)]
+    for obs in observations:
+        if id(obs) in placed or not obs.readable:
             continue
 
         def alike(group: _Group, obs: _Obs = obs) -> bool:
             return any(
-                o.readable and cosine(obs.embedding, o.embedding) >= SAME_FACE for o in group.obs
+                o.readable
+                and not _borrowed(group, o)
+                and cosine(obs.embedding, o.embedding) >= SAME_FACE
+                for o in group.obs
             )
 
         home = next((g for g in known.values() if alike(g)), None)
@@ -184,14 +246,16 @@ def build_report(
             home = _Group(None, None)
             unknown.append(home)
         home.obs.append(obs)
-    unclear: list[_Group] = []
+        placed.add(id(obs))
     for obs in sorted(
-        (o for o in observations if not o.readable),
+        (o for o in observations if id(o) not in placed),
         key=lambda o: (o.t if o.t is not None else float(o.frame), o.frame),
     ):
         nearest: tuple[float, _Group] | None = None
         for group in [*known.values(), *unknown, *unclear]:
             for other in group.obs:
+                if _borrowed(group, other):
+                    continue
                 distance = _near(obs, other)
                 if distance is not None and (nearest is None or distance < nearest[0]):
                     nearest = (distance, group)
@@ -199,6 +263,7 @@ def build_report(
             unclear.append(_Group(None, None, [obs]))
         else:
             nearest[1].obs.append(obs)
+        placed.add(id(obs))
     unclear = [g for g in unclear if len({o.frame for o in g.obs}) >= MIN_UNCLEAR_FACES]
 
     seen: list[SeenPerson] = []
@@ -250,6 +315,8 @@ def build_report(
                     "crop": crop,
                     "identity": identity,
                     "best_at_s": None if best.t is None else round(best.t, 2),
+                    "tracks": sorted({o.track for o in group.obs if o.track is not None}),
+                    "by_track": sum(1 for o in group.obs if o.by_track),
                 }
             )
         )
@@ -262,6 +329,7 @@ def build_report(
         frames_with_readable_faces=readable_frames,
         unclear_frames=unclear_frames,
         extra_frames=sum(1 for e in extra if e),
+        tracks=len(tracks) if tracks else None,
         seen=seen,
     )
 
@@ -415,6 +483,7 @@ class PeopleCheck:
         context: SightingContext | None,
         times: list[float | None] | None = None,
         extra: list[bool] | None = None,
+        tracks: Sequence[PersonTrack] | None = None,
     ) -> PeopleReport:
         assigner = None
         if self.identities is not None and context is not None:
@@ -428,6 +497,7 @@ class PeopleCheck:
             identities=assigner,
             times=times,
             extra=extra,
+            tracks=tracks,
         )
 
     def analyse(
@@ -450,7 +520,15 @@ class PeopleCheck:
 
         return assign
 
-    async def check(self, case: Case, crops: CropWriter | None = None) -> PeopleReport:
+    async def check(
+        self,
+        case: Case,
+        crops: CropWriter | None = None,
+        persons: PersonSource | None = None,
+    ) -> PeopleReport:
+        """The face check of one case. `persons`: where the person detector saw people
+        in the clip, asked for only when there are faces in more than one frame to put
+        on their people (ADR-0034); without it, faces are grouped by likeness and place."""
         with tempfile.TemporaryDirectory(prefix="vidette-faces-") as tmp:
             work = Path(tmp)
             timed = await self.timed_images(case, work)
@@ -482,6 +560,26 @@ class PeopleCheck:
                     times = [t for t, _f, _e in merged]
                     frames = [f for _t, f, _e in merged]
                     extra = [e for _t, _f, e in merged]
+        tracks = await self._tracks(frames, times, persons)
         return await asyncio.to_thread(
-            self._report, frames, crops, sighting_context(case), times, extra
+            self._report, frames, crops, sighting_context(case), times, extra, tracks
         )
+
+    @staticmethod
+    async def _tracks(
+        frames: list[list[DetectedFace]],
+        times: list[float | None],
+        persons: PersonSource | None,
+    ) -> list[PersonTrack]:
+        """The person tracks of the clip, when there is something to link: faces with a
+        time in two frames or more. A detector that fails leaves the faces untracked."""
+        if persons is None:
+            return []
+        timed = [t for t, found in zip(times, frames, strict=True) if found and t is not None]
+        if len(timed) < 2:
+            return []
+        try:
+            return link(await persons())
+        except Exception as exc:  # a missing track never fails the face check
+            logger.warning("no person track for the face check: %s", exc)
+            return []

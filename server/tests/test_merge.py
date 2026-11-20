@@ -54,10 +54,21 @@ def store(tmp_path: Path) -> IdentityStore:
     return IdentityStore(tmp_path / "identities", clock=lambda: T0 + DAY)
 
 
-def new_weak(store: IdentityStore, who: str, variant: str, ctx: SightingContext) -> int:
-    result = store.assign([face(who, variant, px=24)], ctx, weak=True)
-    assert result.brief is not None and result.reason == "new weak"
-    return result.brief.id
+def new_weak(
+    store: IdentityStore,
+    who: str,
+    variant: str,
+    ctx: SightingContext,
+    *,
+    known_score: float = 0.0,
+) -> int:
+    """A weak identity as live matching made them before ADR-0034 (a store keeps them,
+    and a person still makes them by hand): the merge pass must handle them."""
+    with store._write() as conn:
+        identity = store._new_identity(conn)
+        store._add_sighting(conn, identity, [face(who, variant, 24)], [face(who, variant, 24)],
+                            ctx, known_score=known_score, weak=True)  # fmt: skip
+    return identity
 
 
 def new_clear(store: IdentityStore, vector: tuple[float, ...], ctx: SightingContext) -> int:
@@ -214,9 +225,9 @@ def test_a_split_is_respected_by_later_passes(store: IdentityStore) -> None:
 
 
 def test_probably_household_and_strangers_are_never_mixed(store: IdentityStore) -> None:
-    a = store.assign([face("dave", "1", 24)], at(0, clip="a"), weak=True, known_score=0.35)
+    a = new_weak(store, "dave", "1", at(0, clip="a"), known_score=0.35)
     b = new_weak(store, "dave", "1", at(5, clip="b"))
-    assert a.brief is not None and a.brief.near_known
+    assert store.brief(a).near_known
     plan = plan_merges(store)
     assert plan.groups == []
     assert plan.blocked[f"{SAME_MOMENT}: only one is close to someone enrolled"] == 1

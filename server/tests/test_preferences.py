@@ -386,7 +386,7 @@ async def test_the_memory_reads_ratings_and_forgets_on_a_new_one(tmp_path: Path)
     )
     db = Database(config.storage.database)
     await db.connect()
-    now = time.time()
+    now = NOON + 3600  # a fixed hour of the day: the example reads "day" whenever this runs
     memory = PreferenceMemory(config, db, clock=lambda: now)
     assert await memory.for_camera("street") is None
     row = _rated_row(1, useful=True, at=now - 3600)

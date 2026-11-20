@@ -1128,8 +1128,12 @@ class IdentitiesConfig(StrictModel):
     merge: IdentityMergeConfig = Field(default_factory=IdentityMergeConfig)
     match: float = Field(default=0.5, ge=0.3, le=0.95)  # SFace cosine to join an identity
     margin: float = Field(default=0.06, ge=0.0, le=0.3)  # over the next-closest identity
-    # readable faces smaller than this start a weak identity (joined by hand only)
+    # readable faces smaller than this are not compared with identities at all...
     min_face_px: int = Field(default=40, ge=16, le=400)
+    # ...and a face must be this tall to start one: smaller ones join an identity they
+    # clearly match or stay an unnumbered stranger of their clip (ADR-0034). Measured in
+    # the frames the face check looks at (at most 1920 px on their long side)
+    start_min_face_px: int = Field(default=64, ge=16, le=400)
     near_known: float = Field(default=0.3, ge=0.0, le=0.95)  # probably them: never raises
     retention_days: int = Field(default=30, ge=1, le=3650)  # unnamed, unflagged ones
 

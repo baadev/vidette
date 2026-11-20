@@ -1,13 +1,17 @@
 """Anonymous identities: faces nobody enrolled, recognized when they come back.
 
-ADR-0014, amended by ADR-0016. With `people.track_unknown`, every person whose face the
-check found gets an identity, shown as "stranger #12": a readable face is compared with
-the identities seen before and joins the one it clearly matches, or starts a new one; a
-face too small or blurred to compare starts a *weak* identity of its own, which nothing
-ever joins automatically (a person merges it by hand). Nobody is named: a household
-member may give an identity a name, mark it suspicious or familiar ("a neighbour, do
-not alert"), merge identities that are one person, move a sighting to another identity,
-or promote an identity to a known person, and take any of that back.
+ADR-0014, amended by ADR-0016 and ADR-0034. With `people.track_unknown`, a person the
+check found who is not enrolled is offered to the store, shown as "stranger #12" once
+they have an identity: a readable face is compared with the identities seen before and
+joins the one it clearly matches; it starts a new one only when it is at least
+`start_min_face_px` tall, big enough to be recognised when they come back. A face too
+small or blurred to compare never starts or joins one: it is an "unclear" person of
+that clip, never a numbered stranger (before ADR-0034 it started a *weak* identity;
+those that remain, and weak ones a person makes by hand, are kept and merged by hand).
+Nobody is named: a household member may give an identity a name, mark it suspicious or
+familiar ("a neighbour, do not alert"), merge identities that are one person, move a
+sighting to another identity, or promote an identity to a known person, and take any of
+that back.
 
     <people.identities.dir>/          0700, never inside a git work tree
       identities.db                   0600, SQLite: identities, sightings, embeddings
@@ -68,7 +72,6 @@ SETTABLE: frozenset[str] = frozenset({"unknown", "suspicious", "familiar"})  # k
 RECENT_S = 7 * 86400.0  # what a brief lists, for recurrence rules
 MAX_RECENT = 50
 DIVERSE = 0.92  # two faces of one sighting this alike are one reference
-SAME_CROP = 0.9  # a weak face this close to one already kept for the same clip is that one
 EXPIRE_EVERY_S = 3600.0
 
 _V1 = """
@@ -162,7 +165,8 @@ class IdentityError(Exception):
 class IdentitySettings:
     match: float = 0.5  # a sighting joins an identity at this similarity or above
     margin: float = 0.06  # ...and only when no other identity is this close to it
-    min_face_px: int = 40  # readable faces smaller than this start a weak identity instead
+    min_face_px: int = 40  # readable faces smaller than this are not compared at all
+    start_min_face_px: int = 64  # ...and none smaller than this starts one (ADR-0034)
     near_known: float = 0.3  # this close to someone enrolled: probably them, never raises
     retention_days: int = 30  # unnamed, unflagged identities go this long after last seen
     refs_per_sighting: int = 3
@@ -276,7 +280,10 @@ class Assignment:
     """What `assign` did, for logs and the backfill's summary."""
 
     brief: IdentityBrief | None
-    reason: str  # "joined", "new", "new weak", "too small", "past retention"
+    # "joined", "new", "unreadable" (no face clear enough to compare), "too small" (none
+    # big enough to compare), "too small to start" (matched nobody, none big enough to
+    # start an identity: ADR-0034), "past retention"
+    reason: str
     scores: list[tuple[int, float]] = field(default_factory=list)  # closest identities
     face_px: int = 0  # the sighting's largest face
     known_score: float = 0.0  # its best similarity to anyone enrolled
@@ -481,8 +488,9 @@ class IdentityStore:
         weak: bool = False,
     ) -> Assignment:
         """Add one sighting of an unknown person: to the identity it clearly matches, or
-        to a new one. `known_score`: the face's best similarity to anyone enrolled. `weak`
-        faces (too small or blurred to compare) always start an identity of their own."""
+        to a new one when a face is big enough to start one (`start_min_face_px`).
+        `known_score`: the face's best similarity to anyone enrolled. `weak` faces (too
+        small or blurred to compare) never start or join one (ADR-0034)."""
         result = self._assign(faces, context, known_score, weak)
         result.face_px = max((f.face_px for f in faces), default=0)
         result.known_score = round(known_score, 3)
@@ -493,52 +501,36 @@ class IdentityStore:
     def _assign(
         self, faces: list[GroupFace], context: SightingContext, known_score: float, weak: bool
     ) -> Assignment:
-        probes = self._probes(faces, floor=0 if weak else self.settings.min_face_px)
+        if weak:
+            return Assignment(None, "unreadable")
+        probes = self._probes(faces, floor=self.settings.min_face_px)
         if not probes:
-            if weak or not faces:
-                return Assignment(None, "too small")
-            return self._assign(faces, context, known_score, True)  # small readable faces
+            return Assignment(None, "too small")
         if context.at < self._clock() - self.settings.retention_days * 86400.0:
             return Assignment(None, "past retention")  # a backfill of old clips
         self.expire_now_and_then()
         vectors = [p.embedding for p in probes]
+        big_enough = max(p.face_px for p in probes) >= self.settings.start_min_face_px
         with self._write() as conn:
-            if weak:
-                again = self._same_weak(conn, context, vectors)
-                identity, new, top = (again, False, []) if again else (0, True, [])
+            references = self._references(conn)
+            scored = sorted(
+                ((i, self._score(vectors, refs)) for i, refs in references.items()),
+                key=lambda item: -item[1],
+            )
+            top = [(i, round(score, 3)) for i, score in scored[:3]]
+            clear = scored and scored[0][1] >= self.settings.match
+            tied = len(scored) > 1 and scored[0][1] - scored[1][1] < self.settings.margin
+            if clear and not tied:
+                identity, new = scored[0][0], False
+            elif not big_enough:
+                return Assignment(None, "too small to start", top)
             else:
-                references = self._references(conn)
-                scored = sorted(
-                    ((i, self._score(vectors, refs)) for i, refs in references.items()),
-                    key=lambda item: -item[1],
-                )
-                top = [(i, round(score, 3)) for i, score in scored[:3]]
-                clear = scored and scored[0][1] >= self.settings.match
-                tied = len(scored) > 1 and scored[0][1] - scored[1][1] < self.settings.margin
-                identity, new = (scored[0][0], False) if clear and not tied else (0, True)
-            if new:
-                identity = self._new_identity(conn)
+                identity, new = self._new_identity(conn), True
             sighting = self._add_sighting(
-                conn, identity, probes, faces, context, known_score=known_score, weak=weak
+                conn, identity, probes, faces, context, known_score=known_score
             )
             brief = self._brief(conn, identity, context.at, new=new, sighting=sighting)
-        reason = ("new weak" if weak else "new") if new else "joined"
-        return Assignment(brief, reason, top)
-
-    def _same_weak(
-        self, conn: sqlite3.Connection, context: SightingContext, vectors: list[Vector]
-    ) -> int | None:
-        """The weak identity this clip already gave for the same face (a clip checked
-        twice), so a check run again never doubles a person."""
-        rows = conn.execute(
-            "SELECT r.identity, r.embedding FROM refs r JOIN sightings s ON s.id = r.sighting"
-            " WHERE s.source = ? AND s.source_id = ? AND r.weak = 1",
-            (context.source, context.source_id),
-        ).fetchall()
-        for row in rows:
-            if self._score(vectors, [_unpack(row["embedding"])]) >= SAME_CROP:
-                return int(row["identity"])
-        return None
+        return Assignment(brief, "new" if new else "joined", top)
 
     def _new_identity(
         self,
@@ -1368,6 +1360,31 @@ class IdentityStore:
         self._remove_crops(crops)
         self._checkpoint()
         return int(count)
+
+    def unstartable(
+        self, *, since: float | None = None, camera: str | None = None
+    ) -> list[IdentityRow]:
+        """Identities today's rules would not have started (ADR-0034) and that nobody
+        decided anything about: unnamed, unmarked, not promoted, no sighting added by
+        hand or kept apart by a person, and no face of theirs readable and at least
+        `start_min_face_px` tall (all weak, or all small). `since`: made at or after
+        this time; `camera`: every sighting on this camera. Oldest first."""
+        if not self.db_path.exists():
+            return []
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT i.* FROM identities i"
+                " WHERE i.status = 'unknown' AND i.name IS NULL AND i.created_at >= ?"
+                " AND EXISTS (SELECT 1 FROM sightings s WHERE s.identity = i.id)"
+                " AND NOT EXISTS (SELECT 1 FROM sightings s WHERE s.identity = i.id"
+                "   AND (s.manual = 1 OR (? IS NOT NULL AND s.camera != ?)"
+                "   OR EXISTS (SELECT 1 FROM apart p WHERE s.id IN (p.a, p.b))))"
+                " AND NOT EXISTS (SELECT 1 FROM refs r WHERE r.identity = i.id"
+                "   AND r.weak = 0 AND r.face_px >= ?)"
+                " ORDER BY i.id",
+                (since or 0.0, camera, camera, self.settings.start_min_face_px),
+            ).fetchall()
+            return [self._row(conn, r) for r in rows]
 
     def _checkpoint(self) -> None:
         """Fold the write-ahead log into the database and truncate it, so a deleted

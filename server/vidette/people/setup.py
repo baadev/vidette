@@ -59,6 +59,7 @@ def identities_for(config: PeopleConfig) -> IdentityStore:
             match=settings.match,
             margin=settings.margin,
             min_face_px=settings.min_face_px,
+            start_min_face_px=max(settings.start_min_face_px, settings.min_face_px),
             near_known=settings.near_known,
             retention_days=settings.retention_days,
         ),
