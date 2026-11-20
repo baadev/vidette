@@ -20,7 +20,7 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0009](0009-intent-layer-over-frigate.md) | Intent layer over Frigate; NVR core frozen at tag `nvr-core` | accepted; amended by 0026 |
 | [0010](0010-clip-folders.md) | Clip folders as an incident source; `vidette collect` for wake-on-motion cameras | accepted, amends 0009; amended by 0011 and 0013 |
 | [0011](0011-continuous-collect.md) | `vidette collect --continuous`: a bounded ring and a motion gate, still a dataset tool | accepted, amends 0010 |
-| [0012](0012-known-people.md) | Known people: local face recognition (YuNet + SFace) that informs the judge | accepted, amends the roadmap's face-recognition scope; amended by 0013 and 0014 |
+| [0012](0012-known-people.md) | Known people: local face recognition (YuNet + SFace) that informs the judge | accepted, amends the roadmap's face-recognition scope; amended by 0013, 0014 and 0029 |
 | [0013](0013-telegram-bot.md) | A Telegram bot with feedback buttons; policy levels decide who wakes | accepted, amends 0010 and 0012; amended by 0020 |
 | [0014](0014-anonymous-identities.md) | Anonymous identities: unknown faces that come back, counted for the judge | accepted, amends 0012 and principle 4; amended by 0016 |
 | [0015](0015-truthful-timing-and-early-verdicts.md) | The camera's clock for clips, frames by packet, an early verdict per recording | accepted, amends 0010 and 0013 |
@@ -35,3 +35,4 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0024](0024-camera-onboard-ai-as-evidence.md) | A camera's own detector is evidence for the pre-filter, never a verdict | accepted, amends 0021 |
 | [0025](0025-cameras-managed-from-the-web-app.md) | Cameras added from the web app; the server supervises their recorders | proposed |
 | [0026](0026-cloud-judge-for-candidates.md) | Local filters, a cloud model judges the candidates | accepted, amends 0009 and 0021 |
+| [0029](0029-cloud-judge-may-know-the-household.md) | Opt-in: the cloud judge may know the household's names and faces | accepted, amends 0012 and 0026 |

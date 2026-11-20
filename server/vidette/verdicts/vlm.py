@@ -27,8 +27,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from vidette.core.config import OTHER_SCENARIO, VlmBackend
+from vidette.core.config import OTHER_SCENARIO, VidetteConfig, VlmBackend
 from vidette.ffmpeg import MediaToolError
+from vidette.people.references import ReferenceFaces, references_for, references_text
 from vidette.people.report import people_line
 from vidette.verdicts.base import Case, FrameSet, PolicyText, Verdict
 from vidette.verdicts.frames import frame_set, to_jpegs
@@ -128,11 +129,15 @@ def case_facts(
     backend: VlmBackend,
     quiet: bool = False,
     timing: FrameSet | None = None,
+    share_names: bool = False,
 ) -> str:
     """`describe_case` plus the local face check's line, if there is one. Names of the
-    people recognized go only to a local model; a cloud model hears "a known person"."""
+    people recognized go only to a local model; a cloud model hears "a known person",
+    unless the household shares its own names with it (`share_names`, ADR-0029): then
+    the enrolled people's names, never a name given to an anonymous identity."""
     facts = describe_case(case, frames, timing)
-    hint = people_line(case.people, names=backend is VlmBackend.local, quiet=quiet)
+    local = backend is VlmBackend.local
+    hint = people_line(case.people, names=local or share_names, quiet=quiet, identity_names=local)
     return f"{facts}\n{hint}" if hint else facts
 
 
@@ -226,6 +231,10 @@ class VlmJudge:
     frames_per_call: int = 4
     cache_dir: Path | None = None
     language: str | None = None  # of the one-line description; None: the model's English
+    # The household's own names and reference face crops, shared with a cloud judge only
+    # when it opted in (`understanding.vlm.cloud.share_identities`, ADR-0029); None: no
+    # name and no face of anyone goes with the frames.
+    identities: ReferenceFaces | None = None
 
     @property
     def name(self) -> str:
@@ -244,18 +253,24 @@ class VlmJudge:
         endpoint = self.client.endpoint
         try:
             frames = await frame_set(case, self.frames_per_call, work_dir=self.cache_dir or tmp)
-            images = await to_jpegs(frames.paths, max_side=endpoint.max_image_side)
+            clip = await to_jpegs(frames.paths, max_side=endpoint.max_image_side)
         except (MediaToolError, OSError) as exc:
             return Verdict(alert=False, abstained=True, rationale=f"no frames: {exc}")
-        if not images:
+        if not clip:
             return Verdict(alert=False, abstained=True, rationale="no frames to look at")
+        shared = self.identities is not None and endpoint.backend is not VlmBackend.local
+        references = self.identities.get() if self.identities is not None and shared else []
         facts = case_facts(
             case,
-            len(images),
+            len(clip),
             backend=endpoint.backend,
             quiet=policy.known_people == "quiet" and not policy.levels,
             timing=frames,
+            share_names=shared,
         )
+        if references:  # after the clip's frames, so frame numbers 1..N stay the clip's
+            facts += "\n" + references_text(len(clip) + 1, references)
+        images = clip + [face.jpeg for face in references]
         sentence = "one sentence about what is visible"
         if self.language:
             sentence += f", in {self.language}"
@@ -298,7 +313,8 @@ class VlmJudge:
                     # the slot is too small for this prompt: the same frames, smaller
                     logger.info("%s: %s; retrying at %d px", self.name, exc, side)
                     try:
-                        images = await to_jpegs(frames.paths, max_side=side)
+                        clip = await to_jpegs(frames.paths, max_side=side)
+                        images = clip + [face.jpeg for face in references]
                         continue
                     except (MediaToolError, OSError):
                         pass
@@ -383,3 +399,20 @@ class VlmJudge:
             rationale=str(description)[:400] if description else None,
             **measured,
         )
+
+
+def vlm_judge(config: VidetteConfig, backend: VlmBackend, client: VisionClient) -> VlmJudge:
+    """The judge for `backend` as the service, `vidette telegram try` and `vidette eval
+    alerts` all build it: the config's frames and language, and for a cloud judge the
+    household's names and reference faces when it opted in (ADR-0029)."""
+    vlm = config.understanding.vlm
+    identities = None
+    cloud = vlm.cloud
+    if backend is VlmBackend.cloud and cloud is not None and cloud.share_identities:
+        identities = references_for(config.people, cloud.reference_faces)
+    return VlmJudge(
+        client=client,
+        frames_per_call=vlm.frames_per_call,
+        language=vlm.language,
+        identities=identities,
+    )

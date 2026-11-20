@@ -143,7 +143,7 @@ def _live_judge(config: VidetteConfig) -> Any:
     """The judge as `vidette serve` builds it (runtime `_make_judge`, routed the same way),
     with a ledger of its own: an eval never spends the service's daily budget."""
     from vidette.verdicts.routed import routed
-    from vidette.verdicts.vlm import VlmJudge
+    from vidette.verdicts.vlm import vlm_judge
     from vidette.vlm.budget import FileLedger, default_ledger_path
     from vidette.vlm.clients import make_client
     from vidette.vlm.endpoint import endpoint_for
@@ -151,8 +151,7 @@ def _live_judge(config: VidetteConfig) -> Any:
     def make(backend: VlmBackend) -> Judge:
         endpoint = endpoint_for(config, backend)
         client = make_client(endpoint, ledger=FileLedger(default_ledger_path()))
-        vlm = config.understanding.vlm
-        return VlmJudge(client=client, frames_per_call=vlm.frames_per_call, language=vlm.language)
+        return vlm_judge(config, backend, client)
 
     return lambda backend: routed(config, backend, make)
 

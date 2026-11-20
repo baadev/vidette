@@ -139,6 +139,8 @@ understanding:
       effort: null                # anthropic only: low (its default) | medium | high | …
       prices: {}                  # set them, or cost reports say "unknown"; anthropic
                                   # also usd_per_mtok_cache_read / _cache_write
+      share_identities: false     # opt-in: the judge hears the enrolled people's names and
+      reference_faces: 2          # sees this many (0-2) of their face crops each, 6 in all
   judge:                          # who judges which clip: docs/cloud-judge.md, ADR-0026
     cloud_for: none               # none | candidates: clips with a person go to vlm.cloud
     candidates: [person, possible_person, light_motion, camera_person]  # pre-filter reasons
@@ -192,6 +194,8 @@ these stops the service: with `judge.cloud_for: candidates` the local model judg
 cloud cannot; with `backend: cloud` the judge abstains, as for any failed call.
 `judge.cloud_for: candidates` needs a `cloud:` section and, to tell candidates, `triage`;
 `assistant.backend: cloud` cannot use the anthropic preset.
+`cloud.share_identities` (off by default, ADR-0029) is the one way names and faces reach a
+cloud judge: [what leaves the house](cloud-judge.md#what-leaves-the-house).
 
 ## `policies`
 

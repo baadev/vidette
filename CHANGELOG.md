@@ -19,6 +19,12 @@ released; no images published from it; the last release is v0.1.3.
   cloud gives no answer (no key, no network, a timeout, its budget spent) the local model
   judges and the log, the verdict (`route`) and /status say so; nothing is left unjudged
   for it. Off by default; not yet measured on real footage with a real key.
+- **Opt-in: the cloud judge may know the household**
+  ([ADR-0029](docs/architecture/adr/0029-cloud-judge-may-know-the-household.md)):
+  `understanding.vlm.cloud.share_identities` (off by default) tells the cloud judge the
+  enrolled people's names and shows it up to `reference_faces` (2) of their enrolled face
+  crops each, 6 in all, after the clip's frames; never a stranger's identity, an embedding
+  or a whole photo. `vidette validate` says what goes; the eval's fingerprint includes it.
 - **Claude as a cloud backend**: `understanding.vlm.cloud.preset: anthropic`, through
   Anthropic's SDK (the optional extra `vidette[anthropic]`), default model
   `claude-haiku-5-5`. Structured outputs for the verdict, the policy marked for the prompt

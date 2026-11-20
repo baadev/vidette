@@ -36,7 +36,7 @@ from vidette.people.store import StoreError
 from vidette.telegram.api import TelegramApi, TelegramError
 from vidette.telegram.service import TelegramService
 from vidette.verdicts.routed import routed
-from vidette.verdicts.vlm import VlmJudge
+from vidette.verdicts.vlm import VlmJudge, vlm_judge
 from vidette.verdicts.worker import VerdictWorker
 from vidette.vlm.budget import MetaLedger
 from vidette.vlm.client import VisionClient
@@ -161,8 +161,7 @@ async def _try(config: VidetteConfig, clip: Path) -> int:
         def judges(chosen: VlmBackend) -> VlmJudge:
             client = make_client(endpoint_for(config, chosen), ledger=MetaLedger(db))
             clients.append(client)
-            vlm = config.understanding.vlm
-            return VlmJudge(client, frames_per_call=vlm.frames_per_call, language=vlm.language)
+            return vlm_judge(config, chosen, client)
 
         if backend is not VlmBackend.none:
             endpoint = endpoint_for(config, backend)
