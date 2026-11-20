@@ -35,6 +35,9 @@ def default_ledger_path() -> Path:
 class DayUsage:
     calls: int = 0
     usd: float = 0.0
+    # why this backend may not be called at all today, whatever is left: the owner switched
+    # the paid model off (vidette.vlm.softcap); None: it may
+    off: str | None = None
 
 
 class UsageLedger(Protocol):

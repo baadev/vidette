@@ -34,6 +34,7 @@ import contextlib
 import dataclasses
 import logging
 import os
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -43,7 +44,13 @@ from vidette.calibration.service import Calibrator
 from vidette.cameraai.watcher import CameraAiWatcher
 from vidette.cameras.service import CameraService
 from vidette.clipfolder import ClipFolderSource
-from vidette.core.config import ClipFolderConfig, VidetteConfig, VlmBackend, load_config
+from vidette.core.config import (
+    ASK_HARD_STOP_TIMES,
+    ClipFolderConfig,
+    VidetteConfig,
+    VlmBackend,
+    load_config,
+)
 from vidette.core.events import InProcessEventBus
 from vidette.db import Database
 from vidette.deep.analyst import DeepAnalyst
@@ -85,6 +92,7 @@ from vidette.vlm.endpoint import (
     parse_choice,
 )
 from vidette.vlm.gate import SlotGate
+from vidette.vlm.softcap import CloudSwitch, SwitchedLedger, hhmm
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +154,17 @@ class AppRuntime:
             add_folder=self.add_clip_folder,
             remove_folder=self.remove_clip_folder,
         )
-        self.vlm_ledger = MetaLedger(self.db)
+        # the paid model's daily cap as a question, and its off switch (ADR-0028)
+        cloud = config.understanding.vlm.cloud
+        cap = cloud.max_usd_per_day if cloud is not None else None
+        self.cloud_switch = CloudSwitch(
+            self.db,
+            model=cloud.resolved_model if cloud is not None else "",
+            cap=cap,
+            hard_stop=cap * ASK_HARD_STOP_TIMES if cap is not None else None,
+            asks=config.asks_over_budget,
+        )
+        self.vlm_ledger = SwitchedLedger(MetaLedger(self.db), self.cloud_switch)
         self._vlm_clients: list[VisionClient] = []
         self._incident_clients: list[VisionClient] = []  # one per backend (ADR-0023)
         # one model slot per server for everything in this process (ADR-0019)
@@ -215,6 +233,7 @@ class AppRuntime:
                 gate_for=self.gate_for,
                 calibration=self.calibration,
                 incidents=self.incidents,
+                cloud=self.cloud_switch,
             )
         self.deep: DeepWorker | None = None
         if config.understanding.deep.enabled:
@@ -241,6 +260,7 @@ class AppRuntime:
                 expired=status.later_expired,
             )  # fmt: skip
         line += await self._cloud_line(backend)
+        line += await self._paid_line()
         if status.last_error:
             line += t("judge.error", error=status.last_error[:80])
         return line
@@ -264,6 +284,22 @@ class AppRuntime:
                 why=(status.last_failure or "")[:80],
             )  # fmt: skip
         return line
+
+    async def _paid_line(self) -> str:
+        """The paid model switched off, or over its daily cap today (ADR-0028); "" else."""
+        switch = self.cloud_switch
+        now = time.time()
+        off = switch.off
+        if off is not None:
+            at = off.get("at")
+            return t("judge.paid_off", time=hhmm(float(at), now) if isinstance(at, int | float)
+                     else "?")  # fmt: skip
+        question = switch.question()
+        if question is None:
+            return ""
+        usd = (await self.vlm_ledger.today(VlmBackend.cloud.value)).usd
+        key = "judge.paid_go" if question.answer == "continue" else "judge.paid_asked"
+        return t(key, usd=f"{usd:.2f}", cap=f"{question.cap:.2f}", hard=f"{question.hard_stop:.2f}")
 
     # --- known people --------------------------------------------------------------------
 
@@ -303,9 +339,13 @@ class AppRuntime:
     # --- the VLM judge -----------------------------------------------------------------
 
     async def vlm_backend(self) -> VlmBackend:
-        """The System page's stored choice if still available, else the config's."""
+        """The System page's stored choice if still available, else the config's; the
+        local model while the paid one is switched off (ADR-0028)."""
         stored = parse_choice(await self.db.get_meta(BACKEND_META_KEY))
-        return effective_backend(self.config, stored)
+        backend = effective_backend(self.config, stored)
+        if backend is VlmBackend.cloud and self.cloud_switch.off is not None:
+            return VlmBackend.local
+        return backend
 
     def _slot_idle(self, backend: VlmBackend) -> bool:
         """Whether the judge's model slot is free (the pre-filter's `later` clips)."""
@@ -472,6 +512,7 @@ class AppRuntime:
 
     async def start(self, *, workers: bool = True) -> None:
         await self.db.connect()
+        await self.cloud_switch.load()  # the paid model's off switch survives restarts
         await self.cameras.load()  # their folders join the incident sources
         if not workers:
             return

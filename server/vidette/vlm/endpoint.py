@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from vidette.core.config import VidetteConfig, VlmBackend, VlmPrices
+from vidette.core.config import ASK_HARD_STOP_TIMES, VidetteConfig, VlmBackend, VlmPrices
 
 BACKEND_META_KEY = "vlm.backend"  # the System page's choice, stored in the meta table
 
@@ -35,6 +35,9 @@ class VlmEndpoint:
     effort: str | None = None  # anthropic: output_config.effort
     max_retries: int = 0  # anthropic: the SDK's own retries
     max_usd_per_day: float | None = None  # a hard stop on the day's estimated spend
+    # `on_budget: ask` (ADR-0028): the cap the owner is asked about; `max_usd_per_day` is
+    # then the safety stop, ASK_HARD_STOP_TIMES that much. None: the cap simply stops.
+    ask_usd_per_day: float | None = None
 
     @property
     def host(self) -> str:
@@ -84,6 +87,8 @@ def endpoint_for(config: VidetteConfig, backend: VlmBackend) -> VlmEndpoint:
                 "the cloud backend is not configured: add understanding.vlm.cloud with a "
                 "preset, model and api_key (docs/vlm.md)"
             )
+        cap = cloud.max_usd_per_day
+        asks = config.asks_over_budget and cap is not None
         return VlmEndpoint(
             backend=backend,
             base_url=cloud.resolved_base_url,
@@ -101,7 +106,8 @@ def endpoint_for(config: VidetteConfig, backend: VlmBackend) -> VlmEndpoint:
             api_key_file=cloud.api_key_file,
             effort=cloud.effort,
             max_retries=cloud.max_retries,
-            max_usd_per_day=cloud.max_usd_per_day,
+            max_usd_per_day=cap * ASK_HARD_STOP_TIMES if asks and cap is not None else cap,
+            ask_usd_per_day=cap if asks else None,
         )
     raise VlmUnavailableError("no VLM backend selected (understanding.vlm.backend: none)")
 

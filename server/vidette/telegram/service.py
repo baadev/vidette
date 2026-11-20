@@ -94,6 +94,7 @@ from vidette.verdicts.frames import spread
 from vidette.vlm.budget import MetaLedger
 from vidette.vlm.endpoint import VlmEndpoint
 from vidette.vlm.gate import SlotGate
+from vidette.vlm.softcap import CloudSwitch, OverCap, hhmm
 
 if TYPE_CHECKING:
     from vidette.incident.service import IncidentService
@@ -131,7 +132,18 @@ UNJUDGED_REASONS = (  # what a verdict's summary says → `unjudged.<key>` in th
     ("bad_answer", "bad_answer"),
     ("unsure", "unsure"),
     ("no frames", "no_frames"),
+    ("switched off", "off"),
 )
+
+
+def _cloud_keyboard(*actions: str) -> dict[str, Any]:
+    """The paid model's buttons in one row: go (keep it on), off, on."""
+    return {
+        "inline_keyboard": [
+            [{"text": t(f"kb.cloud_{action}"), "callback_data": f"b:{action}"}
+             for action in actions]
+        ]
+    }  # fmt: skip
 
 
 def judged_frames(row: EventRow) -> list[Path]:
@@ -206,6 +218,7 @@ class TelegramService:
         gate_for: Callable[[VlmEndpoint], SlotGate] | None = None,
         calibration: Calibrator | None = None,
         incidents: IncidentService | None = None,
+        cloud: CloudSwitch | None = None,
     ) -> None:
         telegram = config.notifications.telegram
         if telegram is None:
@@ -222,6 +235,9 @@ class TelegramService:
         self.calibration = calibration  # 👍/👎 change who is woken (ADR-0020)
         if calibration is not None:
             calibration.announce = self.announce_calibration
+        self.cloud = cloud  # the paid model's daily cap as a question (ADR-0028)
+        if cloud is not None and config.asks_over_budget:
+            cloud.ask = self.ask_over_cap
         self._identities = identities
         self._incidents = incidents  # the other cameras' events linked to an alert
         # name prompts waiting for a reply: (chat, prompt message id) → (alert row, face,
@@ -1279,6 +1295,13 @@ class TelegramService:
         now = self._clock()
         if command == "status":
             await self.api.send_message(chat, await self.status_text(), thread_id=thread)
+            if self.cloud is not None and self.cloud.off is not None:
+                at = self.cloud.off.get("at")
+                when = hhmm(float(at), now) if isinstance(at, int | float) else "?"
+                await self.api.send_message(
+                    chat, t("cloud.is_off", time=when), thread_id=thread,
+                    reply_markup=_cloud_keyboard("on"),
+                )  # fmt: skip
             if chat in self.tg.recipient_chats:
                 await self.send_digest(chat, thread=thread)
         elif command == "live":
@@ -1305,6 +1328,11 @@ class TelegramService:
         if not self.allowed(chat):
             return  # never answer strangers, not even with an error
         parts = str(callback.get("data") or "").split(":")
+        if len(parts) == 2 and parts[0] == "b":
+            await self.api.answer_callback_query(
+                callback_id, await self.cloud_button(parts[1], message)
+            )
+            return
         if len(parts) == 3 and parts[0] == "c" and parts[1].isdigit() and parts[2] == "undo":
             assert isinstance(chat, int)  # allowed() said so
             said = await self.undo_calibration(int(parts[1]), chat, message)
@@ -1966,6 +1994,50 @@ class TelegramService:
             await self._failed("late alerts note", exc)
             return not exc.transient
         return True
+
+    # --- the paid model's daily cap (ADR-0028) ---------------------------------------------
+
+    async def ask_over_cap(self, question: OverCap) -> None:
+        """The paid model crossed its daily cap: ask the owner (the first allowed chat), in
+        the alerts topic, whether to keep it on. Raises when Telegram did not take it, so
+        the switch asks again later."""
+        for chat in self.tg.allowed_chats[:1]:
+            await self.api.send_message(
+                chat, say.over_cap_text(question), thread_id=self._thread(chat, "alerts"),
+                reply_markup=_cloud_keyboard("go", "off"), once=True,
+            )  # fmt: skip
+
+    async def cloud_button(self, action: str, message: Mapping[str, Any]) -> str | None:
+        """The buttons keep going (`go`), switch off (`off`) and switch back on (`on`):
+        the switch, then the pressed message says what is in force now, in one line."""
+        switch = self.cloud
+        if switch is None:
+            return t("toast.gone")
+        chat = (message.get("chat") or {}).get("id")
+        message_id = message.get("message_id")
+        if action == "go":
+            question = await switch.answer("continue")
+            text = t("cloud.went_on")
+            if question is not None:
+                text = f"{say.over_cap_text(question)}\n{text}"
+            markup: dict[str, Any] | None = None
+            toast = t("toast.cloud_go")
+        elif action == "off":
+            if switch.off is None:
+                await switch.switch_off("telegram")
+            text, markup, toast = t("cloud.off_done"), _cloud_keyboard("on"), t("toast.cloud_off")
+        elif action == "on":
+            if switch.off is not None:
+                await switch.switch_on("telegram")
+            text, markup, toast = t("cloud.on_done"), _cloud_keyboard("off"), t("toast.cloud_on")
+        else:
+            return t("toast.gone")
+        if isinstance(chat, int) and isinstance(message_id, int):
+            try:
+                await self.api.edit_message_text(chat, message_id, text, reply_markup=markup)
+            except TelegramError as exc:  # the switch is set; only the words did not change
+                await self._failed("paid model button", exc)
+        return toast
 
     # --- calibration (ADR-0020) -------------------------------------------------------------
 

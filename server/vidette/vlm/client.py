@@ -35,6 +35,7 @@ ErrorKind = Literal[
     "budget", "timeout", "network", "auth", "not_found", "rate_limited", "server", "bad_answer",
     "refused",  # the vendor's safety system declined to answer
     "unavailable",  # the client cannot be used here (its SDK is not installed)
+    "off",  # the owner switched the paid model off (ADR-0028)
 ]  # fmt: skip
 FormatMode = Literal["json_schema", "json_object", "prompt"]
 _FALLBACK: dict[FormatMode, FormatMode | None] = {
@@ -52,7 +53,7 @@ class VlmError(Exception):
     def __init__(self, kind: ErrorKind, message: str, *, sent: bool = True) -> None:
         super().__init__(message)
         self.kind = kind
-        self.sent = sent and kind != "budget"
+        self.sent = sent and kind not in ("budget", "off")
 
 
 @dataclass(frozen=True)
@@ -90,8 +91,15 @@ class VisionClient(Protocol):
 
 
 def check_budget(endpoint: VlmEndpoint, usage: DayUsage) -> None:
-    """The day's hard stops, before anything is sent: calls, then estimated dollars."""
+    """The day's hard stops, before anything is sent: the owner's off switch, calls, then
+    estimated dollars (with `on_budget: ask`, the safety stop past the cap asked about)."""
     backend = endpoint.backend.value
+    if usage.off is not None:
+        raise VlmError(
+            "off",
+            f"the paid model is switched off ({usage.off}); switch it on again with the "
+            "bot's button (docs/cloud-judge.md)",
+        )
     if usage.calls >= endpoint.max_calls_per_day:
         raise VlmError(
             "budget",
@@ -100,6 +108,13 @@ def check_budget(endpoint: VlmEndpoint, usage: DayUsage) -> None:
         )
     cap = endpoint.max_usd_per_day
     if cap is not None and usage.usd >= cap:
+        if endpoint.ask_usd_per_day is not None:
+            raise VlmError(
+                "budget",
+                f"daily VLM spend reached the safety stop (${usage.usd:.2f} of ${cap:.2f}, "
+                f"{cap / endpoint.ask_usd_per_day:g}x max_usd_per_day with on_budget: ask, "
+                f"for {backend} today); raise max_usd_per_day or wait until tomorrow",
+            )
         raise VlmError(
             "budget",
             f"daily VLM spend reached (${usage.usd:.2f} of ${cap:.2f} for {backend} today); "

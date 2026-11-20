@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from vidette.people.report import IdentityBrief
 from vidette.telegram import reasons
 from vidette.telegram.i18n import month, n, ordinal, t
+from vidette.vlm.softcap import OverCap
 
 MAX_TEXT = 4096  # Telegram's limit for a message
 LEVEL_ICONS = {0: "🚨", 1: "⚠️"}
@@ -594,6 +595,17 @@ def quiet_text(until: float | None, *, now: float) -> str:
 
 def help_text() -> str:
     return t("help")
+
+
+# --- the paid model's daily cap (ADR-0028) ---------------------------------------------------
+
+
+def over_cap_text(question: OverCap) -> str:
+    """The one question of a day the paid model spent past its cap."""
+    return t(
+        "cloud.over_cap", model=escape(question.model), usd=f"{question.usd:.2f}",
+        cap=f"{question.cap:.2f}", hard=f"{question.hard_stop:.2f}",
+    )  # fmt: skip
 
 
 # --- calibration (ADR-0020) ------------------------------------------------------------------

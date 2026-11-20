@@ -236,6 +236,7 @@ EN: dict[str, str] = {
     "unjudged.not_found": "the model was not found",
     "unjudged.bad_answer": "the judge's answer made no sense",
     "unjudged.unsure": "the judge is not sure",
+    "unjudged.off": "the paid model is switched off",
     "unjudged.no_frames": "no frames",
     # commands
     "cmd.status": "cameras, today's events, the digest",
@@ -296,6 +297,24 @@ EN: dict[str, str] = {
     "judge.cloud": "; clips with people: cloud {model}, today {calls} calls, {usd}",
     "judge.cloud_usd_unknown": "cost unknown (no prices)",
     "judge.cloud_fallbacks": "; {n}× judged locally instead ({why})",
+    # the paid model's daily cap (ADR-0028)
+    "judge.paid_off": "; the paid model is switched off since {time}",
+    "judge.paid_asked": "; the paid model is over ${cap} today (${usd}): asked, no answer yet",
+    "judge.paid_go": "; the paid model is over ${cap} today (${usd}): kept on, stops at ${hard}",
+    "cloud.over_cap": "💸 The paid model ({model}) has spent ${usd} today, more than your ${cap} "
+    "a day. It keeps judging; at ${hard} it stops by itself until midnight. Keep it on?",
+    "cloud.went_on": "✅ The paid model stays on. No more questions today.",
+    "cloud.off_done": "⏸ The paid model is off: the local model judges every clip until you "
+    "switch it back on.",
+    "cloud.on_done": "▶️ The paid model is on again.",
+    "cloud.is_off": "⏸ The paid model has been off since {time}: the local model judges every "
+    "clip.",
+    "kb.cloud_go": "Keep going",
+    "kb.cloud_off": "Switch the paid model off",
+    "kb.cloud_on": "Switch it back on",
+    "toast.cloud_go": "Keeping it on",
+    "toast.cloud_off": "Paid model off",
+    "toast.cloud_on": "Paid model on",
     # taps and replies
     "toast.gone": "This alert is no longer available",
     "toast.who": "Who is it?",
@@ -567,6 +586,7 @@ RU: dict[str, str] = {
     "unjudged.not_found": "модель не найдена",
     "unjudged.bad_answer": "непонятный ответ судьи",
     "unjudged.unsure": "судья не уверен",
+    "unjudged.off": "платная модель выключена",
     "unjudged.no_frames": "нет кадров",
     "cmd.status": "камеры, события за сегодня, сводка",
     "cmd.live": "живое видео (будет в приложении Vidette)",
@@ -622,6 +642,23 @@ RU: dict[str, str] = {
     "judge.cloud": "; клипы с людьми: облако {model}, сегодня {calls} запросов, {usd}",
     "judge.cloud_usd_unknown": "стоимость неизвестна (цены не заданы)",
     "judge.cloud_fallbacks": "; {n}× вместо облака судил локальный ({why})",
+    "judge.paid_off": "; платная модель выключена с {time}",
+    "judge.paid_asked": "; платная модель сегодня сверх ${cap} (${usd}): спросил, ответа нет",
+    "judge.paid_go": "; платная модель сегодня сверх ${cap} (${usd}): продолжаем, стоп на ${hard}",
+    "cloud.over_cap": "💸 Платная модель ({model}) потратила сегодня ${usd}, больше порога "
+    "${cap} в день. Она продолжает проверять; на ${hard} остановится сама до полуночи. "
+    "Продолжать?",
+    "cloud.went_on": "✅ Платная модель работает дальше. Сегодня больше не спрошу.",
+    "cloud.off_done": "⏸ Платная модель выключена: все ролики проверяет локальная, пока не "
+    "включите снова.",
+    "cloud.on_done": "▶️ Платная модель снова включена.",
+    "cloud.is_off": "⏸ Платная модель выключена с {time}: все ролики проверяет локальная.",
+    "kb.cloud_go": "Продолжать",
+    "kb.cloud_off": "Выключить платную модель",
+    "kb.cloud_on": "Включить снова",
+    "toast.cloud_go": "Продолжаем",
+    "toast.cloud_off": "Платная модель выключена",
+    "toast.cloud_on": "Платная модель включена",
     "toast.gone": "Эта тревога уже недоступна",
     "toast.who": "Кто это?",
     "toast.why_false": "Почему ложная? Выберите причину",

@@ -224,6 +224,10 @@ ANTHROPIC_DEFAULTS: dict[str, object] = {
     "effort": "low",
 }
 ANTHROPIC_KEY_ENV = "ANTHROPIC_API_KEY"
+# `on_budget: ask` (ADR-0028): past the cap the bot asks; at this many times the cap the
+# cloud stops until midnight whatever the answer, so a question nobody reads costs at most
+# this much.
+ASK_HARD_STOP_TIMES = 3
 
 
 class VlmPrices(StrictModel):
@@ -281,7 +285,12 @@ class CloudVlmConfig(StrictModel):
     timeout_s: float = Field(default=45.0, gt=0)
     max_calls_per_day: int = Field(default=200, ge=1)
     max_calls_per_minute: int = Field(default=10, ge=1)
-    max_usd_per_day: float | None = Field(default=None, gt=0)  # a hard stop, from prices
+    max_usd_per_day: float | None = Field(default=None, gt=0)  # a stop, from prices
+    # What crossing `max_usd_per_day` does (docs/cloud-judge.md, ADR-0028): `stop`, the
+    # cloud is not called again until midnight; `ask`, it keeps judging and the bot asks the
+    # owner once a day whether to go on or switch the paid model off, with a hard stop at
+    # ASK_HARD_STOP_TIMES the cap. Without a Telegram bot to ask, `ask` works as `stop`.
+    on_budget: Literal["stop", "ask"] = "stop"
     max_output_tokens: int = Field(default=400, ge=50)
     max_image_side: int = Field(default=768, ge=128, le=2048)
     # anthropic: how much the model may think before it answers (low | medium | high |
@@ -299,6 +308,11 @@ class CloudVlmConfig(StrictModel):
             self.base_url = self.base_url.rstrip("/")
         if self.api_key is not None and not self.api_key.strip():
             raise ValueError("understanding.vlm.cloud.api_key is empty")
+        if self.on_budget == "ask" and self.max_usd_per_day is None:
+            raise ValueError(
+                "understanding.vlm.cloud.on_budget is ask but max_usd_per_day is not set: "
+                "there is no amount to ask about; set max_usd_per_day (docs/cloud-judge.md)"
+            )
         if self.preset is CloudPreset.anthropic:
             for key, value in ANTHROPIC_DEFAULTS.items():
                 if key not in self.model_fields_set:
@@ -1382,6 +1396,21 @@ class VidetteConfig(StrictModel):
             self.understanding.vlm.language = BOT_LANGUAGE_NAMES[telegram.language]
         return self
 
+    @property
+    def asks_over_budget(self) -> bool:
+        """`understanding.vlm.cloud.on_budget: ask` in force: a cap to cross and a bot that
+        can ask the owner (ADR-0028); otherwise crossing the cap stops the cloud."""
+        cloud = self.understanding.vlm.cloud
+        telegram = self.notifications.telegram
+        return (
+            cloud is not None
+            and cloud.on_budget == "ask"
+            and cloud.max_usd_per_day is not None
+            and telegram is not None
+            and telegram.enabled
+            and bool(telegram.allowed_chats)
+        )
+
     def watched_cameras(self) -> list[str] | None:
         """Explicit Frigate camera list, or None for `all` / no Frigate configured."""
         if self.frigate is None or self.frigate.cameras == "all":
@@ -1422,6 +1451,12 @@ def designed_feature_warnings(config: VidetteConfig) -> list[str]:
             )
         if vlm.cloud.api == "anthropic":
             warnings += _anthropic_warnings(vlm.cloud)
+        if vlm.cloud.on_budget == "ask" and not config.asks_over_budget:
+            warnings.append(
+                "understanding.vlm.cloud.on_budget: ask needs the Telegram bot "
+                "(notifications.telegram) to ask; without it the cloud stops at "
+                "max_usd_per_day as with on_budget: stop"
+            )
     route = config.understanding.judge
     if route.cloud_for == "candidates" and vlm.cloud is not None:
         warnings.append(
