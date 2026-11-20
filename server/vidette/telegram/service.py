@@ -153,6 +153,10 @@ UNJUDGED_REASONS = (  # what a verdict's summary says → `unjudged.<key>` in th
     ("no frames", "no_frames"),
     ("switched off", "off"),
 )
+# Who sent an alert to the digest (`intent.lowered.by`) → what a test's note and the
+# digest say; a learned preference otherwise (ADR-0033, ADR-0037)
+WHY_LOWERED = {"rule": "why.rule", "household": "why.household"}
+DIGEST_LOWERED = {"rule": "digest.ruled", "household": "digest.household"}
 
 
 def _test_keyboard(*actions: str) -> dict[str, Any]:
@@ -663,14 +667,14 @@ class TelegramService:
             if route == "alert" and calibrated is not None:
                 route = "digest"  # a step of calibration (ADR-0020); the digest lists it
             if route == "alert" and lowered is not None:
-                route = "digest"  # a rule or the household's preference (ADR-0033)
+                route = "digest"  # only the household (ADR-0037), a rule or a preference
             note = None
             if test and route != "alert":
                 note = self._why_digest(alert, wake, people, persons, quiet, verdict)
                 if alert and calibrated is not None and note == t("why.plain"):
                     note = t("why.calibrated")
                 elif alert and lowered is not None and note == t("why.plain"):
-                    note = t("why.rule" if lowered.get("by") == "rule" else "why.lowered")
+                    note = t(WHY_LOWERED.get(str(lowered.get("by")), "why.lowered"))
             elif route != "alert":
                 continue
             targets.append((chat, note))
@@ -2624,14 +2628,17 @@ class TelegramService:
                 people = (row.intent or {}).get("people")
                 counted = verdict.get("persons")
                 persons = counted if isinstance(counted, int) else None
-                title = self._level_title(policy, verdict.get("level"))
+                lowered = digest_bound(row.intent)
+                if lowered is not None and lowered.get("by") == "household":  # ADR-0037
+                    title = self._scenario_title(policy, verdict.get("label"))  # not "critical"
+                else:
+                    title = self._level_title(policy, verdict.get("level"))
                 if known_only(people if isinstance(people, Mapping) else None, persons):
                     title += ", " + say.who_line(people, persons, names=self.tg.names)
-                lowered = digest_bound(row.intent)
                 if say.calibrated(row.intent) is not None:
                     title += t("digest.calibrated")
-                elif lowered is not None:  # a rule or the household's preference (ADR-0033)
-                    title += t("digest.ruled" if lowered.get("by") == "rule" else "digest.lowered")
+                elif lowered is not None:  # the household, a rule or a preference
+                    title += t(DIGEST_LOWERED.get(str(lowered.get("by")), "digest.lowered"))
                 # the deep look's words when there are some: more frames, plainer prose
                 description = deep.get("description") or said(verdict)
                 day.notable.append(

@@ -942,8 +942,10 @@ class PolicyConfig(StrictModel):
     cameras: list[str] | Literal["all"] = "all"  # Frigate camera names
     sensitivity: Sensitivity = Sensitivity.balanced
     actions: list[str] = Field(default_factory=lambda: ["notify"])
-    # With people: enabled, "quiet" tells the judge that people recognized as known never
-    # need an alert by themselves; "judge" only reports who was seen (docs/people.md).
+    # With people: enabled, "quiet": the household's own comings and goings need no alert.
+    # An alert, at any level, goes to the digest when the face check is sure everyone
+    # present is enrolled (ADR-0037); a judge without levels is also told so. "judge" only
+    # reports who was seen (docs/people.md).
     known_people: Literal["judge", "quiet"] = "judge"
     # Levels (docs/telegram.md#levels): the judge picks one scenario, the scenario's level
     # decides whether it is an alert and who wakes. Highest level first. Without levels the

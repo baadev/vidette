@@ -501,6 +501,9 @@ EN: dict[str, str] = {
     "why.rule": "Without the test this would have gone to the digest: a digest-only rule.",
     "digest.lowered": " · in the digest: like the ones you did not need",
     "digest.ruled": " · in the digest by your rule",
+    "why.household": "Without the test this would have gone to the digest: only our own "
+    "people, recognised for sure.",
+    "digest.household": " (no alarm needed)",
     "status.useful_head": "<b>Useful</b>, of the rated alerts: 24 h · 7 d",
     "status.useful_total": "All: {day} · {week}{inferred}",
     "status.useful_inferred": " ({n} from the old 👍/👎)",
@@ -985,6 +988,8 @@ RU: dict[str, str] = {
     "why.rule": "Без проверки это ушло бы в сводку: правило «только в сводку».",
     "digest.lowered": " · в сводке: похоже на ненужные вам",
     "digest.ruled": " · в сводке по вашему правилу",
+    "why.household": "Без проверки это ушло бы в сводку: в кадре только свои, узнаны уверенно.",
+    "digest.household": " (тревога не нужна)",
     "status.useful_head": "<b>Полезность</b> отмеченных тревог: 24 ч · 7 дн",
     "status.useful_total": "Всего: {day} · {week}{inferred}",
     "status.useful_inferred": " (из них {n} по старым 👍/👎)",

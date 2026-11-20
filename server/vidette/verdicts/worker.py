@@ -80,6 +80,12 @@ Test mode (vidette.testmode, `/test` in the bot): an event that started during a
 judged with the household as strangers (the judge's facts, no reference photos of them,
 no `known_people: quiet` rule; so the household-vehicles rule and the preference guard
 read them too) and keeps `intent.test_mode`; the face check's own report is kept as it is.
+
+Only the household (vidette.people.quiet, ADR-0037): an alert of a `known_people: quiet`
+policy, at any level, goes to the digest (`intent.lowered`, `by: household`) when the face
+check is sure everyone present is someone enrolled; an early window's such alert waits
+for the whole clip. It comes before calibration and the learned preferences, and never
+acts in test mode.
 """
 
 from __future__ import annotations
@@ -107,6 +113,7 @@ from vidette.ffmpeg import MediaToolError, extract_frame
 from vidette.frigate.client import Frame
 from vidette.incident.mode import IncidentMode
 from vidette.people.check import CropWriter, PersonSource, crop_writer
+from vidette.people.quiet import household_quiet
 from vidette.people.report import PeopleReport
 from vidette.preferences.guard import lowering
 from vidette.preferences.memory import PreferenceMemory
@@ -229,6 +236,11 @@ def early_may_alert(policy: PolicyConfig, verdict: Verdict) -> bool:
     (`wake: always`); other levels wait for the whole clip. A policy without levels keeps
     its early alerts."""
     return not policy.levels or policy.wake_for(verdict.label) is Wake.always
+
+
+def _quiets(record: dict[str, Any] | None) -> bool:
+    """The household's quiet rule sends this alert to the digest (ADR-0037)."""
+    return record is not None and not record.get("kept")
 
 
 class VerdictWorker:
@@ -901,8 +913,13 @@ class VerdictWorker:
         decided = [(p, v) for p, v in results if not v.abstained]
         if incident.partial:
             # the first seconds alert only for levels that wake for anyone (ADR-0017): a
-            # person who seems to stop in 8 s mostly walks on, and the whole clip says so
-            alerting = [(p, v) for p, v in alerting if early_may_alert(p, v)]
+            # person who seems to stop in 8 s mostly walks on, and the whole clip says so;
+            # only the household, for sure, never (ADR-0037): the whole clip decides
+            alerting = [
+                (p, v)
+                for p, v in alerting
+                if early_may_alert(p, v) and not _quiets(self._household(intent, p, v))
+            ]
             if alerting and await self._calibrated(*alerting[0], incident.camera):
                 alerting = []  # a calibration step keeps it out of the alerts for now
             if not alerting:  # nothing yet: the whole clip decides
@@ -915,15 +932,11 @@ class VerdictWorker:
                 "event.confirmed",
             )  # fmt: skip
         if alerting:
-            policy, verdict = alerting[0]
             self.status.confirmed += 1
-            calibrated = (
-                None if early_alert else await self._calibrated(policy, verdict, row.camera)
-            )
-            if calibrated is not None:  # confirmed, but for the digest (ADR-0020)
-                intent["calibration"] = calibrated
-            elif not early_alert:  # a rule or the household's preference (ADR-0033)
-                self._lower(intent, policy, verdict, row)
+            if early_alert:  # it woke already: the clip's verdict completes that alert
+                policy, verdict = alerting[0]
+            else:
+                policy, verdict = await self._who_wakes(intent, alerting, row)
             topic = "event.updated" if early_alert else "event.confirmed"
             return await self._settle(
                 row.id, EventState.confirmed, verdict.rationale, intent, policy.name, topic
@@ -1059,12 +1072,7 @@ class VerdictWorker:
                 second_opinion=True,
             )  # fmt: skip
         if alerting:  # the first judge said no or could not tell: a late alert
-            policy, verdict = alerting[0]
-            calibrated = await self._calibrated(policy, verdict, row.camera)
-            if calibrated is not None:
-                intent["calibration"] = calibrated
-            else:
-                self._lower(intent, policy, verdict, row)
+            policy, verdict = await self._who_wakes(intent, alerting, row)
             self.status.confirmed += 1
             self.status.second_alerts += 1
             return await self._settle(
@@ -1323,13 +1331,52 @@ class VerdictWorker:
         )
         return None if found is None else found.record()
 
+    def _household(
+        self, intent: dict[str, Any], policy: PolicyConfig, verdict: Verdict
+    ) -> dict[str, Any] | None:
+        """The household's quiet rule on this alert (`known_people: quiet`, ADR-0037)."""
+        protect = (
+            *self._config.understanding.preferences.protect,
+            *self._config.calibration.protect,
+        )
+        return household_quiet(policy, verdict_record(policy, verdict), intent, protect=protect)
+
+    async def _who_wakes(
+        self, intent: dict[str, Any], alerting: list[tuple[PolicyConfig, Verdict]], row: EventRow
+    ) -> tuple[PolicyConfig, Verdict]:
+        """The alert the event is, and whether it wakes anyone: only the household, for
+        sure (ADR-0037), sends it to the digest; else a calibration step (ADR-0020), a
+        rule or the household's preference (ADR-0033) may. An alert of a policy the
+        household's rule does not quiet goes first."""
+        records = [self._household(intent, policy, verdict) for policy, verdict in alerting]
+        waking = [i for i, record in enumerate(records) if not _quiets(record)]
+        if not waking:  # everyone present is the household: the digest
+            intent["lowered"] = records[0]
+            self.status.lowered += 1
+            return alerting[0]
+        policy, verdict = alerting[waking[0]]
+        calibrated = await self._calibrated(policy, verdict, row.camera)
+        if calibrated is not None:  # confirmed, but for the digest (ADR-0020)
+            intent["calibration"] = calibrated
+        else:
+            self._lower(intent, policy, verdict, row, household=records[waking[0]])
+        return policy, verdict
+
     def _lower(
-        self, intent: dict[str, Any], policy: PolicyConfig, verdict: Verdict, row: EventRow
+        self,
+        intent: dict[str, Any],
+        policy: PolicyConfig,
+        verdict: Verdict,
+        row: EventRow,
+        *,
+        household: dict[str, Any] | None = None,
     ) -> None:
         """`intent.lowered` when a `digest_only` rule or the judge's reading of the
         household's examples asks to send this alert to the digest (ADR-0033); with
         `kept` when a protection keeps it waking (vidette.preferences.guard). In test
-        mode the household counts as strangers here too."""
+        mode the household counts as strangers here too. `household`: the household's
+        quiet rule asked and something kept it waking; kept unless a rule or a
+        preference sends the alert to the digest."""
         found = lowering(
             policy,
             verdict_record(policy, verdict),
@@ -1339,6 +1386,8 @@ class VerdictWorker:
             settings=self._config.understanding.preferences,
             also_protect=self._config.calibration.protect,
         )
+        if household is not None and (found is None or found.get("kept")):
+            found = household
         if found is not None:
             intent["lowered"] = found
             self.status.lowered += 0 if found.get("kept") else 1

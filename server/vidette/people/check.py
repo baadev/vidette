@@ -162,6 +162,18 @@ def _own_score(group: _Group) -> float:
     )
 
 
+def _own_threshold(group: _Group) -> float | None:
+    """The person's own threshold their recognised faces cleared (ADR-0037)."""
+    return next(
+        (
+            o.match.threshold
+            for o in group.obs
+            if o.match is not None and o.match.person == group.person
+        ),
+        None,
+    )
+
+
 def build_report(
     frames: list[list[DetectedFace]],
     gallery: Gallery,
@@ -308,6 +320,7 @@ def build_report(
                     "person": group.person,
                     "name": group.name,
                     "score": round(score, 3),
+                    "threshold": _own_threshold(group) if status == "known" else None,
                     "closest": closest,
                     "frames": sorted({o.frame for o in group.obs}),
                     "faces": len(group.obs),

@@ -145,6 +145,7 @@ class Match:
     score: float  # the matched person's score, or the best score for anyone
     closest: str | None  # the nearest person's id, matched or not
     ambiguous: bool = False
+    threshold: float | None = None  # a match: that person's own threshold it cleared
 
 
 @dataclass(frozen=True)
@@ -176,7 +177,10 @@ class Gallery:
                 return Match(
                     person=None, name=None, score=best_score, closest=best.id, ambiguous=True
                 )
-        return Match(person=best.id, name=best.name, score=best_score, closest=best.id)
+        return Match(
+            person=best.id, name=best.name, score=best_score, closest=best.id,
+            threshold=best.threshold,
+        )  # fmt: skip
 
 
 def effective_threshold(person: Person, base: float) -> float:

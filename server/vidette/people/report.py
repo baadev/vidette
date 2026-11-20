@@ -110,6 +110,9 @@ class SeenPerson(BaseModel):
     person: str | None = None  # known: the person's id
     name: str | None = None  # known: the display name
     score: float  # known: the best score for that person; unknown: the best for anyone
+    # known: that person's own threshold when checked (the global one, or higher after
+    # "not them" answers); None in reports made before it was kept (ADR-0037)
+    threshold: float | None = None
     closest: str | None = None  # unknown: the nearest enrolled id (local debugging only)
     frames: list[int] = Field(default_factory=list)  # indexes of the frames checked
     faces: int = 1  # detections grouped here

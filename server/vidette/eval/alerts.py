@@ -61,6 +61,7 @@ from vidette.core.events import InProcessEventBus
 from vidette.core.incidents import Incident
 from vidette.db import Database, EventRow, read_events
 from vidette.events.intake import EventIntake
+from vidette.people.quiet import household_quiet
 from vidette.preferences import metrics as usefulness
 from vidette.preferences.guard import lowering
 from vidette.preferences.ratings import read as read_rating
@@ -89,6 +90,7 @@ _DECIDING = (
     "telegram/routing.py",
     "preferences/guard.py",
     "people/check.py",
+    "people/quiet.py",
     "people/references.py",
     "cameraai/evidence.py",
 )
@@ -293,7 +295,8 @@ def fingerprint(config: VidetteConfig, *, judge: str) -> str:
 
 def would_wake(config: VidetteConfig, row: EventRow) -> tuple[bool, str | None]:
     """Whether the Telegram routing would wake anyone for this event (as
-    `TelegramService.notify_event` decides, without quiet hours and calibration)."""
+    `TelegramService.notify_event` decides, without quiet hours and calibration): the
+    level, the household's quiet rule (ADR-0037) and the policy's digest_only rules."""
     if row.state != "confirmed":
         return False, None
     verdict = alerting_verdict(row.intent, row.policy)
@@ -305,6 +308,11 @@ def would_wake(config: VidetteConfig, row: EventRow) -> tuple[bool, str | None]:
     people = people if isinstance(people, Mapping) and "seen" in people else None
     persons = verdict.get("persons") if isinstance(verdict.get("persons"), int) else None
     route = decide(wake, people, persons, quiet=False)
+    if route == "alert" and policy is not None:  # only the household, for sure (ADR-0037)
+        protect = (*config.understanding.preferences.protect, *config.calibration.protect)
+        found = household_quiet(policy, verdict, row.intent, protect=protect)
+        if found is not None and not found.get("kept"):
+            route = "digest"
     if route == "alert" and policy is not None:  # the policy's digest_only (ADR-0033)
         settings = config.understanding.preferences.model_copy(update={"enabled": False})
         found = lowering(

@@ -34,7 +34,9 @@ class PolicyText:
     """What the judge is told: the policy's name and its plain-language description.
 
     `known_people`: "quiet" adds the rule that people recognized as known never need an
-    alert by themselves (docs/people.md); "judge" (default) only reports who was seen.
+    alert by themselves (docs/people.md), told to a judge without levels; at any level the
+    rule is applied after the judge (vidette.people.quiet, ADR-0037). "judge" (default)
+    only reports who was seen.
     `levels`: with levels the judge names one scenario (or "other") instead of answering
     alert / silent, and the scenario's level decides whether it is an alert."""
 

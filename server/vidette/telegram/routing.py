@@ -9,6 +9,11 @@
 known or familiar face, no other face, and the judge counted no more people than were
 recognized. No face check, a face too small to tell, or a judge that did not count people
 all mean "not known", which wakes (the fail-toward-alerting rule of ADR-0012).
+
+What the worker decided after the judge comes on top, at any level: `intent.lowered`
+sends the alert to the digest when a `known_people: quiet` policy's face check was sure
+only the household was there (vidette.people.quiet, ADR-0037), or a `digest_only` rule
+or a learned preference asked (ADR-0033).
 """
 
 from __future__ import annotations
