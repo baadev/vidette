@@ -251,6 +251,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     deep_cli.add_arguments(deep)
 
+    from vidette.archive import cli as archive_cli
+
+    archive = subparsers.add_parser(
+        "archive",
+        help="the encrypted off-site copy of the clips, and vacation mode (docs/archive.md)",
+    )
+    archive_cli.add_arguments(archive)
+
     from vidette.triage import cli as triage_cli
 
     triage = subparsers.add_parser(
@@ -261,6 +269,8 @@ def main(argv: list[str] | None = None) -> int:
     triage_cli.add_arguments(triage)
 
     args = parser.parse_args(argv)
+    if args.command == "archive":
+        return archive_cli.run(args)
     if args.command == "triage":
         return triage_cli.run(args)
     if args.command == "policy":

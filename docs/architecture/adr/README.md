@@ -42,3 +42,4 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0031](0031-a-new-clip-beats-an-old-one-nobody-needs.md) | Pruning: a new clip beats an old one nobody needs; faces keep their video within a quarter of the cap | accepted |
 | [0032](0032-the-household-s-own-vehicles.md) | The household's own vehicles: the judges know them, and a policy rule says who may touch them | accepted, amends 0029 and 0030 |
 | [0033](0033-useful-or-not-and-what-it-teaches.md) | Useful or not, and what it teaches: examples for the judges, a digest at most, rules on a tap | accepted, amends 0013 and 0020 |
+| [0035](0035-rings-in-ram-an-encrypted-archive-and-vacation.md) | The rings live in RAM, the clips go to an encrypted archive, and vacation keeps everything | accepted, amends 0011 and 0031 |

@@ -95,6 +95,7 @@ managed_cameras:                  # cameras added from the web app (cameras-in-t
   max_size: 15GB                  # clips per camera; the oldest nothing needs make room
   min_free: 10GB                  # recording stops below this much free disk
   ring_size: 1GB                  # per camera: the last minutes, to cut clips with pre-roll
+  ring_dir: null                  # the rings on a RAM disk: <ring_dir>/<camera>/ (ADR-0035)
   early: 8s                       # judge a clip's first seconds while it is recorded; 0s: off
   discovery:
     enabled: true                 # the "Find cameras on my network" button
@@ -543,6 +544,37 @@ incident:
   look_confirm_timeout: 90s       # the model's "same person?" answer, at most this long
   mode_file: null                 # default: incident-mode.json next to storage.database
 ```
+
+## `archive`
+
+Encrypted copies of the collected clips on another machine or disk, at night, and
+vacation mode ([archive.md](archive.md), ADR-0035).
+
+```yaml
+archive:
+  enabled: false
+  target: null                    # user@host:path | ssh://user@host:port/path | a folder
+  ssh_options: []                 # extra ssh arguments, e.g. ["-i", "~/.ssh/archive"]
+  encrypt: true                   # age; false only for a disk as private as this one
+  recipient: null                 # the age public key (age1…), from `vidette archive keygen`
+  recipient_file: null            # ...or a file with it
+  identity_file: null             # the private key, for restore (it never leaves here)
+  age: age                        # the age binary: a name on PATH or a path
+  keep_days: 7                    # the target keeps this many days (by the clip's day)
+  max_size: null                  # ...and at most this much; the oldest days go first
+  min_free: 20GB                  # nothing is sent while the target has less free
+  keep_local: forever             # here: copied clips older than this go (e.g. 1d)
+  window: 01:00-07:00             # when serve runs it, local time
+  bandwidth: 3MB                  # bytes per second
+  vacation_every: 1h              # on vacation: a run this often, any time of day
+  vacation_bandwidth: 1MB         # ...at this rate outside the window
+  settle: 30m                     # clips younger than this wait for the next run
+  datasets: []                    # default: every clip folder and app-managed camera
+```
+
+`keep_local` deletes only clips whose copy is verified and that nothing else keeps (the
+rules of `--prune-oldest`). On vacation (`vidette archive vacation on`, the bot's
+/vacation) nothing is deleted on either side.
 
 ### `assistant`
 

@@ -74,6 +74,8 @@ def recorder_command(
         command += ["--early", managed.early]
     if camera.mode == "continuous":
         command += ["--continuous", "--ring-size", managed.ring_size]
+        if managed.ring_dir is not None:
+            command += ["--ring-dir", str(managed.ring_dir.expanduser())]
     if config_path is not None and config_path.is_file():
         # the oldest clips nothing needs make room; the server's own database says which
         command += ["--prune-oldest", "--serve-config", str(config_path)]

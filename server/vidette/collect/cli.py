@@ -25,7 +25,7 @@ from vidette.collect.continuous import (
     ContinuousSettings,
     default_hwaccel,
 )
-from vidette.collect.disk import DiskLimits, dir_size, measure
+from vidette.collect.disk import DiskLimits, dir_size, free_bytes, measure
 from vidette.collect.motion import OVERLAY_MASK, MotionSettings, Region, parse_fraction
 from vidette.collect.prune import (
     FACE_SHARE,
@@ -224,7 +224,28 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--ring-min-age",
         default="30m",
         help="never delete younger ring segments for --ring-size (the free-space floor "
-        "still wins): the last half hour can always be cut out again",
+        "still wins): the last half hour can always be cut out again. Not with --ring-dir, "
+        "where --ring-size is the cap",
+    )
+    continuous.add_argument(
+        "--ring-dir",
+        type=Path,
+        default=None,
+        help="keep the ring (and the clips being cut from it) in DIR/<camera>/ instead of "
+        "the dataset: a RAM disk, so the stream that passes through the ring never touches "
+        "the SSD (deploy/macos/vidette-ramdisk.sh). Missing at start: waited for "
+        "(--ring-wait), then a ring in the dataset with a warning, until it appears",
+    )
+    continuous.add_argument(
+        "--ring-wait",
+        default="30s",
+        help="with --ring-dir: at start, wait this long for a missing ring dir",
+    )
+    continuous.add_argument(
+        "--ring-min-free",
+        default="64MB",
+        help="with --ring-dir: the ring's disk keeps this much free (several cameras and "
+        "the clips being cut share it)",
     )
     continuous.add_argument("--preroll", default="3s", help="video kept before the motion")
     continuous.add_argument("--postroll", default="3s", help="video kept after the motion")
@@ -355,11 +376,15 @@ def continuous_from_args(args: argparse.Namespace) -> ContinuousSettings:
     hwaccel = {"auto": default_hwaccel(), "none": None}.get(args.hwaccel, args.hwaccel)
     if hwaccel is not None and not re.match(r"^[a-z0-9_]+$", hwaccel):
         raise ValueError("--hwaccel takes auto, none or an ffmpeg -hwaccel name")
+    ring_dir = getattr(args, "ring_dir", None)
     settings = ContinuousSettings(
         segment_s=parse_duration(args.segment),
         ring_max_bytes=parse_size(args.ring_size),
         ring_max_age_s=parse_duration(args.ring_keep),
         ring_min_age_s=parse_duration(args.ring_min_age),
+        ring_dir=None if ring_dir is None else Path(ring_dir).expanduser().absolute(),
+        ring_wait_s=parse_duration(getattr(args, "ring_wait", "30s")),
+        ring_min_free_bytes=parse_size(getattr(args, "ring_min_free", "64MB")),
         preroll_s=parse_duration(args.preroll),
         postroll_s=parse_duration(args.postroll),
         motion=motion,
@@ -369,6 +394,10 @@ def continuous_from_args(args: argparse.Namespace) -> ContinuousSettings:
         raise ValueError("--segment must be between 2 s and 10 min")
     if settings.preroll_s > 30 or settings.postroll_s > 30:
         raise ValueError("--preroll and --postroll are at most 30 s")
+    if settings.ring_dir is not None:
+        repo = git_work_tree(settings.ring_dir)
+        if repo is not None:
+            raise ValueError(f"--ring-dir {settings.ring_dir} is inside the git work tree {repo}")
     return settings
 
 
@@ -514,14 +543,27 @@ async def _check(
             f"silence limit {format_duration(settings.silence_s)}"
         )
         return 0 if blocked is None else 1
-    ring_bytes = dir_size(settings.dataset / RING_DIR)
+    ring_path = settings.dataset / RING_DIR
+    if continuous.ring_dir is not None:
+        if continuous.ring_dir.is_dir():
+            ring_path = continuous.ring_dir / settings.camera / RING_DIR
+            print(
+                f"ring dir {continuous.ring_dir}: {format_size(free_bytes(continuous.ring_dir))}"
+                f" free (kept above {format_size(continuous.ring_min_free_bytes)})"
+            )
+        else:
+            print(
+                f"ring dir {continuous.ring_dir} is missing (a RAM disk not mounted?): the "
+                f"ring would be kept in {ring_path} until it appears"
+            )
+    ring_bytes = dir_size(ring_path)
     room = ring_bytes + disk.free_bytes - settings.limits.min_free_bytes - CLIP_RESERVE_BYTES
     print(
         f"ring     {format_size(ring_bytes)} of {format_size(continuous.ring_max_bytes)}, "
         f"segments of {format_duration(continuous.segment_s)}, kept at most "
         f"{format_duration(continuous.ring_max_age_s)}"
     )
-    if room < continuous.ring_max_bytes:
+    if ring_path.parent == settings.dataset and room < continuous.ring_max_bytes:
         print(
             f"         free space allows only {format_size(max(0, room))}: the ring will be "
             "smaller (clips come first)"

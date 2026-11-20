@@ -5,7 +5,9 @@ Layout inside the dataset folder (the `vidette eval` format, docs/eval.md):
     clips/20261114-210304.mp4      the wake period or motion, stream-copied (no re-encode)
     clips/20261114-210304.json     ClipMeta: when, how long, codec, why it stopped
     frames/20261114-210304/1.jpg   4 to 8 key frames spread over the clip (≤ 1280 px)
-    .partial/<epoch>.mkv.part      a recording in progress (or left by a crash)
+    .partial/<epoch>.mkv.part      a recording in progress (or left by a crash); a clip
+                                   cut from a ring on its own disk (`--ring-dir`) is cut
+                                   next to that ring instead and only its MP4 lands here
     .early/20261114-210304.mp4     with --early: the first seconds while it still records,
     .early/20261114-210304.json    EarlyMeta; the clip that follows gets the same id
 
@@ -22,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -258,7 +261,7 @@ async def finalize(
         # Some camera codecs do not fit MP4; Matroska is a valid dataset format too.
         clip = clips / f"{entry_id}.mkv"
         logger.warning("keeping %s as Matroska: %s", clip.name, exc)
-        part.replace(clip)
+        shutil.move(part, clip)  # the part may be on another disk (a RAM disk ring)
     part.unlink(missing_ok=True)
 
     times = frame_times(info.duration_s, frame_count(info.duration_s))
@@ -319,10 +322,15 @@ async def adopt_leftovers(
     min_seconds: float,
     rotation: int = 0,
     trigger: Literal["wake", "motion"] = "wake",
+    scratch: Path | None = None,
 ) -> list[ClipMeta]:
-    """Finalize partial recordings an interrupted run left behind (crash, kill, reboot)."""
+    """Finalize partial recordings an interrupted run left behind (crash, kill, reboot),
+    in the dataset's `.partial/` and in `scratch` (where clips cut from a ring on its own
+    disk are cut first)."""
     adopted: list[ClipMeta] = []
-    for part in sorted((dataset / PARTIAL_DIR).glob(f"*{PART_SUFFIX}")):
+    folders = [dataset / PARTIAL_DIR, *([scratch] if scratch is not None else [])]
+    parts = [part for folder in folders for part in sorted(folder.glob(f"*{PART_SUFFIX}"))]
+    for part in parts:
         stem = part.name.removesuffix(PART_SUFFIX)
         started = int(stem) / 1000 if stem.isdigit() else part.stat().st_mtime
         meta = await finalize(

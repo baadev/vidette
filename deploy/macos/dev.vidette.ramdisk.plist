@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd agent that creates the RAM disk for the collectors' rings at login
+  (docs/collect.md, "The ring in RAM"). It runs once and exits; the disk stays
+  until the Mac restarts or it is ejected.
+
+    install -m 755 deploy/macos/vidette-ramdisk.sh ~/.config/vidette/vidette-ramdisk.sh
+    sed -e "s|__HOME__|$HOME|" deploy/macos/dev.vidette.ramdisk.plist \
+        > ~/Library/LaunchAgents/dev.vidette.ramdisk.plist
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.vidette.ramdisk.plist
+
+  Then give each collector the option ring-dir /Volumes/VidetteRAM. A collector that starts
+  before the disk exists waits for it, then falls back to a ring in its dataset folder with
+  a warning, and moves the ring to the disk as soon as it appears.
+
+  Size: 1400 MB holds two 4K cameras and one 1080p camera with 300, 250 and 100 MB rings
+  and three clips being cut at once. The memory is used as the disk fills and comes back
+  only when it is ejected: hdiutil detach /Volumes/VidetteRAM
+  Logs: ~/Library/Logs/vidette-ramdisk.log
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.vidette.ramdisk</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>__HOME__/.config/vidette/vidette-ramdisk.sh</string>
+    <string>VidetteRAM</string>
+    <string>1400</string>
+  </array>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/vidette-ramdisk.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/vidette-ramdisk.log</string>
+</dict>
+</plist>

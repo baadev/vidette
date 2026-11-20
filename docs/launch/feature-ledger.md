@@ -62,6 +62,8 @@ Last full review: 2026-11-20.
 | [One command to set up a Reolink camera, focus included](#one-command-to-set-up-a-reolink-camera-focus-included) | list | live | 2026-11-20 |
 | [Frigate as a source; webhooks, Apprise, web push, MQTT](#frigate-as-a-source-webhooks-apprise-web-push-mqtt) | list | live | 2026-11-14 |
 | [The bot in English or Russian](#the-bot-in-english-or-russian) | list | live | 2026-11-16 |
+| [An encrypted archive on a machine of your own](#an-encrypted-archive-on-a-machine-of-your-own) | list | experimental | 2026-11-21 |
+| [Vacation: nothing is deleted until you are back](#vacation-nothing-is-deleted-until-you-are-back) | list | experimental | 2026-11-21 |
 | [Silent: built, not advertised](#silent-built-not-advertised) | silent | | |
 
 ## Headline
@@ -600,6 +602,54 @@ Last full review: 2026-11-20.
 - **Status:** live.
 - **Tier:** list, at the end.
 
+### An encrypted archive on a machine of your own
+
+- **For you:** a week (or as much as fits) of clips on another computer, a NAS or a USB
+  disk, copied at night at a rate you set. Each clip is encrypted on the Vidette machine
+  before it leaves, so the other machine only holds ciphertext; each copy is checked
+  against its checksum before it counts, and only then may the local clip go. Restore a
+  day or one clip with one command, or with `age` and `tar` alone.
+- **Since:** 2026-11-21 ([ADR-0035](../architecture/adr/0035-rings-in-ram-an-encrypted-archive-and-vacation.md)).
+- **Status:** experimental. Tested against a folder and a fake SSH host; first nights on
+  a test deployment pending.
+- **Others:**
+  - Frigate has no off-site copy; users script rclone or Python uploaders, without
+    encryption, and note that files are uploaded before Frigate knows if they matter
+    ([discussion 4315](https://github.com/blakeblackshear/frigate/discussions/4315),
+    [discussion 2689](https://github.com/blakeblackshear/frigate/discussions/2689),
+    [a write-up](https://helgeklein.com/blog/how-to-sync-backup-frigate-nvr-recordings-to-offsite-cloud-storage/)).
+  - Blue Iris uploads clips over FTP or FTPS and does not delete old ones there
+    ([IPCamTalk](https://ipcamtalk.com/threads/ftp-backup-off-site-backup.78825)).
+  - Synology Surveillance Station is the closest: Archive Vault copies recordings to
+    another Synology on a schedule with a bandwidth limit, and C2 Backup for
+    Surveillance encrypts client-side, but into Synology's paid cloud
+    ([C2](https://c2.synology.com/en-us/surveillance),
+    [recording features](https://www.synology.com/surveillance/feature/recording_playback)).
+  - The camera vendors' clouds (Reolink, Eufy, Ring) are subscriptions to their servers.
+  - Not found: client-side encrypted copies to any machine you already own, with
+    retention on both sides tied to what the alerts and labels still need.
+- **Demand:** the Frigate threads above (people building it themselves); no larger
+  thread found. Modest, but it is the standard advice for any recorder that can be
+  stolen with the footage on it.
+- **Tier:** list. Not rare enough to lead (Synology has most of it); a solid line in the
+  capabilities list.
+
+### Vacation: nothing is deleted until you are back
+
+- **For you:** one tap in the bot (/vacation) and nothing is deleted, here or in the
+  archive, until you turn it off; the archive copies every hour instead of every night.
+  `/status` says it is on.
+- **Since:** 2026-11-21 ([ADR-0035](../architecture/adr/0035-rings-in-ram-an-encrypted-archive-and-vacation.md)).
+- **Status:** experimental.
+- **Others:** not found as a feature. Recorders have fixed retention settings: overwrite
+  after N days, or a number of days that is never overwritten
+  ([Reolink](https://support.reolink.com/hc/en-us/articles/900003747226),
+  [a Reolink forum answer](https://community.reolink.com/post/9412)); arming modes
+  (Home / Away) in consumer apps change alerts, not retention.
+- **Demand:** no thread found asking for it by name; the owner of a test deployment asked
+  for it.
+- **Tier:** list, near the end: small, convenient, unproven demand.
+
 ## Silent: built, not advertised
 
 Fixes, internals and table stakes. They are documented where someone needs them to use
@@ -607,6 +657,7 @@ the product; they are not selling points.
 
 | What | Since | Why silent |
 |---|---|---|
+| The ring in RAM (`--ring-dir`): the SSD sees only kept clips | 2026-11-21 | Table stakes: Frigate's install docs suggest a tmpfs for its segment cache to spare the SSD ([installation](https://docs.frigate.video/frigate/installation)). |
 | Cameras added from the web app, camera health, the setup checklist | 2026-11-20 | Table stakes: every recorder adds cameras in its UI (Frigate 0.17+ has a camera wizard). The quickstart points to it as usage. |
 | Camera tags for clips (`devices:`, picture quality) | 2026-11-20 | Dataset hygiene for `vidette eval`. |
 | Pruning: a new clip beats an old one nobody needs | 2026-11-20 | A fix: a full folder should never stop a camera. |

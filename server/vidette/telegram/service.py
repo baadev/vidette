@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import ValidationError
 
+from vidette.archive import status as archive_status
 from vidette.assistant.agent import Assistant, clean_answer
 from vidette.assistant.tools import Tools
 from vidette.calibration.service import Calibrator, Change, safe_review
@@ -104,6 +105,7 @@ from vidette.telegram.routing import (
 )
 from vidette.telegram.suggestions import PREFIX as SUGGESTION_PREFIX
 from vidette.telegram.suggestions import SuggestionDesk
+from vidette.vacation import set_vacation, vacation_path
 from vidette.verdicts import compare
 from vidette.verdicts.frames import spread
 from vidette.vlm.budget import MetaLedger
@@ -133,7 +135,9 @@ REFRESH_TOPICS = frozenset({"event.updated", "event.dismissed"})  # the whole cl
 EARLY_MARK = ".early"  # a clip path inside a dataset's early windows
 MAX_DIGEST_EVENTS = 5000
 _FAILURE_EMIT_EVERY = 10
-COMMANDS = ("status", "live", "quiet", "tuning", "label", "help")  # `cmd.<name>` in the catalog
+COMMANDS = ("status", "live", "quiet", "tuning", "label", "vacation", "help")  # `cmd.<name>`
+VACATION_WORDS = frozenset({"vacation", "отпуск"})  # /vacation, and typed in Russian
+VACATION_ON_WORDS = frozenset({"on", "вкл", "да"})
 QUIET_OFF_WORDS = frozenset({"off", "stop", "выкл", "стоп"})  # /quiet off, in any language
 UNJUDGED_REASONS = (  # what a verdict's summary says → `unjudged.<key>` in the catalog
     ("context size", "context"),
@@ -1452,6 +1456,8 @@ class TelegramService:
                 self._background(self.review.start(chat, thread), "review")
             else:
                 await self.api.send_message(chat, t("review.not_here"), thread_id=thread)
+        elif command in VACATION_WORDS:
+            await self.vacation_command(chat, rest, thread=thread)
         elif command in ("start", "help"):
             await self.api.send_message(chat, say.help_text(), thread_id=thread)
 
@@ -1481,6 +1487,11 @@ class TelegramService:
         if len(parts) == 2 and parts[0] == "b":
             await self.api.answer_callback_query(
                 callback_id, await self.cloud_button(parts[1], message)
+            )
+            return
+        if len(parts) == 2 and parts[0] == "v" and parts[1] in ("on", "off"):
+            await self.api.answer_callback_query(
+                callback_id, await self.vacation_button(parts[1] == "on", message)
             )
             return
         if len(parts) == 3 and parts[0] == "c" and parts[1].isdigit() and parts[2] == "undo":
@@ -2583,7 +2594,50 @@ class TelegramService:
             latency=latency,
             judges=await self.judges_text(),
             useful=useful,
+            storage=await asyncio.to_thread(archive_status.status_lines, self.config, now),
         )
+
+    # --- vacation (ADR-0035) ----------------------------------------------------------------
+
+    def _vacation_reply(self) -> tuple[str, dict[str, Any]]:
+        vacation = archive_status.vacation_of(self.config)
+        now = self._clock()
+        if vacation is None:
+            text, action = t("vacation.state_off"), "on"
+        else:
+            since = say.clock(vacation.since, now=now) if vacation.since > 0 else "?"
+            text, action = t("vacation.state_on", since=since), "off"
+        markup = {"inline_keyboard": [[{"text": t(f"kb.vacation_{action}"),
+                                        "callback_data": f"v:{action}"}]]}  # fmt: skip
+        return text, markup
+
+    async def vacation_command(self, chat: int, rest: str, *, thread: int | None) -> None:
+        """/vacation [on|off]: keep everything while away (vidette.vacation)."""
+        word = rest.strip().lower()
+        path = vacation_path(self.config.storage.database)
+        if word in VACATION_ON_WORDS or word in QUIET_OFF_WORDS:
+            on = word in VACATION_ON_WORDS
+            await asyncio.to_thread(set_vacation, path, on, by="telegram")
+            await self.api.send_message(
+                chat, t("vacation.on" if on else "vacation.off"), thread_id=thread
+            )
+            return
+        text, markup = self._vacation_reply()
+        await self.api.send_message(chat, text, thread_id=thread, reply_markup=markup)
+
+    async def vacation_button(self, on: bool, message: Mapping[str, Any]) -> str:
+        path = vacation_path(self.config.storage.database)
+        await asyncio.to_thread(set_vacation, path, on, by="telegram")
+        chat = (message.get("chat") or {}).get("id")
+        message_id = message.get("message_id")
+        if isinstance(chat, int) and isinstance(message_id, int):
+            text, markup = self._vacation_reply()
+            text = f"{t('vacation.on' if on else 'vacation.off')}\n{text}"
+            try:
+                await self.api.edit_message_text(chat, message_id, text, reply_markup=markup)
+            except TelegramError as exc:  # the switch is set; only the words did not change
+                await self._failed("vacation button", exc)
+        return t("toast.vacation_on" if on else "toast.vacation_off")
 
     async def _usefulness_lines(self, now: float) -> list[str]:
         """/status: the useful rate of the rated alerts, 24 h and 7 d (ADR-0033)."""

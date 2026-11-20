@@ -44,7 +44,7 @@ def test_user_facing_code_says_nothing_outside_the_catalog() -> None:
     catalog; the only exceptions are the Russian words the bot understands as input."""
     allowed = {
         "assistant/agent.py": re.compile(r'^\s*r"|re\.compile\(r"'),  # question patterns
-        "telegram/service.py": re.compile(r"QUIET_OFF_WORDS"),  # "/quiet выкл"
+        "telegram/service.py": re.compile(r"QUIET_OFF_WORDS|VACATION_(ON_)?WORDS"),  # input
         "telegram/review.py": re.compile(r"COMMAND_WORDS"),  # "/разметка"
     }
     for relative in ("telegram/service.py", "telegram/text.py", "telegram/reasons.py",

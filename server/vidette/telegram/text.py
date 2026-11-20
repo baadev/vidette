@@ -682,6 +682,7 @@ def status_text(
     latency: str | None = None,
     judges: str | None = None,
     useful: list[str] | None = None,
+    storage: list[str] | None = None,
 ) -> str:
     lines = [f"📊 <b>Vidette</b> · {clock(now, now=now)}"]
     lines.append(t("status.judge", judge=escape(judge), judged=judged, unjudged=unjudged))
@@ -706,6 +707,7 @@ def status_text(
         lines.append(latency)
     if quiet_until is not None and quiet_until > now:
         lines.append(t("status.quiet", time=clock(quiet_until, now=now)))
+    lines += storage or []  # already HTML (vidette.archive.status)
     return truncate("\n".join(lines))
 
 

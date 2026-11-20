@@ -57,6 +57,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from vidette.archive.manifest import copied_ids
 from vidette.collect.clips import CLIPS_DIR, EARLY_DIR, FRAMES_DIR
 from vidette.collect.disk import FRAMES_RESERVE_BYTES, MIN_CLIP_BYTES, DiskState
 from vidette.core.config import PeopleConfig, StorageConfig, _interpolate_node
@@ -548,10 +549,13 @@ def plan(
     min_age_s: float,
     span_s: float,
     face_bytes: float = float("inf"),
+    copied: set[str] | None = None,
 ) -> PrunePlan:
     """The oldest prunable clips that free at least `free_bytes` (all of them for inf):
     whole clips nothing needs, and the video of clips kept for their faces beyond the
-    newest `face_bytes` of such videos. Nothing younger than `min_age_s` is touched."""
+    newest `face_bytes` of such videos. Nothing younger than `min_age_s` is touched.
+    Clips in `copied` (a verified archive copy exists, ADR-0035) go first: deleting them
+    loses nothing."""
     clips = stored_clips(dataset)
     why = {clip.id: keep.reason(clip, span_s) for clip in clips}
     over: set[str] = set()  # kept for faces, but past the share: the video may go
@@ -565,8 +569,10 @@ def plan(
     protected: Counter[str] = Counter()
     young = 0
     freed = 0
-    kept_oldest: StoredClip | None = None
-    for clip in clips:
+    ordered = clips
+    if copied:
+        ordered = sorted(clips, key=lambda clip: (clip.id not in copied, clip.started_at, clip.id))
+    for clip in ordered:
         reason = why[clip.id]
         if reason == FACES and clip.id not in over:
             protected[FACES if has_video(clip) else FACES_TRIMMED] += 1
@@ -584,8 +590,9 @@ def plan(
             protected[FACES_TRIMMED] += 1
         elif reason == FACES:
             protected[FACES] += 1
-        if kept_oldest is None:
-            kept_oldest = clip
+    gone = {victim.clip.id for victim in victims if victim.whole}
+    kept_oldest = next((clip for clip in clips if clip.id not in gone), None)
+    victims.sort(key=lambda victim: (victim.clip.started_at, victim.clip.id))
     return PrunePlan(victims, protected, young, kept_oldest)
 
 
@@ -722,6 +729,7 @@ class Pruner:
                 min_age_s=self.settings.min_age_s,
                 span_s=self.settings.span_s,
                 face_bytes=cap * self.settings.face_share,
+                copied=copied_ids(self.dataset),
             )
         except ProtectionError as exc:
             return self._done(self._result(None, disk, error=str(exc)))
