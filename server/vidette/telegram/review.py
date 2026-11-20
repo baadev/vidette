@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import secrets
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
@@ -72,13 +73,20 @@ MEANINGS = {
 FIXED = {"cu": COURIER, "hh": HOUSEHOLD, "an": ANIMAL}
 
 
+_TAG_RE = re.compile(r"^\s*\[[^\]]{0,80}\]\s*")  # "[passer_by vs live other] ": a note
+
+
 def _short(text: str | None) -> str:
-    """The model's description cut to one line a phone shows whole."""
-    line = " ".join((text or "").split())
+    """The model's description cut to one line a phone shows whole: without a leading
+    bracketed note (deep analysis writes one), whole sentences when they fit."""
+    line = _TAG_RE.sub("", " ".join((text or "").split()))
     if len(line) <= LINE_MAX:
         return line
-    cut = line[:LINE_MAX].rsplit(" ", 1)[0].rstrip(",;:")
-    return cut + "…"
+    head = line[:LINE_MAX]
+    end = max(head.rfind(". "), head.rfind("! "), head.rfind("? "))
+    if end >= 20:  # a whole first sentence, even a short one, beats a cut one
+        return head[: end + 1]
+    return head.rsplit(" ", 1)[0].rstrip(",;:.") + "…"
 
 
 class LabelReview:

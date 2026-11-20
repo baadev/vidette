@@ -222,6 +222,16 @@ def test_answers_are_the_same_labels_a_sheet_reply_writes(tmp_path: Path) -> Non
     assert sorted(e.id for e in scored) == ["a", "b", "d"]  # "?" is reviewed, not scored
 
 
+def test_the_guess_line_is_short_and_without_internal_notes() -> None:
+    from vidette.telegram.review import LINE_MAX, _short
+
+    said = "[passer_by vs live other] Велосипедист проехал мимо дома. " + "Дальше " * 40
+    line = _short(said)
+    assert line == "Велосипедист проехал мимо дома."
+    assert len(_short("слово " * 60)) <= LINE_MAX + 1 and _short("слово " * 60).endswith("…")
+    assert _short(None) == ""
+
+
 def test_a_typed_answer_is_a_scenario_when_it_can_be(tmp_path: Path) -> None:
     root = make_set(tmp_path / "porch", [("a", AFTER, None)])
     labels = load_dataset(root).labels

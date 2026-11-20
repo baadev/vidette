@@ -408,7 +408,7 @@ def _add_device(root: Path, args: argparse.Namespace) -> int:
     text = (root / LABELS_FILE).read_text(encoding="utf-8")
     labels_file.write_validated(root, labels_file.set_devices(text, render_devices(devices)))
     ended = f"; {', '.join(closed)} ends there" if closed else ""
-    print(f"{root.name}: {camera} is {args.vendor} {args.model or ''} from "
+    print(f"{root.name}: {camera} is {' '.join(filter(None, [args.vendor, args.model]))} from "
           f"{_when(since if len(periods) > 1 else None)}{ended}")  # fmt: skip
     return 0
 

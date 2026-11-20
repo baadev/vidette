@@ -4,7 +4,7 @@ and a labelling session started from here.
     vidette telegram check --config ~/.config/vidette/vidette.yaml --env-file …/telegram.env
     vidette telegram try ~/vidette-data/porch/clips/20260115-101500.mp4 --config … \
         --env-file …/telegram.env
-    vidette telegram label --config … --env-file …/telegram.env     # what /label does
+    vidette telegram --config … --env-file …/telegram.env label     # what /label does
 
 `check` asks Telegram who the bot is and prints the chats and topics it will use (counts,
 never ids or the token). `try` runs one clip through the live path (event row, face
