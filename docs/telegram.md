@@ -191,14 +191,18 @@ English and Russian whatever the setting. The examples below are in English; wit
   higher level is a new alert.
 - One alert per event and chat, enforced by the database.
 
-The person line: `one of us: Sam` (with `names: true`, else `one of us`), `stranger` (a
-readable face that matched nobody), `no people in view` (the judge counted nobody), `faces
-not checked` (known people are off). With anonymous identities
+The person line, one short phrase that counts people, not faces
+([ADR-0034](architecture/adr/0034-one-person-one-identity-per-clip.md)): `one of us: Sam`
+or `our people: Sam, Ada` (with `names: true`, else `one of us` / `our people`), `1
+stranger` (a person whose face matched nobody), `one of us: Sam and 1 stranger (small
+face)`, `3 strangers` (never a list, and never more than the judge counted beyond the
+people recognised), `no people in view` (the judge counted nobody), `faces not checked`
+(known people are off). With anonymous identities
 ([people.md](people.md#strangers-who-come-back)): `stranger #12, 3rd time today` (`first
 time`, `4th time in 3 days`; the cameras when two or more saw it within the hour),
 `⚠️ suspicious #12` for one you marked, `familiar: Neighbour` for a familiar person (the
-name only with `names: true`), `stranger #40 (small face)` for a face too small to
-compare, `no face found` when the judge saw someone whose face was never found, and
+name only with `names: true`), `1 stranger (small face)` for a face too small to
+compare (such faces get no number), `no face found` when the judge saw someone whose face was never found, and
 `· level raised: not the first visit` when a policy's `recurrence` rule raised
 the level; no face crop of an identity is ever sent. A line
 `📼 The recording paused: 38 pauses, up to 13 s` says the video paused (the clip's

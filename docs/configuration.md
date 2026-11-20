@@ -429,7 +429,8 @@ people:
     dir: ~/vidette-data/identities  # default $VIDETTE_DATA/identities; never in a git tree
     match: 0.5                    # SFace cosine for a sighting to join an identity
     margin: 0.06                  # ...when no other identity is this close
-    min_face_px: 40               # readable faces smaller than this start a weak identity
+    min_face_px: 40               # readable faces smaller than this are never compared
+    start_min_face_px: 64         # a face must be this tall to start an identity (ADR-0034)
     near_known: 0.3               # this close to someone enrolled: marked, never raises
     retention_days: 30            # unnamed, unflagged identities go after this long
     merge:                        # the merge pass (ADR-0018): audited, reversible

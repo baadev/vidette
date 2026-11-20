@@ -158,7 +158,8 @@ people:
     dir: ~/vidette-data/identities # default $VIDETTE_DATA/identities; never in a git tree
     match: 0.5                     # SFace cosine for a face to join an identity
     margin: 0.06                   # ...and no other identity this close to it
-    min_face_px: 40                # readable faces smaller than this start a weak identity
+    min_face_px: 40                # readable faces smaller than this are never compared
+    start_min_face_px: 64          # a face must be this tall to start an identity
     near_known: 0.3                # this close to someone enrolled: marked, never raises
     retention_days: 30             # unnamed, unflagged identities go after this long
   extra_fps: 6                     # a second look around every face, for its best moment
@@ -183,15 +184,28 @@ policies:
   and the embedding an identity keeps. On ten real clips with faces this found 142
   readable faces instead of 40, and the kept crop got sharper in 8 of 10.
 - Known people come first: a face that matched someone enrolled is theirs.
+- **One person, one identity per clip** ([ADR-0034](architecture/adr/0034-one-person-one-identity-per-clip.md)).
+  With the pre-filter's person detector on (`understanding.triage`), the faces are put on
+  the people the detector followed through the clip: a face belongs to the person whose
+  box holds it at that moment. A person recognised in any one frame is that person in
+  every frame, small and turned-away faces included; a person nobody recognised is one
+  stranger, however many faces they showed. A face is never taken to be someone's
+  because it is in the same clip as them: a third person whose face is never readable
+  stays a stranger. Where the detector could not tell two people apart (they crossed,
+  stood close), or saw nobody, faces are grouped as below.
 - A readable face (40 px and more, clear and frontal enough) joins the identity it
   resembles at `match` (0.50) or above, when no other identity is within `margin` (0.06);
-  close to two identities, it joins neither. Otherwise it starts a new identity. A face
-  within `near_known` (0.30) of someone enrolled gets one too, marked "close to someone
-  enrolled": it never raises a level, and the card offers that person first.
+  close to two identities, it joins neither. Otherwise it starts a new identity, but
+  only when it is at least `start_min_face_px` (64) tall in the frames the check looks
+  at: smaller faces are rarely recognised again, so they would only make numbers that
+  never come back. Such a person is "a stranger" on the card and in the alert, without a
+  number. A face within `near_known` (0.30) of someone enrolled gets an identity too,
+  marked "close to someone enrolled": it never raises a level, and the card offers that
+  person first.
 - A face too small or blurred to compare is followed from frame to frame by where it is
-  and starts a **weak** identity (marked "small face"): nothing joins it automatically;
-  you merge it by hand. A person whose face was never found gets no identity, and the
-  card says "No face found".
+  and never starts an identity ("small face" on the card; before ADR-0034 it started a
+  *weak* one, which you merge or delete by hand). A person whose face was never found
+  gets no identity, and the card says "No face found".
 - The thresholds are strict on purpose. Two strangers in one identity invent visits that
   never happened; one person split in two only undercounts, and a merge fixes it. On the
   real clips the same person scored 0.56 to 0.66 with faces of 90 px and more, two
@@ -224,6 +238,17 @@ promoted) and takes back exactly that.
 A face of any size can be put in an identity by hand; one under 64 px says it may not
 be recognized next time, because small faces rarely match even the same person.
 
+Identities made before ADR-0034 from faces it would not use (every face weak, or under
+`start_min_face_px`) can be removed in one go; anything you named, marked, promoted,
+added by hand, kept apart or answered about on a face is kept:
+
+```bash
+uv run vidette people identities tidy --since 2026-11-20 --camera street   # dry run: counts
+uv run vidette people identities tidy --since 2026-11-20 --camera street --apply
+#   backup: …/identities/backups/identities-….db
+#   removed 120 identities with 131 sighting(s); identities 900 → 780
+```
+
 **Familiar** ("familiar, do not alert") is for people who are neither household nor
 strangers: a neighbour, the postman. For alerts they count like the household: an event
 where everyone recognized is household or familiar goes to the digest at an
@@ -252,9 +277,11 @@ was seen `sightings` times within `within`, or on `cameras` cameras within
 known ones never do, nor one close to someone enrolled. `other`, an abstention and anything already at or above `raise_to`
 stay as the judge said; nothing is lowered. `vidette eval` does not apply the rule.
 
-The Telegram alert says who: `👤 stranger #12, 3rd time today (Street, Yard within the
-hour)`, `familiar: Neighbour`, `stranger #40 (small face)`, `no face found`, and `· level
-raised: not the first visit` when the rule raised it. **Who is it?** under the alert
+The Telegram alert says who, in one short line that counts people, not faces: `👤
+stranger #12, 3rd time today (Street, Yard within the hour)`, `familiar: Neighbour`,
+`one of us: Sam and 1 stranger (small face)`, `3 strangers` (never a list, and never more
+strangers than the judge counted beyond the people recognised), `no face found`, and
+`· level raised: not the first visit` when the rule raised it. **Who is it?** under the alert
 opens a menu per face: **One of us: …** (an enrolled person: the whole identity becomes
 them), **Familiar: …** (a familiar identity), **New familiar…** and **New identity…** (the
 bot asks for a name: reply to its message), **Stranger**, **Take it back**. With

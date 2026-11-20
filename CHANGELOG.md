@@ -11,6 +11,22 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **One person, one identity per clip** ([docs/people.md](docs/people.md#how-a-face-becomes-an-identity),
+  [ADR-0034](docs/architecture/adr/0034-one-person-one-identity-per-clip.md)): the face
+  check puts each face on the person the detector followed through the clip (the
+  windows' 1-second track, or one made when faces need linking). A person recognised in
+  any frame is that person in every frame, small and turned-away faces included; a
+  person nobody recognised is one stranger however many faces they showed; a face on no
+  track, or that two people's boxes could hold, is grouped as before, so an unreadable
+  face is still never assumed to be someone enrolled. A face too small or blurred to be
+  recognised again never starts an identity: unreadable faces start none (no more weak
+  identities from live matching), readable ones only from
+  `people.identities.start_min_face_px` (64). The alert's person line counts people in
+  one short phrase («свои: Ada, Bob», «свой: Ada и 1 незнакомец (лицо мелкое)»,
+  «3 незнакомца»), never a list, never more strangers than the judge counted beyond the
+  people recognised. `vidette people identities tidy` removes, after a backup, the
+  identities the new rules would not have started that nobody decided anything about.
+
 - **Useful or not, and what it teaches** ([docs/telegram.md](docs/telegram.md#the-buttons),
   [ADR-0033](docs/architecture/adr/0033-useful-or-not-and-what-it-teaches.md)): the buttons
   under an alert are 👍 useful / 👎 not useful; 👎 asks one quick follow-up (the
@@ -578,6 +594,9 @@ released; no images published from it; the last release is v0.1.3.
   Setup pages. Dependencies `numpy` and `onnxruntime`.
 
 ### Fixed
+- A long clip's person track had the wrong times past 150 frames (a clip over 150 s):
+  `person_track` now spaces them as the frames were taken.
+- A test of the preferences memory failed at night (it used the wall clock).
 - **The cloud judge counted the household's reference photos as people present**
   ([ADR-0030](docs/architecture/adr/0030-reference-photos-before-the-scene.md)): with
   `share_identities` on it answered two or three people for one, so a household member
