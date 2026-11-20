@@ -72,6 +72,8 @@ understanding:
     #   api_key_file: /config/anthropic.key   # chmod 600; or ${ANTHROPIC_API_KEY}
     #   max_calls_per_day: 3000
     #   max_usd_per_day: 2.00                 # a hard stop; then the local model judges
+    #   on_budget: stop                       # or ask: past the cap the Telegram bot asks
+    #                                         # once a day (keep on / switch off); stop at 3x
     #   prices: {usd_per_mtok_in: 0, usd_per_mtok_out: 0}   # yours, from the price page
   # judge:                 # keep the local model, send only clips with a person to the
   #   cloud_for: candidates  # cloud one (needs triage); docs/cloud-judge.md

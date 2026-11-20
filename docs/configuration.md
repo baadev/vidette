@@ -133,7 +133,9 @@ understanding:
       max_retries: 2              # anthropic only: retries of a timeout, a 429 or a 5xx
       max_calls_per_day: 200
       max_calls_per_minute: 10
-      max_usd_per_day: null       # a hard stop on the day's estimated spend (needs prices)
+      max_usd_per_day: null       # a cap on the day's estimated spend (needs prices)
+      on_budget: stop             # stop: past the cap, the local model until midnight;
+                                  # ask: the bot asks once a day, stop at 3x (ADR-0028)
       max_output_tokens: 400      # anthropic: 2048 (its thinking counts in it)
       max_image_side: 768
       effort: null                # anthropic only: low (its default) | medium | high | …

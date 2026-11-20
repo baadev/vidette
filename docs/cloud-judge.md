@@ -105,7 +105,36 @@ are about 1 % of the calls. Replaying the 25 rated alerts once costs about 50 ca
 $0.02 with Haiku, $0.50 with Sonnet, $1 with Opus.
 
 `max_usd_per_day` caps a day whatever happens (a wrong model name, a storm of clips): past
-it, the local model judges until midnight.
+it, the local model judges until midnight, or, with `on_budget: ask`, the owner is asked
+first (below).
+
+## When the day's cap is reached
+
+`max_usd_per_day` caps the day's estimated spend. What reaching it does is
+`understanding.vlm.cloud.on_budget` ([ADR-0028](architecture/adr/0028-a-daily-cap-that-asks.md)):
+
+- **`stop`** (the default): the cloud is not called again until midnight; the local model
+  judges every clip, as for any other cloud failure.
+- **`ask`**: the cloud keeps judging, and the Telegram bot asks the owner (the first chat
+  in `allowed_chats`, in its alerts topic) once that day:
+
+  > 💸 Платная модель (claude-haiku-5-5) потратила сегодня $2.04, больше порога $2.00 в
+  > день. Она продолжает проверять; на $6.00 остановится сама до полуночи. Продолжать?
+  >
+  > [Продолжать] [Выключить платную модель]
+
+  *Продолжать* (keep going): nothing changes and no more questions that day.
+  *Выключить платную модель* (switch it off): the paid model stays off, also after a
+  restart, until someone presses *Включить снова* (switch it back on) under that message
+  or under the notice /status adds while it is off. Off, every clip routed to the cloud is
+  judged by the local model, and a System-page choice of the cloud judges locally.
+  Nobody answers: it stops by itself at three times the cap (a fixed safety stop) until
+  midnight. Without a Telegram bot there is nobody to ask, so `ask` works as `stop` and
+  `vidette validate` says so.
+
+Only the live judge's spend is watched; deep analysis on the cloud counts its calls apart
+and stops at the safety stop. /status says when the paid model is off, or over the cap
+today and whether anyone answered.
 
 ## Turn it on
 
@@ -192,4 +221,6 @@ minutes of the last call it is billed at the cache price.
 | key rejected, no credit | the same, "rejected the API key" / "refused for billing" | check the key and the account |
 | network down, timeout, 429, 5xx | retried by the SDK, then the local model | nothing; it resumes by itself |
 | the day's calls or dollars spent | the local model until midnight | raise the cap, or let it be |
+| over the cap with `on_budget: ask` | the bot asks once; it keeps judging up to 3x the cap | answer the question |
+| switched off in Telegram | the local model until it is switched on | *Включить снова* |
 | the vendor refuses the frames | the local model for that clip | nothing |

@@ -28,6 +28,14 @@ released; no images published from it; the last release is v0.1.3.
   the bot's /status shows the day's cloud calls and spend; new `max_usd_per_day` is a hard
   stop for any cloud backend; prices gain `usd_per_mtok_cache_read` / `_cache_write`.
   A cloud judge still never hears a name and is sent only the clip's frames (tested).
+- **A daily cap that asks** ([docs/cloud-judge.md](docs/cloud-judge.md#when-the-days-cap-is-reached),
+  [ADR-0028](docs/architecture/adr/0028-a-daily-cap-that-asks.md)): with
+  `understanding.vlm.cloud.on_budget: ask` reaching `max_usd_per_day` no longer stops the
+  cloud; the Telegram bot asks the owner once that day, keep going or switch the paid
+  model off, and it stops by itself at three times the cap. Switched off, the local model
+  judges every clip until someone switches it on again with the bot's button; the switch
+  survives restarts and /status shows it. Default `stop`, as before; without the bot,
+  `ask` works as `stop`.
 - **`vidette eval alerts --cloud-judge MODEL`**: replays the rated alerts with that
   routing; the report says who judged each verdict and what the priced calls cost.
 - **`vidette camera setup-reolink`** ([docs/camera-ai.md](docs/camera-ai.md#setting-up-a-new-reolink-camera)):
