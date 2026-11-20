@@ -1,0 +1,89 @@
+name: Camera compatibility report
+description: Tell us how a camera model behaves with Vidette, working or not
+labels: [camera-support]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports like this become the compatibility notes in the docs, so both "it works"
+        and "it does not" are useful. Cameras that already feed Frigate need no report
+        here: Vidette reads Frigate, not the camera.
+
+        **Keep it anonymous:** replace the login with `USER:PASSWORD` and the address with
+        `192.0.2.10`, leave out serial numbers and MAC addresses, and attach **no frames
+        or clips that show people, plates or the inside of a home**.
+  - type: input
+    id: brand_model
+    attributes:
+      label: Brand and model
+      placeholder: Brand, model name, model number
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version (if you know it)
+  - type: dropdown
+    id: power
+    attributes:
+      label: Power
+      options: [mains, battery, battery behind a base station, PoE, not sure]
+    validations:
+      required: true
+  - type: dropdown
+    id: path
+    attributes:
+      label: How you connected it
+      multiple: true
+      options:
+        - The web app's Cameras page
+        - vidette collect (wake on motion)
+        - vidette collect --continuous
+        - vidette collect --base-station
+        - Through Frigate
+        - A clip folder the camera uploads to
+        - Could not connect it
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works
+        - Works with caveats
+        - Connects, but clips are broken or missing
+        - Does not connect
+    validations:
+      required: true
+  - type: textarea
+    id: stream
+    attributes:
+      label: Stream details
+      description: >-
+        The URL pattern with placeholders, codec, resolution and frame rate. The output of
+        `uv run vidette collect <folder> --camera <name> --check` helps, with the address
+        removed.
+      placeholder: "rtsp://USER:PASSWORD@192.0.2.10:554/<path>, H.264, 1920x1080, 15 fps"
+      render: shell
+  - type: textarea
+    id: notes
+    attributes:
+      label: What you saw
+      description: Quirks, settings that had to be changed in the vendor app, what a problem looked like, and what fixed it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Vidette version or commit
+      placeholder: v0.2 @ abc1234
+    validations:
+      required: true
+  - type: dropdown
+    id: testing
+    attributes:
+      label: Could you test a fix against this camera?
+      options: ["yes", "maybe", "no"]
+    validations:
+      required: true

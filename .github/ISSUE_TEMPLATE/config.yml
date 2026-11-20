@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/baadev/vidette/blob/main/SECURITY.md
-    about: Please do NOT open a public issue — see the reporting instructions.
+    url: https://github.com/baadev/vidette/blob/HEAD/SECURITY.md
+    about: Please do not open a public issue. The reporting instructions are here.
   - name: Email the maintainer
     url: mailto:alex@baadev.com
-    about: Design feedback, partnerships, anything that doesn't fit an issue.
+    about: Design feedback, partnerships, anything that does not fit an issue.

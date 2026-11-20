@@ -5,19 +5,21 @@ body:
   - type: markdown
     attributes:
       value: |
-        Check [ROADMAP.md](https://github.com/baadev/vidette/blob/main/ROADMAP.md) first —
-        if it's already 📐 designed, comment on the design instead (or say what's wrong with it).
+        Check [ROADMAP.md](https://github.com/baadev/vidette/blob/HEAD/ROADMAP.md) first.
+        If the idea is already marked 📐 designed, comment on the design instead, or say
+        what is wrong with it. Items marked ❌ out of scope carry their reason there.
   - type: textarea
     id: problem
     attributes:
       label: The problem
-      description: What are you trying to do that you can't? Start from the pain, not the solution.
+      description: What are you trying to do that you cannot? Start from the situation, not the solution.
+      placeholder: An alert woke me for …, and I had no way to say …
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed behavior
+      label: Proposed behaviour
     validations:
       required: true
   - type: textarea
@@ -28,5 +30,13 @@ body:
     id: budget
     attributes:
       label: Which budget does this touch most?
-      description: Vidette treats compute / storage / latency as features — helps triage.
-      options: [compute, storage, latency, none/UX-only, not sure]
+      description: Vidette reviews every change by its compute, storage and latency cost.
+      options: [compute, storage, latency, none (UX only), not sure]
+  - type: dropdown
+    id: privacy
+    attributes:
+      label: Does it send anything off the machine, or touch identity?
+      description: Both are possible, but they are opt-in and go through a design record first.
+      options: ["no", "yes, a new destination", "yes, faces or identity", "not sure"]
+    validations:
+      required: true
