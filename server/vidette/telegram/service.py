@@ -50,6 +50,7 @@ from vidette.assistant.agent import Assistant, clean_answer
 from vidette.assistant.tools import Tools
 from vidette.calibration.service import Calibrator, Change, safe_review
 from vidette.clipfolder import clip_incident
+from vidette.collect.collector import CollectHealth, collect_health
 from vidette.core.config import (
     OTHER_SCENARIO,
     ClipFolderConfig,
@@ -2421,12 +2422,21 @@ class TelegramService:
             per.setdefault(row.camera, []).append(row)
         cameras = [f.camera for f in self.config.clip_folders]
         cameras += sorted(c for c in per if c not in cameras)
+        health: dict[str, CollectHealth] = {}
+        for folder in self.config.clip_folders:  # what each camera's collector lost lately
+            found = await asyncio.to_thread(collect_health, folder.path.expanduser(), now)
+            if found is not None:
+                health[folder.camera] = found
         today = [
             say.CameraToday(
                 name=self.camera_name(camera),
                 events=len(per.get(camera, [])),
                 alerts=sum(1 for r in per.get(camera, []) if r.state == "confirmed"),
                 last_at=max((r.started_at for r in per.get(camera, [])), default=None),
+                not_kept=health[camera].not_kept if camera in health else 0,
+                not_recording_since=(
+                    health[camera].not_recording_since if camera in health else None
+                ),
             )
             for camera in cameras
         ]

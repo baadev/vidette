@@ -62,6 +62,47 @@ LOCK_FILE = "collect.lock"
 _STATE_SAVE_EVERY_S = 60.0
 _REPEAT_LOG_EVERY = 5  # streaks are logged on the 1st occurrence, then every 5th
 INCIDENT_MIN_S = 0.3  # during an incident a recording this long is still kept
+NOT_KEPT_WINDOW_S = 24 * 3600.0  # the state file remembers clips not kept this long
+_NOT_KEPT_MAX = 5000  # … at most this many of them
+STATE_FRESH_S = 600.0  # a state file older than this is from a collector that stopped
+
+
+@dataclass(frozen=True)
+class CollectHealth:
+    """What a collector's state file says went wrong lately, for serve's /status."""
+
+    not_kept: int  # motion clips lost in the last 24 h (no room, no video, a failed cut)
+    not_recording_since: float | None  # the disk guard stops recording since then
+
+
+def collect_health(dataset: Path, now: float) -> CollectHealth | None:
+    """Read `dataset`'s collector state (None: no collector writes there). Blocking: a
+    small file. "Not recording" counts only while the state is fresh: a collector that
+    stopped is another problem, and its last word may be old."""
+    try:
+        data = json.loads((dataset / STATE_DIR / STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    lost = data.get("not_kept_at")
+    since = now - NOT_KEPT_WINDOW_S
+    count = sum(
+        1 for at in (lost if isinstance(lost, list) else [])
+        if isinstance(at, int | float) and at >= since
+    )  # fmt: skip
+    blocked = data.get("not_recording_since")
+    try:
+        updated = datetime.fromisoformat(str(data.get("updated_at"))).timestamp()
+    except ValueError:
+        updated = 0.0
+    fresh = now - updated <= STATE_FRESH_S
+    return CollectHealth(
+        not_kept=count,
+        not_recording_since=(
+            float(blocked) if fresh and isinstance(blocked, int | float) else None
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -167,6 +208,8 @@ class Collector:
         self._lock_file: TextIO | None = None
         self._last_save = 0.0
         self._disk_blocked: str | None = None
+        self._disk_blocked_since: float | None = None
+        self._not_kept: list[float] = []  # when motion clips were lost, the last 24 h
         self._early_id: str | None = None  # the id the early window of this session took
         self._out_since: float | None = None  # wall time the base station stopped answering
         self._pruner = (
@@ -210,10 +253,17 @@ class Collector:
             data = json.loads(self._state_path.read_text(encoding="utf-8"))
             self.stats.watched_s = float(data.get("watched_seconds", 0.0))
             self.stats.clips = int(data.get("clips", 0))
-        except (OSError, ValueError):
+            lost = data.get("not_kept_at")
+            self._not_kept = [
+                float(at) for at in (lost if isinstance(lost, list) else [])
+                if isinstance(at, int | float)
+            ]  # fmt: skip
+        except (OSError, ValueError, TypeError):
             pass
 
     def save_state(self) -> None:
+        since = self._clock() - NOT_KEPT_WINDOW_S
+        self._not_kept = [at for at in self._not_kept if at >= since][-_NOT_KEPT_MAX:]
         data: dict[str, Any] = {
             "watched_seconds": round(self.stats.watched_s, 1),
             "watched_hours": round(self.stats.watched_s / 3600, 2),
@@ -222,6 +272,11 @@ class Collector:
             "updated_at": datetime.now(UTC).isoformat(),
             "note": "watched = the collector was running and allowed to record (disk guard "
             "not blocking); vidette label uses it as observed_hours",
+            # what /status warns about (collect_health): motion clips lost in the last 24 h,
+            # and since when the disk guard stops recording
+            "not_kept_at": [round(at, 1) for at in self._not_kept],
+            "not_recording": self._disk_blocked,
+            "not_recording_since": self._disk_blocked_since,
         }
         path = self._state_path
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -270,6 +325,20 @@ class Collector:
             with contextlib.suppress(OSError):
                 self.save_state()
 
+    def not_kept(self) -> None:
+        """A motion clip was lost (the log has said why, at WARNING): counted for /status."""
+        self._not_kept.append(self._clock())
+        with contextlib.suppress(OSError):
+            self.save_state()
+
+    def _blocked(self, reason: str | None) -> None:
+        """The disk guard's state: why nothing is recorded now (None: recording)."""
+        if reason is None:
+            self._disk_blocked_since = None
+        elif self._disk_blocked is None:
+            self._disk_blocked_since = self._clock()
+        self._disk_blocked = reason
+
     def _log_streak(self, outcome: Outcome, message: str, *args: object) -> None:
         streak = self._streak.get(outcome, 0)
         if streak == 1 or streak % _REPEAT_LOG_EVERY == 0:
@@ -289,7 +358,7 @@ class Collector:
         if not pruner.due():
             return disk
         result = await asyncio.to_thread(pruner.run, disk)
-        if not result.pruned:
+        if not result.pruned and not result.trimmed:
             return disk
         logger.info("%s", result.line())
         self.stats.clips = max(0, self.stats.clips - result.pruned)
@@ -361,13 +430,13 @@ class Collector:
             if blocked != self._disk_blocked:
                 logger.warning("not recording: %s; checking again every %s", blocked,
                                format_duration(settings.disk_recheck_s))
-            self._disk_blocked = blocked
+            self._blocked(blocked)
             self.state = "disk_full"
             await self._wait(settings.disk_recheck_s, stop, watched=False)
             return False
         if self._disk_blocked is not None:
             logger.info("disk guard clear again: %s", disk.describe())
-            self._disk_blocked = None
+            self._blocked(None)
 
         if settings.tcp_probe and not settings.base_station:
             self.state = "waiting"

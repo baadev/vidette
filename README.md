@@ -316,9 +316,10 @@ Details: [docs/cameras-in-the-app.md](docs/cameras-in-the-app.md).
   - **`--early 8s`**: the first seconds of a recording go to the judge while the camera
     still records;
   - **`--prune-oldest`**: past 95 % of the folder's cap the oldest clips nothing needs are
-    deleted down to 90 %, instead of the camera stopping. Labelled clips, events that
-    alerted or were marked (and the other cameras around them), clips with faces and the
-    last 24 hours are always kept.
+    deleted down to 90 %, instead of the camera stopping: a new clip beats an old one
+    nobody needs. Labelled clips, events that alerted or were marked (and the other
+    cameras around them) and the last hour are always kept; clips with faces keep their
+    video within a quarter of the cap, then their key frames and face report.
 
   Hard caps on the folder and on free disk; the camera's URL is read from a file or the
   environment, never from the command line, and never printed.

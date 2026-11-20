@@ -28,6 +28,7 @@ from vidette.collect.continuous import (
 from vidette.collect.disk import DiskLimits, dir_size, measure
 from vidette.collect.motion import OVERLAY_MASK, MotionSettings, Region, parse_fraction
 from vidette.collect.prune import (
+    FACE_SHARE,
     PRUNE_AT,
     PRUNE_TO,
     ProtectionError,
@@ -66,9 +67,23 @@ def git_work_tree(path: Path) -> Path | None:
     return None
 
 
+class _Format(logging.Formatter):
+    """Info lines as they always were; a warning or an error says so ("WARNING motion at
+    … not kept"), for whatever watches the log."""
+
+    def __init__(self) -> None:
+        super().__init__("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S")
+        self._loud = logging.Formatter("%(asctime)s %(levelname)s %(message)s", self.datefmt)
+
+    def format(self, record: logging.LogRecord) -> str:
+        if record.levelno >= logging.WARNING:
+            return self._loud.format(record)
+        return super().format(record)
+
+
 def _setup_logging(target: RtspTarget, *more: RtspTarget) -> None:
     handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+    handler.setFormatter(_Format())
     for one in (target, *more):
         handler.addFilter(_Scrub(one))
     root = logging.getLogger()
@@ -102,12 +117,16 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--prune-oldest",
         action="store_true",
         help=f"past {PRUNE_AT:.0%} of --max-size, delete the oldest clips (with their key "
-        f"frames) down to {PRUNE_TO:.0%} instead of stopping; never labelled clips, clips "
-        "vidette serve alerted on or that were marked, the other cameras at that moment, "
-        "clips with faces, or clips younger than --prune-min-age".replace("%", "%%"),
+        f"frames) down to {PRUNE_TO:.0%} instead of stopping: a new clip beats an old one "
+        "nobody needs; never labelled clips, clips vidette serve alerted on or that were "
+        "marked, the other cameras at that moment, or clips younger than --prune-min-age; "
+        f"clips with faces keep their video while the newest fit in {FACE_SHARE:.0%} of "
+        "--max-size, then their key frames and face report".replace("%", "%%"),
     )
     parser.add_argument(
-        "--prune-min-age", default="24h", help="--prune-oldest never deletes a younger clip"
+        "--prune-min-age",
+        default="1h",
+        help="--prune-oldest never deletes a younger clip (time for the live verdict)",
     )
     parser.add_argument(
         "--serve-config",

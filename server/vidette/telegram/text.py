@@ -627,6 +627,8 @@ class CameraToday:
     events: int
     alerts: int
     last_at: float | None
+    not_kept: int = 0  # motion clips its collector lost in the last 24 h
+    not_recording_since: float | None = None  # its collector's disk guard stops it
 
 
 def status_text(
@@ -651,7 +653,12 @@ def status_text(
             last = "" if cam.last_at is None else t("status.last", time=clock(cam.last_at, now=now))
             alerts = t("status.alerts", n=cam.alerts) if cam.alerts else ""
             events = plural(cam.events, "n.events")
-            lines.append(f"• {escape(cam.name)}: {events}{alerts}{last}")
+            trouble = ""
+            if cam.not_recording_since is not None:
+                trouble += t("status.not_recording", time=clock(cam.not_recording_since, now=now))
+            if cam.not_kept:
+                trouble += t("status.not_kept", count=plural(cam.not_kept, "n.clips"))
+            lines.append(f"• {escape(cam.name)}: {events}{alerts}{last}{trouble}")
     what = escape(last_alert) if last_alert else t("status.no_alert")
     lines.append(t("status.last_alert", what=what))
     if latency:

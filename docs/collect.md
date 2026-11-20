@@ -219,6 +219,12 @@ frames (`frames/<id>/`), its face crops (`faces/<id>/`) and its early window
 (`.early/<id>.*`). The continuous ring has its own cap and is never touched; contact
 sheets in `review/` show labelled entries, which are kept.
 
+A new clip beats an old one nobody needs ([ADR-0031](architecture/adr/0031-a-new-clip-beats-an-old-one-nobody-needs.md)):
+the oldest clip that nothing below keeps goes, even if it is a few hours old, before a new
+clip is dropped. Age protects only the last hour, the time the live verdict needs. A
+dropped clip is never judged, so on a busy camera an old clip with nothing in it is worth
+less than the next one.
+
 A clip is never pruned when something needs it:
 
 | Kept | How it is found |
@@ -226,8 +232,19 @@ A clip is never pruned when something needs it:
 | labelled | an entry of the folder's `labels.yaml`, whatever its status: a reviewed label, a model's draft waiting for review, a number on a contact sheet |
 | alert or mark | an event in `vidette serve`'s database whose verdict alerted (or the model said alert and a rule kept it quiet), or that was confirmed, sent to Telegram, answered with 👍/👎 or a reason, or starred |
 | near an alert | starts from 1 min before to 3 min after such an event, on any camera: the [other cameras](other-cameras.md) of the alert, with room for a camera whose video arrives late |
-| faces | a sighting of an anonymous identity, or a face decision about a known person that names the clip or its event ([people.md](people.md)): decisions can be taken back only while the clip is there |
-| young | younger than `--prune-min-age` (24 h): time for a verdict, an answer in Telegram or a label to arrive |
+| young | younger than `--prune-min-age` (1 h): time for the live verdict, which alerts and so keeps the clip |
+
+**Faces** keep less than the whole clip. A clip with a sighting of an anonymous identity,
+or a face decision about a known person that names the clip or its event
+([people.md](people.md)), keeps its video while it is among the newest such clips whose
+videos fit in a quarter of `--max-size`. Past that, when room is needed, its video and
+early window go, oldest first like any other clip, and the rest stays: the sidecar with
+the face report (a decision is taken back from it), the key frames and the face crops,
+under 1 MB a clip. They stay as long as the faces need them: an anonymous identity's
+sightings end with its retention (30 days by default). On a 4K street camera that sees
+faces all day, whole clips with faces would otherwise take more than the cap within a
+week. A clip with faces that is also labelled, alerted, marked or near an alert is kept
+whole, for that reason.
 
 `vidette serve`'s database and people folders come from its config:
 `--serve-config PATH` (default `$VIDETTE_CONFIG`, then `~/.config/vidette/vidette.yaml`
@@ -241,18 +258,36 @@ It fails safe. When anything that says what to keep cannot be read (a `labels.ya
 does not parse, a database that is missing or will not open), nothing is pruned and the
 collector stops at the cap as it does without the flag. When every clip old enough is
 kept for a reason, it stops too. Either way the "not recording" line says why, and the
-next try comes 10 minutes later. A prune is one line in the log:
+next try comes a minute later. A prune is one line in the log:
 
 ```
-pruned 41 oldest clip(s) up to 2026-01-17 09:58, 760 MB freed · dataset 14.3 GB → 13.5 GB of 15 GB (--max-size) · oldest kept 2026-01-16 18:40 · kept: 3 alert or mark, 20 faces, 12 labelled, 6 near an alert, 410 younger than 24.0 h
-not recording: the dataset folder holds 15 GB, the cap is 15 GB (--max-size); nothing left to prune (kept: 3 alert or mark, 20 faces, 900 labelled, 6 near an alert, 410 younger than 24.0 h); checking again every 1.0 min
+pruned 41 oldest clip(s) and the video of 12 kept for faces up to 2026-01-17 09:58, 1.2 GB freed · dataset 14.3 GB → 13.5 GB of 15 GB (--max-size) · oldest kept 2026-01-16 18:40 · kept: 3 alert or mark, 20 faces, 140 faces (key frames only), 12 labelled, 6 near an alert, 60 younger than 1.0 h
+WARNING not recording: the dataset folder holds 15 GB, the cap is 15 GB (--max-size); nothing left to prune (kept: 3 alert or mark, 20 faces, 900 labelled, 6 near an alert, 60 younger than 1.0 h); checking again every 1.0 min
 ```
 
 `--check` shows what a prune would find now and deletes nothing:
 
 ```
-prune    on: past 14.2 GB the oldest clips go until 13.5 GB; 301 clip(s), 1.53 GB could go now · kept: 3 alert or mark, 20 faces, 12 labelled, 6 near an alert, 410 younger than 24.0 h
+prune    on: past 14.2 GB the oldest clips go until 13.5 GB; 301 clip(s) and the video of 12 kept for faces, 1.53 GB could go now · kept: 3 alert or mark, 20 faces, 12 labelled, 6 near an alert, 60 younger than 1.0 h
 ```
+
+### Clips that were not kept
+
+A motion whose clip cannot be kept (no room under the cap even after pruning, or above
+the free-space floor, no video in the ring, a failed cut) is lost: it is never judged. Each one is
+a `WARNING` line in the collector's log (`WARNING motion at 14:57:31 not kept: …`; warnings
+and errors carry their level, other lines do not), and the collector keeps the times of
+the last 24 hours in its state file (`.vidette/collect-state.json`, `not_kept_at`), with
+since when the disk guard stops recording (`not_recording_since`). `vidette serve` reads
+them for `/status` in Telegram, on the camera's line:
+
+```text
+• Street: 41 events, last 15:02 · ⚠️ 182 clips not kept in 24 h (collector log)
+• Front door: 3 events · ⚠️ not recording since 14:10 (disk)
+```
+
+"Not recording" is shown only while the state file is fresh (written in the last 10
+minutes): a collector that stopped is another problem, and its last word may be old.
 
 `vidette serve` keeps its events of pruned clips; their clip link answers "Clip not
 available", as for any clip gone from a clip folder. A pruned clip is gone: label what you

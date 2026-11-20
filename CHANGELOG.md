@@ -457,6 +457,22 @@ released; no images published from it; the last release is v0.1.3.
 - `server/uv.lock`; CI installs from it (`--locked`).
 
 ### Changed
+- **Pruning: a new clip beats an old one nobody needs** ([ADR-0031](docs/architecture/adr/0031-a-new-clip-beats-an-old-one-nobody-needs.md),
+  [docs/collect.md](docs/collect.md#pruning-the-oldest-clips---prune-oldest)). A 4K
+  street camera (about 0.55 GB of clips an hour) filled its 15 GB folder with clips under
+  24 h and clips with faces, and dropped 182 motion clips in four hours, never judged.
+  `--prune-oldest` now deletes the oldest clip nothing keeps however young it is; only the
+  last hour is protected by age (`--prune-min-age` default `1h`, was `24h`). Clips kept
+  only for faces keep their video while the newest fit in a quarter of `--max-size`;
+  older ones give up their video and early window when room is needed and keep their
+  sidecar (face report), key frames and crops. A clip kept for faces and for a label, an
+  alert or mark, or the moment of an alert stays whole. A futile prune is retried after a
+  minute, not ten. Same for every camera, no new flags.
+- **A clip that is not kept is never silent**: every lost motion clip is a `WARNING` line
+  in the collector's log (warnings and errors now show their level), its time goes to the
+  collector's state file (`not_kept_at`, with `not_recording_since` for the disk guard),
+  and `/status` in Telegram shows "⚠️ N clips not kept in 24 h" or "not recording since"
+  on the camera's line ([docs/collect.md](docs/collect.md#clips-that-were-not-kept)).
 - `vidette label draft` no longer draws contact sheets by default: drafts are reviewed in
   the bot with `/label`. `--sheets` (or `vidette label sheets DIR`) draws them for review
   without the bot. Review answers and alert buttons share one lock on `labels.yaml`.

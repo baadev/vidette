@@ -6,7 +6,9 @@ room. With it, once the folder is past `PRUNE_AT` (95 %) of the cap, the oldest 
 each with everything made from it, until the folder is down to `PRUNE_TO` (90 %): one
 prune frees about a twentieth of the cap, so it runs now and then, not after every clip.
 
-A clip is never pruned when any of these needs it:
+A new clip beats an old one nobody needs (ADR-0031): the oldest clip that nothing below
+needs goes, however young, before a new clip is dropped. A clip is never pruned when any
+of these needs it:
 
 - **labels**: an entry of the dataset's `labels.yaml`, whatever its status (a reviewed
   label, a model's draft waiting for review, a numbered entry on a contact sheet);
@@ -16,10 +18,15 @@ A clip is never pruned when any of these needs it:
 - **the moment of such an event on any camera**: clips that start within
   `NEAR_BEFORE_S` before to `NEAR_AFTER_S` after it (the other cameras of an alert,
   docs/other-cameras.md, with room for a camera whose video arrives late);
-- **faces**: a sighting of an anonymous identity (ADR-0014), or a face decision about a
-  known person that names the clip or its event (ADR-0016, they can be taken back);
-- **age**: clips younger than `--prune-min-age` (24 h), so a verdict, an answer in
-  Telegram or a label has time to arrive.
+- **age**: clips younger than `--prune-min-age` (1 h), so the live verdict has time to
+  arrive.
+
+**Faces** keep less: a clip with a sighting of an anonymous identity (ADR-0014) or a face
+decision about a known person (ADR-0016) keeps its video while it is among the newest
+such clips that fit in `FACE_SHARE` (a quarter) of the cap. Past that, when room is
+needed, its video and early window go, oldest first like any clip, and its sidecar (the
+face report a decision is taken back from), key frames and face crops stay for as long
+as the faces need them (an anonymous identity's sightings end with its retention).
 
 Fail safe: when something that says what to keep cannot be read (a `labels.yaml` that does
 not parse, a database that will not open), nothing is pruned and the collector stops at
@@ -53,15 +60,16 @@ from pydantic import ValidationError
 from vidette.collect.clips import CLIPS_DIR, EARLY_DIR, FRAMES_DIR
 from vidette.collect.disk import FRAMES_RESERVE_BYTES, MIN_CLIP_BYTES, DiskState
 from vidette.core.config import PeopleConfig, StorageConfig, _interpolate_node
-from vidette.eval.dataset import LABELS_FILE
+from vidette.eval.dataset import LABELS_FILE, VIDEO_SUFFIXES
 from vidette.units import format_duration, format_size
 
 logger = logging.getLogger(__name__)
 
 PRUNE_AT = 0.95  # share of --max-size that starts a prune
 PRUNE_TO = 0.90  # a prune goes down to this share
-DEFAULT_MIN_AGE_S = 24 * 3600.0
-RETRY_S = 600.0  # after a prune that could free nothing, the next try waits this long
+DEFAULT_MIN_AGE_S = 3600.0  # the newest hour is never pruned: time for the live verdict
+FACE_SHARE = 0.25  # the newest clips kept for their faces keep their video in this share
+RETRY_S = 60.0  # after a prune that could free nothing, the next try waits this long
 NEAR_BEFORE_S = 60.0  # clips this long before an alert's start are its other cameras
 NEAR_AFTER_S = 180.0  # … and this long after its end (45 s window plus a late camera)
 FACES_DIR = "faces"  # vidette.people.sidecar.FACES_DIR (not imported: the face extra)
@@ -72,6 +80,8 @@ LABELLED = "labelled"
 ALERT = "alert or mark"
 NEAR_ALERT = "near an alert"
 FACES = "faces"
+FACES_TRIMMED = "faces (key frames only)"  # kept for their faces, the video gone
+_STRENGTH = {ALERT: 0, LABELLED: 1, NEAR_ALERT: 2, FACES: 3}  # strongest first
 
 _STAMP = re.compile(r"^(\d{8}-\d{6})")
 
@@ -158,12 +168,30 @@ def _bytes(path: Path) -> int:
     return total
 
 
+def video_parts(dataset: Path, clip: StoredClip) -> list[Path]:
+    """What goes when a clip kept for its faces gives up its video: the video and the
+    early window; the sidecar (with the face report), key frames and crops stay."""
+    return [
+        *(path for path in clip.files if path.suffix.lower() in VIDEO_SUFFIXES),
+        dataset / EARLY_DIR / f"{clip.id}.mp4",
+        dataset / EARLY_DIR / f"{clip.id}.json",
+    ]
+
+
+def has_video(clip: StoredClip) -> bool:
+    return any(path.suffix.lower() in VIDEO_SUFFIXES for path in clip.files)
+
+
 def clip_bytes(dataset: Path, clip: StoredClip) -> int:
     return sum(_bytes(part) for part in clip_parts(dataset, clip))
 
 
-def delete_clip(dataset: Path, clip: StoredClip) -> None:
-    for part in clip_parts(dataset, clip):
+def video_bytes(dataset: Path, clip: StoredClip) -> int:
+    return sum(_bytes(part) for part in video_parts(dataset, clip))
+
+
+def delete_clip(dataset: Path, clip: StoredClip, *, whole: bool = True) -> None:
+    for part in clip_parts(dataset, clip) if whole else video_parts(dataset, clip):
         if part.is_dir() and not part.is_symlink():
             shutil.rmtree(part)
         else:
@@ -259,24 +287,29 @@ class Protection:
     sources: list[str] = field(default_factory=list)  # what was read, for the log
 
     def add(self, clip_id: str | None, reason: str) -> None:
-        if clip_id:
-            self.ids.setdefault(clip_id, reason)
+        """Keep `clip_id` for `reason`; a clip kept for several counts under the strongest
+        (faces are the weakest: they keep less than the whole clip)."""
+        if not clip_id:
+            return
+        held = self.ids.get(clip_id)
+        if held is None or _STRENGTH[reason] < _STRENGTH[held]:
+            self.ids[clip_id] = reason
 
     def reason(self, clip: StoredClip, span_s: float) -> str | None:
         found = self.ids.get(clip.id)
-        if found is not None:
+        if found is not None and found != FACES:
             return found
         start, end = clip.started_at, clip.started_at + span_s
         for low, high in self.windows:
             if start <= high and end >= low:
                 return NEAR_ALERT
-        return None
+        return found
 
 
 def load_protection(dataset: Path, stores: ServeStores) -> Protection:
     """Everything that says which clips of `dataset` to keep. Raises ProtectionError when
     a source exists but cannot be read: then nothing may be pruned."""
-    keep = Protection()  # a clip kept for several reasons is counted under the first
+    keep = Protection()  # a clip kept for several reasons is counted under the strongest
     places = _Places(dataset)
     event_refs, clip_refs = _people_refs(stores.people_dir, keep)
     if stores.database is not None:
@@ -487,16 +520,23 @@ def _sightings(database: Path, places: _Places, keep: Protection) -> None:
 # --- the plan and the prune -----------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Victim:
+    clip: StoredClip
+    size: int  # the bytes it frees
+    whole: bool  # the whole clip; False: the video of a clip kept for its faces
+
+
 @dataclass
 class PrunePlan:
-    victims: list[tuple[StoredClip, int]]  # oldest first, with the bytes each frees
+    victims: list[Victim]  # oldest first
     protected: Counter[str]  # why → clips kept for it
     young: int  # clips too young to prune
-    kept_oldest: StoredClip | None  # the oldest clip that stays
+    kept_oldest: StoredClip | None  # the oldest clip that stays (a trimmed one too)
 
     @property
     def freed_bytes(self) -> int:
-        return sum(size for _clip, size in self.victims)
+        return sum(victim.size for victim in self.victims)
 
 
 def plan(
@@ -507,24 +547,43 @@ def plan(
     now: float,
     min_age_s: float,
     span_s: float,
+    face_bytes: float = float("inf"),
 ) -> PrunePlan:
-    """The oldest prunable clips that free at least `free_bytes` (all of them for inf)."""
-    victims: list[tuple[StoredClip, int]] = []
+    """The oldest prunable clips that free at least `free_bytes` (all of them for inf):
+    whole clips nothing needs, and the video of clips kept for their faces beyond the
+    newest `face_bytes` of such videos. Nothing younger than `min_age_s` is touched."""
+    clips = stored_clips(dataset)
+    why = {clip.id: keep.reason(clip, span_s) for clip in clips}
+    over: set[str] = set()  # kept for faces, but past the share: the video may go
+    used = 0
+    for clip in reversed(clips):  # newest first
+        if why[clip.id] == FACES and has_video(clip):
+            used += video_bytes(dataset, clip)
+            if used > face_bytes:
+                over.add(clip.id)
+    victims: list[Victim] = []
     protected: Counter[str] = Counter()
     young = 0
     freed = 0
     kept_oldest: StoredClip | None = None
-    for clip in stored_clips(dataset):
-        why = keep.reason(clip, span_s)
-        if why is not None:
-            protected[why] += 1
+    for clip in clips:
+        reason = why[clip.id]
+        if reason == FACES and clip.id not in over:
+            protected[FACES if has_video(clip) else FACES_TRIMMED] += 1
+        elif reason is not None and reason != FACES:
+            protected[reason] += 1
         elif now - clip.started_at < min_age_s:
             young += 1
         elif freed < free_bytes:
-            size = clip_bytes(dataset, clip)
-            victims.append((clip, size))
+            whole = reason is None
+            size = clip_bytes(dataset, clip) if whole else video_bytes(dataset, clip)
+            victims.append(Victim(clip, size, whole))
             freed += size
-            continue
+            if whole:
+                continue
+            protected[FACES_TRIMMED] += 1
+        elif reason == FACES:
+            protected[FACES] += 1
         if kept_oldest is None:
             kept_oldest = clip
     return PrunePlan(victims, protected, young, kept_oldest)
@@ -535,11 +594,12 @@ class PruneSettings:
     serve_config: Path | None = None  # None: no serve database, default people folders
     min_age_s: float = DEFAULT_MIN_AGE_S
     span_s: float = 120.0  # the longest a clip can be (--max), for "near an alert"
+    face_share: float = FACE_SHARE  # of the cap, for the videos of clips kept for faces
 
 
 @dataclass(frozen=True)
 class PruneResult:
-    pruned: int
+    pruned: int  # whole clips
     freed_bytes: int
     before_bytes: int
     cap_bytes: int
@@ -549,6 +609,7 @@ class PruneResult:
     young: int
     min_age_s: float
     error: str | None = None
+    trimmed: int = 0  # clips kept for their faces that gave up their video
 
     def kept_summary(self) -> str:
         parts = [f"{count} {why}" for why, count in sorted(self.protected.items())]
@@ -557,8 +618,9 @@ class PruneResult:
 
     def line(self) -> str:
         after = self.before_bytes - self.freed_bytes
+        trimmed = f" and the video of {self.trimmed} kept for faces" if self.trimmed else ""
         return (
-            f"pruned {self.pruned} oldest clip(s) up to {_when(self.newest_pruned)}, "
+            f"pruned {self.pruned} oldest clip(s){trimmed} up to {_when(self.newest_pruned)}, "
             f"{format_size(self.freed_bytes)} freed · dataset {format_size(self.before_bytes)}"
             f" → {format_size(after)} of {format_size(self.cap_bytes)} (--max-size) · oldest "
             f"kept {_when(self.kept_oldest)} · kept: {self.kept_summary()}"
@@ -623,7 +685,9 @@ class Pruner:
         return (
             f"pruning on: past {format_size(cap_bytes * PRUNE_AT)} the oldest clips go until "
             f"{format_size(cap_bytes * PRUNE_TO)}; kept: labelled clips, {serve}, clips "
-            f"with faces, clips younger than {format_duration(self.settings.min_age_s)}"
+            f"younger than {format_duration(self.settings.min_age_s)}; clips with faces keep "
+            f"their video in {format_size(cap_bytes * self.settings.face_share)}, then their "
+            "key frames and report"
         )
 
     def preview(self, disk: DiskState) -> str:
@@ -632,13 +696,15 @@ class Pruner:
             keep = load_protection(self.dataset, self.stores())
         except ProtectionError as exc:
             return f"on, but nothing can be pruned: {exc}"
-        found = plan(self.dataset, keep, free_bytes=float("inf"), now=self._clock(),
-                     min_age_s=self.settings.min_age_s, span_s=self.settings.span_s)  # fmt: skip
-        result = self._result(found, disk, error=None)
         cap = disk.limits.max_dataset_bytes
+        found = plan(self.dataset, keep, free_bytes=float("inf"), now=self._clock(),
+                     min_age_s=self.settings.min_age_s, span_s=self.settings.span_s,
+                     face_bytes=cap * self.settings.face_share)  # fmt: skip
+        result = self._result(found, disk, error=None)
+        videos = f" and the video of {result.trimmed} kept for faces" if result.trimmed else ""
         return (
             f"on: past {format_size(cap * PRUNE_AT)} the oldest clips go until "
-            f"{format_size(cap * PRUNE_TO)}; {len(found.victims)} clip(s), "
+            f"{format_size(cap * PRUNE_TO)}; {result.pruned} clip(s){videos}, "
             f"{format_size(found.freed_bytes)} could go now · kept: {result.kept_summary()}"
         )
 
@@ -655,21 +721,22 @@ class Pruner:
                 now=self._clock(),
                 min_age_s=self.settings.min_age_s,
                 span_s=self.settings.span_s,
+                face_bytes=cap * self.settings.face_share,
             )
         except ProtectionError as exc:
             return self._done(self._result(None, disk, error=str(exc)))
         except Exception as exc:  # crash containment: a prune never stops the collector
             logger.exception("pruning failed")
             return self._done(self._result(None, disk, error=f"pruning failed: {exc}"))
-        pruned: list[tuple[StoredClip, int]] = []
-        for clip, size in found.victims:
+        pruned: list[Victim] = []
+        for victim in found.victims:
             try:
-                delete_clip(self.dataset, clip)
+                delete_clip(self.dataset, victim.clip, whole=victim.whole)
             except OSError as exc:
-                logger.warning("could not delete clip %s: %s", clip.id, exc)
-                found.kept_oldest = _older(found.kept_oldest, clip)
+                logger.warning("could not delete clip %s: %s", victim.clip.id, exc)
+                found.kept_oldest = _older(found.kept_oldest, victim.clip)
                 continue
-            pruned.append((clip, size))
+            pruned.append(victim)
         found.victims = pruned
         return self._done(self._result(found, disk, error=None))
 
@@ -678,11 +745,12 @@ class Pruner:
     ) -> PruneResult:
         victims = found.victims if found is not None else []
         return PruneResult(
-            pruned=len(victims),
-            freed_bytes=sum(size for _clip, size in victims),
+            pruned=sum(1 for victim in victims if victim.whole),
+            trimmed=sum(1 for victim in victims if not victim.whole),
+            freed_bytes=sum(victim.size for victim in victims),
             before_bytes=disk.dataset_bytes,
             cap_bytes=disk.limits.max_dataset_bytes,
-            newest_pruned=victims[-1][0].started_at if victims else None,
+            newest_pruned=victims[-1].clip.started_at if victims else None,
             kept_oldest=(
                 found.kept_oldest.started_at
                 if found is not None and found.kept_oldest is not None
@@ -695,7 +763,7 @@ class Pruner:
         )
 
     def _done(self, result: PruneResult) -> PruneResult:
-        if result.pruned:
+        if result.pruned or result.trimmed:
             self._futile_at = None
             self.note = None
         else:

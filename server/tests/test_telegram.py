@@ -11,7 +11,7 @@ import os
 import stat
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -795,6 +795,36 @@ async def test_commands_answer_allowed_chats_where_they_were_asked(tmp_path: Pat
     await b.service.handle_update(command("/quiet@fake_vidette_bot off"))
     assert "Тишина выключена" in b.fake.last("sendMessage").params["text"]
     await b.db.close()
+
+
+async def test_status_says_what_a_collector_lost(tmp_path: Path) -> None:
+    """A dropped clip is never judged: /status names the camera whose collector lost
+    clips in the last 24 h, or stopped recording for the disk (20.11: 182 street clips
+    went silently for four hours)."""
+    b = await bot(tmp_path)
+    now = b.clock[0]
+    try:
+        def status() -> str:
+            return next(c.params["text"] for c in reversed(b.fake.all("sendMessage"))
+                        if c.params["text"].startswith("📊"))  # fmt: skip
+
+        await b.service.handle_update(command("/status", age=-600))
+        assert "⚠️" not in status()  # a folder without a collector: nothing to say
+        state = b.root / ".vidette" / "collect-state.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({
+            "updated_at": datetime.fromtimestamp(now - 30, UTC).isoformat(),
+            "not_kept_at": [now - 90_000, now - 3600, now - 60],  # the first is too old
+            "not_recording": "the dataset folder holds 15 GB, the cap is 15 GB",
+            "not_recording_since": now - 1200,
+        }))  # fmt: skip
+        await b.service.handle_update(command("/status", age=-600))
+        line = next(row for row in status().split("\n") if row.startswith("• Дверь"))
+        assert "· ⚠️ не пишет с " in line and "(диск)" in line
+        assert line.endswith("· ⚠️ не сохранено за 24 ч: 2 ролика (лог коллектора)")
+    finally:
+        await b.service.api.aclose()
+        await b.db.close()
 
 
 async def test_status_and_the_digest(tmp_path: Path) -> None:

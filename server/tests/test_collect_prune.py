@@ -22,6 +22,7 @@ from vidette.collect.disk import MB, DiskLimits, measure
 from vidette.collect.prune import (
     ALERT,
     FACES,
+    FACES_TRIMMED,
     LABELLED,
     NEAR_ALERT,
     PRUNE_AT,
@@ -40,7 +41,8 @@ from vidette.people.identities import _V1 as IDENTITIES_SCHEMA
 
 NOW = 1_800_000_000.0  # a fixed "now"; clips are placed relative to it
 DAY = 86400.0
-OLD = NOW - 3 * DAY  # well past the 24 h minimum age
+OLD = NOW - 3 * DAY  # well past any minimum age
+HOUR = 3600.0
 # serve's config may need secrets from the environment elsewhere; pruning never reads them
 SECRET_ELSEWHERE = 'notifications:\n  telegram:\n    token: "${UNSET_TOKEN}"\n'
 
@@ -212,7 +214,8 @@ def test_protected_clips_survive_and_unprotected_old_ones_go(tmp_path: Path) -> 
     root = tmp_path / "porch"
     times = [OLD + i * 600 for i in range(11)]
     c = [add_clip(root, at) for at in times]
-    young = add_clip(root, NOW - 3600)
+    hours_old = add_clip(root, NOW - 3 * HOUR)  # young, but nobody needs it: it goes
+    young = add_clip(root, NOW - HOUR / 2)  # the live verdict may still be on its way
     labels(root, c[0])
 
     database = tmp_path / "vidette.db"
@@ -260,11 +263,91 @@ def test_protected_clips_survive_and_unprotected_old_ones_go(tmp_path: Path) -> 
 
     left = {clip.id for clip in stored_clips(root)}
     assert left == {*c[:5], *c[6:10], young}, sorted(left)
-    assert result.pruned == 2 and result.error is None
-    assert leftovers(root, c[5]) == [] and leftovers(root, c[10]) == []
-    assert result.protected == {LABELLED: 1, ALERT: 4, FACES: 3, NEAR_ALERT: 1}
+    assert result.pruned == 3 and result.error is None
+    for gone in (c[5], c[10], hours_old):
+        assert leftovers(root, gone) == [], gone
+    # Clips kept for faces (a sighting, a confirmed face, a rejection) are past their share
+    # of a 1 MB cap: the video and early window go, the report, frames and crops stay.
+    assert result.trimmed == 3
+    for face in c[6:9]:
+        assert sorted(p.name for p in leftovers(root, face)) == [face, face, f"{face}.json"]
+    for whole in (*c[:5], c[9], young):
+        assert len(leftovers(root, whole)) == 6, whole
+    assert result.protected == {LABELLED: 1, ALERT: 4, FACES_TRIMMED: 3, NEAR_ALERT: 1}
     assert result.young == 1
-    assert "1 labelled" in result.line() and "1 younger than 24.0 h" in result.line()
+    line = result.line()
+    assert "pruned 3 oldest clip(s) and the video of 3 kept for faces" in line
+    assert "1 labelled" in line and "1 younger than 1.0 h" in line
+
+
+async def test_a_new_clip_beats_an_old_one_nobody_needs(tmp_path: Path) -> None:
+    """A busy camera (20.11: a 4K street camera, 0.55 GB an hour) fills its cap with clips
+    of the last day; the oldest nobody needs go, however young, and the next clip fits."""
+    root = tmp_path / "street"
+    hourly = [add_clip(root, NOW - (20 - i) * HOUR) for i in range(19)]  # all under 24 h
+    newest = add_clip(root, NOW - 10 * 60, mb=10)  # the last minutes: never touched
+    labels(root, hourly[0])
+    cap = 1000 * MB
+    settings = CollectSettings(dataset=root, limits=limits(cap), prune=PruneSettings())
+    collector = Collector(RtspTarget.parse("rtsp://u:p@cam/live0", "test"), settings,
+                          clock=lambda: NOW)  # fmt: skip
+    need = 60 * MB
+    disk = measure(root, limits(cap))
+    assert disk.clip_allowance_bytes < need  # full: the next clip would be dropped
+    after = await collector._prune(disk, need_bytes=need)
+    assert after.dataset_bytes <= cap * PRUNE_TO and after.clip_allowance_bytes >= need
+    gone = [cid for cid in hourly if not (root / "clips" / f"{cid}.mp4").exists()]
+    assert gone == hourly[1 : 1 + len(gone)] and gone  # the oldest unlabelled ones, in order
+    assert (root / "clips" / f"{hourly[0]}.mp4").exists()  # labelled
+    assert (root / "clips" / f"{newest}.mp4").exists()
+
+
+def test_clips_with_faces_keep_their_video_within_a_quarter_of_the_cap(tmp_path: Path) -> None:
+    root = tmp_path / "street"
+    faces = [add_clip(root, OLD + i * 600) for i in range(8)]  # 8 x 50 MB with faces
+    plain = [add_clip(root, OLD + 8 * 600 + i * 600) for i in range(10)]
+    labels(root, faces[1])  # a label is stronger than a face: the whole clip stays
+    database = tmp_path / "vidette.db"
+    db = serve_db(database)
+    event(db, "e1", tmp_path / "other" / "clips" / "x.mp4", OLD + 2 * 600 + 30,
+          state="confirmed")  # another camera alerted: faces[2] is its other camera
+    db.commit()
+    db.close()
+    identities = tmp_path / "identities"
+    identities.mkdir()
+    ids_db = sqlite3.connect(identities / "identities.db")
+    ids_db.executescript(IDENTITIES_SCHEMA)
+    ids_db.execute("INSERT INTO identities (created_at, updated_at) VALUES (?, ?)", (NOW, NOW))
+    for cid in faces:
+        ids_db.execute(
+            "INSERT INTO sightings (identity, at, camera, source, source_id, clip, faces,"
+            " face_px) VALUES (1, ?, 'cam', 'clip-folder', ?, ?, 1, 60)",
+            (NOW, str(root / "clips" / f"{cid}.mp4"), str(root / "clips" / f"{cid}.mp4")),
+        )
+    ids_db.commit()
+    ids_db.close()
+    config = serve_config(tmp_path, database)
+    cap = 820 * MB  # faces keep their video in 205 MB: the newest four of them
+    prune = pruner(root, config=config)
+    result = prune.run(measure(root, limits(cap)))
+    assert result.error is None
+    # Down to 738 MB from 900, oldest first: the video of the face clips past the share,
+    # and plain clips.
+    trimmed = [cid for cid in faces if not (root / "clips" / f"{cid}.mp4").exists()]
+    assert trimmed == [faces[0], faces[3]]  # 1 is labelled, 2 near an alert; 4+ in the share
+    for cid in trimmed:
+        assert (root / "clips" / f"{cid}.json").exists() and (root / "frames" / cid).is_dir()
+        assert not (root / ".early" / f"{cid}.mp4").exists()
+    assert result.trimmed == 2 and result.protected[FACES] == 4
+    assert result.protected[LABELLED] == 1 and result.protected[NEAR_ALERT] == 1
+    gone = [cid for cid in plain if not (root / "clips" / f"{cid}.json").exists()]
+    assert gone == plain[: len(gone)] and result.pruned == len(gone)
+    assert measure(root, limits(cap)).dataset_bytes <= cap * PRUNE_TO
+    # A trimmed clip stays as long as its faces need it, a few hundred kilobytes.
+    again = prune.run(measure(root, limits(1 * MB)))
+    assert all((root / "clips" / f"{cid}.json").exists() for cid in faces)
+    assert again.protected[FACES_TRIMMED] == 6 and again.protected[LABELLED] == 1
+    assert not any((root / "clips" / f"{cid}.mp4").exists() for cid in faces[3:])
 
 
 def test_nothing_prunable_keeps_the_stop_and_says_why(tmp_path: Path) -> None:
@@ -284,7 +367,7 @@ def test_nothing_prunable_keeps_the_stop_and_says_why(tmp_path: Path) -> None:
     blocked = disk.blocked_reason
     assert blocked is not None and "(--max-size)" in blocked
     assert collector._with_prune_note(blocked, disk).endswith(
-        "; nothing left to prune (kept: 3 labelled, 0 younger than 24.0 h)"
+        "; nothing left to prune (kept: 3 labelled, 0 younger than 1.0 h)"
     )
     assert not prune.due()  # a futile try waits before the next one
     clock[0] += RETRY_S
@@ -364,3 +447,18 @@ def test_cli_check_previews_a_prune_without_deleting(
     assert "prune    on: past 950 MB the oldest clips go until 900 MB" in out
     assert "3 clip(s), 150 MB could go now" in out
     assert len(stored_clips(root)) == 3
+
+
+def test_the_collector_log_names_warnings_and_errors() -> None:
+    """A lost clip must be visible to whatever watches the log: "WARNING" in the line;
+    the ordinary lines stay as they were."""
+    from vidette.collect.cli import _Format
+
+    def record(level: int, message: str) -> logging.LogRecord:
+        return logging.LogRecord("vidette.collect", level, __file__, 1, message, None, None)
+
+    lines = _Format()
+    plain = lines.format(record(logging.INFO, "clip 20261120-150442 · 13 s"))
+    assert plain.endswith(" clip 20261120-150442 · 13 s") and "INFO" not in plain
+    loud = lines.format(record(logging.WARNING, "motion at 14:57:31 not kept: no room"))
+    assert " WARNING motion at 14:57:31 not kept: no room" in loud

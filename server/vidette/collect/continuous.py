@@ -363,7 +363,7 @@ class ContinuousCollector(Collector):
                     floor,
                     format_duration(settings.disk_recheck_s),
                 )
-            self._disk_blocked = floor
+            self._blocked(floor)
             self.state = "disk_full"
             await self._wait(settings.disk_recheck_s, stop, watched=False)
             return False
@@ -371,7 +371,7 @@ class ContinuousCollector(Collector):
             logger.info(
                 "disk guard clear again: %s free", format_size(self._free(settings.dataset))
             )
-            self._disk_blocked = None
+            self._blocked(None)
 
         self.state = "recording"
         result = await self._stream(stop)
@@ -809,14 +809,12 @@ class ContinuousCollector(Collector):
         blocked = disk.blocked_reason
         if blocked is None and need > disk.clip_allowance_bytes:
             blocked = f"the clip needs about {format_size(need)}, {disk.describe()}"
-        if blocked is not None:
+        if blocked is not None:  # every lost clip is a warning, and counted for /status
             blocked = self._with_prune_note(blocked, disk)
-            if blocked != self._clips_blocked:
-                logger.warning(
-                    "motion at %s not kept: %s; the ring keeps recording", moment, blocked
-                )
+            logger.warning("motion at %s not kept: %s; the ring keeps recording", moment, blocked)
             self._clips_blocked = blocked
             self.counters.dropped += 1
+            self.not_kept()
             return
         if self._clips_blocked is not None:
             logger.info("clips can be kept again: %s", disk.describe())
@@ -880,6 +878,7 @@ class ContinuousCollector(Collector):
     def _drop(self, message: str) -> None:
         self.counters.dropped += 1
         logger.warning("%s", message)
+        self.not_kept()
 
     def gate_totals(self) -> _Counters:
         """Counters including the session still running."""

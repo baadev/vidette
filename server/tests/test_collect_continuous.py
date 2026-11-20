@@ -21,7 +21,7 @@ from fakes.rtsp_camera import FakeRtspCamera, encode_street_stream
 
 from vidette.__main__ import main
 from vidette.collect.clips import ClipMeta, finalize
-from vidette.collect.collector import CollectSettings
+from vidette.collect.collector import CollectSettings, collect_health
 from vidette.collect.continuous import (
     ContinuousCollector,
     ContinuousSettings,
@@ -481,9 +481,16 @@ async def test_free_space_floor_blocks_before_connecting(tmp_path: Path, street:
         continuous_for(),
     )
     stop = asyncio.Event()
+    started = time.time()
     await run_until(collector, stop, lambda: collector.state == "disk_full", timeout=10)
     await camera.sleep()
     assert camera.stats.connections == 0
+    # /status says so while the collector's state is fresh, and not once it is stale
+    health = collect_health(tmp_path / "d", time.time())
+    assert health is not None and health.not_kept == 0
+    assert health.not_recording_since is not None and health.not_recording_since >= started - 1
+    stale = collect_health(tmp_path / "d", time.time() + 3600)
+    assert stale is not None and stale.not_recording_since is None
 
 
 @needs_ffmpeg
@@ -536,6 +543,20 @@ async def test_a_full_clip_budget_drops_clips_but_the_ring_keeps_going(
     assert collector.counters.dropped >= 1 and collector.stats.clips == 0
     assert list((dataset / "ring").glob("*.mkv"))
     assert "not kept" in caplog.text and "cap is" in caplog.text
+    # every lost clip is a warning and is counted for /status, across a restart
+    lost = [r for r in caplog.records if "not kept" in r.getMessage()]
+    assert len(lost) == collector.counters.dropped
+    assert all(r.levelno == logging.WARNING for r in lost)
+    state = json.loads((dataset / ".vidette" / "collect-state.json").read_text())
+    assert len(state["not_kept_at"]) == collector.counters.dropped
+    health = collect_health(dataset, time.time())
+    assert health is not None and health.not_kept == collector.counters.dropped
+    later = collect_health(dataset, time.time() + 25 * 3600)
+    assert later is not None and later.not_kept == 0
+    restarted = ContinuousCollector(RtspTarget.parse(camera.url(), "t"), collector.settings,
+                                    continuous_for())  # fmt: skip
+    restarted._load_state()
+    assert len(restarted._not_kept) == collector.counters.dropped
 
 
 @needs_ffmpeg
