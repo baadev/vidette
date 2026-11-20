@@ -291,13 +291,35 @@ policies:
     known_people: judge           # judge | quiet (with people.enabled; docs/people.md)
 ```
 
-`known_people: quiet` tells the judge that people the local face check recognized as
-known never need an alert by themselves; anyone else is judged as usual. It is told to the
-judge of a policy without [levels](#levels); with levels, a level's `wake: unless_known`
-says it for that level. `vidette validate` warns when it is set while `people.enabled` is
-false. During [test mode](telegram.md#test-mode) (`/test` in the bot, 15 or 60 minutes)
-it is ignored on every policy, and the household counts as strangers wherever who wakes
-is decided; faces too small to tell count as they always do.
+`known_people: quiet` says the household's own comings and goings need no alert. When the
+local face check is sure that everyone present is someone enrolled, an alert of the policy
+goes to the evening digest instead of waking anyone, at any [level](#levels), a `wake:
+always` one included, and on a policy without levels
+([ADR-0037](architecture/adr/0037-only-the-household-in-view.md)). The event stays an
+alert, with `intent.lowered` (`by: household`, the scenario and level it had) saying so;
+webhooks, Apprise, push and MQTT still get it, and the digest lists it as «пытается
+открыть, свои: Ada, Bob (тревога не нужна)». Sure means all of:
+
+- everyone the face check saw is enrolled: a readable face matching nobody, a face too
+  small to tell that is not on a recognised person's track, or a familiar neighbour wakes
+  as before;
+- the judge counted at least one person and no more than were recognised;
+- every person the detector followed through the clip carries a recognised face (a
+  person whose face never turned to the camera, or a track that broke off, keeps it
+  waking; so does a clip the face check had no tracks for);
+- every recognition is at least 0.10 above that person's threshold: 0.50 with the default
+  `people.threshold` of 0.40, more for someone whose threshold "not them" answers raised.
+
+Never for a scenario or level named in `understanding.preferences.protect` or
+`calibration.protect`, never for a verdict the recurrence rule or the household-vehicles
+rule raised. When something keeps the alert waking, `intent.lowered.kept` says what
+(`others`, `count`, `tracks`, `borderline`, `protected`, `raised`). A judge without levels
+is also told the rule; a judge with levels is not. A level's `wake: unless_known` is the
+looser, per-level form (familiar people count, no margin, no tracks). `vidette validate`
+warns when `known_people: quiet` is set while `people.enabled` is false. During
+[test mode](telegram.md#test-mode) (`/test` in the bot, 15 or 60 minutes) it is ignored on
+every policy, and the household counts as strangers wherever who wakes is decided; faces
+too small to tell count as they always do.
 
 ### Levels
 

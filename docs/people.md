@@ -65,12 +65,17 @@ policies:
     known_people: quiet          # people recognized as known never need an alert by themselves
 ```
 
-`known_people: quiet` adds that rule to the judge's prompt; the judge still decides, because
-it sees what the face check cannot (a second person whose face never turns to the camera).
-Vidette does not overrule an `alert` because a known face was in the clip. A policy with
-[levels](telegram.md#levels-who-wakes-for-what) can say it for one level, `wake:
-unless_known`: such an alert goes to the digest instead of waking anyone only when the
-face check recognized everyone the judge counted ([ADR-0013](architecture/adr/0013-telegram-bot.md)).
+`known_people: quiet` sends the policy's alerts to the evening digest, at any level, when
+the face check is sure that everyone present is someone enrolled: nobody else's face,
+every person the detector followed carrying a recognised face, the judge counting no more
+people than were recognised, and every recognition at least 0.10 above the threshold
+([configuration.md](configuration.md#policies),
+[ADR-0037](architecture/adr/0037-only-the-household-in-view.md)). Anything less wakes as
+before: a second person whose face never turns to the camera, a familiar neighbour, a
+recognition at 0.41. A policy without levels also tells the judge the rule. A policy with
+[levels](telegram.md#levels-who-wakes-for-what) can say a looser form for one level, `wake:
+unless_known`: such an alert goes to the digest instead of waking anyone when the face
+check recognized everyone the judge counted ([ADR-0013](architecture/adr/0013-telegram-bot.md)).
 
 ## Enroll
 
@@ -252,9 +257,10 @@ uv run vidette people identities tidy --since 2026-11-20 --camera street --apply
 **Familiar** ("familiar, do not alert") is for people who are neither household nor
 strangers: a neighbour, the postman. For alerts they count like the household: an event
 where everyone recognized is household or familiar goes to the digest at an
-`unless_known` level, a `known_people: quiet` policy tells the judge they need no alert,
-and they never raise a level by recurrence. The critical list (`wake: always`) still
-wakes, exactly as for the household.
+`unless_known` level, a `known_people: quiet` policy without levels tells the judge they
+need no alert, and they never raise a level by recurrence. The critical list (`wake:
+always`) still wakes for them: only the enrolled household, recognised for sure, can send
+it to the digest (`known_people: quiet`, ADR-0037).
 
 ### What the judge and the bot hear
 

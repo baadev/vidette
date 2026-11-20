@@ -82,7 +82,7 @@ policies:
     levels:
       critical:
         title: critical                # shown in the alert
-        wake: always                   # even in quiet hours, even for people we know
+        wake: always                   # even in quiet hours (known_people: quiet aside)
         scenarios:
           touching_equipment: someone touches or opens the electrical panel or a camera
           door_or_gate_attempt: someone pulls or tries to open a door, a handle or the gate
@@ -115,7 +115,8 @@ video stalled ([vlm.md](vlm.md#what-the-judge-sees-and-answers)), so "stays in p
 means frames several seconds apart without a stall between them, not a frozen picture.
 Critical scenarios stay what they are whoever does them: the elevated level is for
 people the face check did not recognize (`unless_known`), the critical one wakes for
-anyone.
+anyone, unless the policy says `known_people: quiet` and the face check is sure only the
+household is there ([configuration.md](configuration.md#policies), ADR-0037).
 
 A step of [calibration](calibration.md) can send a scenario's alerts on one camera to the
 digest (all of them, or those the judge is less than 90 % sure of); never for a `wake:
@@ -123,7 +124,7 @@ always` level.
 
 | `wake` | Now, in the alerts topic | Otherwise |
 |---|---|---|
-| `always` | always, also during `/quiet` and when the person is known | |
+| `always` | always, also during `/quiet` and when the person is known (with `known_people: quiet`: not when only the household is there, for sure) | digest |
 | `unless_quiet` | unless `/quiet` is on (a policy without levels alerts like this) | digest |
 | `unless_known` | unless `/quiet` is on, or the face check recognized everyone the judge saw | digest |
 | `never` | never: the event is not an alert | digest |
@@ -384,8 +385,9 @@ an alert, "what happened at the gate after 9?", "digest". Details and privacy:
 
 There is no hourly digest. Once a day at `digest_at` (21:00, local time), silently, into
 the chat's digest topic, the day in a few plain lines, **only when something needs a
-look**: an event that was confirmed but woke nobody (known people, quiet hours, your
-marks or rules), or alerts nobody answered yet. A day of passers-by and answered alerts
+look**: an event that was confirmed but woke nobody (known people, only the household
+at a `known_people: quiet` policy, quiet hours, your marks or rules), or alerts nobody
+answered yet. A day of passers-by and answered alerts
 sends nothing.
 
 ```
@@ -396,6 +398,7 @@ Not useful most often: passers-by (2).
 No alert, but worth a look:
 • 20:05 Garden: person at the house, one of us: Sam
 • 14:12 Street: person at the house · in the digest: like the ones you did not need
+• 22:50 Street: tries to open, our people: Ada, Bob (no alarm needed)
 All day: 410 clips: passers-by 90, cars 60, animals 4.
 Not checked by the judge: 150 (the queue did not reach it).
 ```
@@ -456,7 +459,8 @@ had recognized nobody enrolled:
 
 - the judge hears the household as readable faces that match nobody enrolled, sees no
   reference photo of them ([share_identities](cloud-judge.md), ADR-0029) and is not told
-  a policy's `known_people: quiet` rule;
+  a policy's `known_people: quiet` rule, and that rule sends no alert to the digest
+  (ADR-0037), whatever the level;
 - the household-vehicles rule reads them as strangers, so one of you at your own car is
   its `stranger` scenario;
 - an `unless_known` level wakes, and a learned preference cannot send a test at night to

@@ -321,11 +321,14 @@ Last full review: 2026-11-20.
 ### Known people, recognised on your machine
 
 - **For you:** opt-in local face recognition for people who agreed to be enrolled, so an
-  `unless_known` level stays quiet for the household, while a critical act still wakes
-  everyone and an unreadable face is never assumed to be one of yours.
+  `unless_known` level stays quiet for the household, and with `known_people: quiet` even a
+  critical one when the face check is sure only the household is there; anyone else, or
+  any doubt, still wakes, and an unreadable face is never assumed to be one of yours.
 - **Since:** 2026-11-14 ([ADR-0012](../architecture/adr/0012-known-people.md)); familiar
   people and reversible decisions 2026-11-15
-  ([ADR-0016](../architecture/adr/0016-every-face-reversible-decisions.md)).
+  ([ADR-0016](../architecture/adr/0016-every-face-reversible-decisions.md)); quiet at
+  every level 2026-11-21
+  ([ADR-0037](../architecture/adr/0037-only-the-household-in-view.md)).
 - **Status:** live. 🚧 in the roadmap: small faces on security cameras are often
   unreadable; no accuracy figure.
 - **Others:** table stakes. Frigate 0.16+ face recognition

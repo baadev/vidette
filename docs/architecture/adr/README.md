@@ -20,8 +20,8 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0009](0009-intent-layer-over-frigate.md) | Intent layer over Frigate; NVR core frozen at tag `nvr-core` | accepted; amended by 0026 |
 | [0010](0010-clip-folders.md) | Clip folders as an incident source; `vidette collect` for wake-on-motion cameras | accepted, amends 0009; amended by 0011 and 0013 |
 | [0011](0011-continuous-collect.md) | `vidette collect --continuous`: a bounded ring and a motion gate, still a dataset tool | accepted, amends 0010 |
-| [0012](0012-known-people.md) | Known people: local face recognition (YuNet + SFace) that informs the judge | accepted, amends the roadmap's face-recognition scope; amended by 0013, 0014, 0029 and 0034 |
-| [0013](0013-telegram-bot.md) | A Telegram bot with feedback buttons; policy levels decide who wakes | accepted, amends 0010 and 0012; amended by 0020, 0033 and 0034 |
+| [0012](0012-known-people.md) | Known people: local face recognition (YuNet + SFace) that informs the judge | accepted, amends the roadmap's face-recognition scope; amended by 0013, 0014, 0029, 0034 and 0037 |
+| [0013](0013-telegram-bot.md) | A Telegram bot with feedback buttons; policy levels decide who wakes | accepted, amends 0010 and 0012; amended by 0020, 0033, 0034 and 0037 |
 | [0014](0014-anonymous-identities.md) | Anonymous identities: unknown faces that come back, counted for the judge | accepted, amends 0012 and principle 4; amended by 0016 and 0034 |
 | [0015](0015-truthful-timing-and-early-verdicts.md) | The camera's clock for clips, frames by packet, an early verdict per recording | accepted, amends 0010 and 0013 |
 | [0016](0016-every-face-reversible-decisions.md) | Every face gets an identity, its sharpest moment, and decisions that can be taken back | accepted, amends 0014; amended by 0034 |
@@ -43,3 +43,4 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0032](0032-the-household-s-own-vehicles.md) | The household's own vehicles: the judges know them, and a policy rule says who may touch them | accepted, amends 0029 and 0030 |
 | [0033](0033-useful-or-not-and-what-it-teaches.md) | Useful or not, and what it teaches: examples for the judges, a digest at most, rules on a tap | accepted, amends 0013 and 0020 |
 | [0034](0034-one-person-one-identity-per-clip.md) | One person, one identity per clip: faces follow the person's track, and a face too small to recognise again starts no identity | accepted, amends 0012, 0013, 0014 and 0016 |
+| [0037](0037-only-the-household-in-view.md) | Only the household in view: `known_people: quiet` sends an alert of any level to the digest when the face check is sure | accepted, amends 0012 and 0013 |

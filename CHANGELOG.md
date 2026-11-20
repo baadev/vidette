@@ -520,6 +520,28 @@ released; no images published from it; the last release is v0.1.3.
   alarm", and "not sure" is gone; the reasons under 👎 are six, in a fixed order (the
   older ones still read). The digest counts useful and not useful ratings. The web app's
   👍/👎 were already "useful / not useful" and now store that.
+- **`known_people: quiet` works at every level** ([ADR-0037](docs/architecture/adr/0037-only-the-household-in-view.md),
+  [docs/configuration.md](docs/configuration.md#policies)). It used to be a sentence for
+  the judge of a policy without levels and did nothing on a policy with levels, so two of
+  the household at their own gate, judged `door_or_gate_attempt`, woke the owner at the
+  critical level. Now it is a rule after the judge: when the face check is sure that
+  everyone present is someone enrolled, an alert of the policy, critical included, goes to
+  the evening digest («пытается открыть, свои: Ada, Bob (тревога не нужна)»), kept as
+  `intent.lowered` (`by: household`, with the scenario and level it had). Sure means
+  nobody else's face (a stranger, a face nobody can read off a recognised person's track,
+  a familiar neighbour), the judge counting at least one person and no more than were
+  recognised, every person track carrying a recognised face, and every recognition at
+  least 0.10 above that person's threshold (0.50 by default; from the deployment's
+  scores: readable faces matching nobody run right up to 0.40, and 0.27 % of pairs of
+  different identities reach 0.50). Never in test mode, never for a level the
+  recurrence or household-vehicles rule raised, never for a scenario or level in
+  `understanding.preferences.protect` or `calibration.protect`; `intent.lowered.kept` says
+  what kept an alert waking. An early window the rule would quiet waits for the whole
+  clip. The face check's report keeps the threshold each recognition cleared;
+  `vidette eval alerts` routes with the rule. The clip that started it still wakes with its
+  live verdict: its recognitions are 0.41 and 0.409, and three of its five
+  person tracks carry no face. Budgets: none touched (one parse of the stored report per
+  alert of a quiet policy).
 - **Pruning: a new clip beats an old one nobody needs** ([ADR-0031](docs/architecture/adr/0031-a-new-clip-beats-an-old-one-nobody-needs.md),
   [docs/collect.md](docs/collect.md#pruning-the-oldest-clips---prune-oldest)). A 4K
   street camera (about 0.55 GB of clips an hour) filled its 15 GB folder with clips under
