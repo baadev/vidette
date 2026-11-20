@@ -194,7 +194,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     label_cli.add_arguments(label)
 
+    from vidette.cameraai import cli as camera_cli
     from vidette.people import cli as people_cli
+
+    camera = subparsers.add_parser(
+        "camera", help="prepare a camera: `camera setup-reolink` (docs/camera-ai.md)"
+    )
+    camera_cli.add_arguments(camera)
 
     people = subparsers.add_parser(
         "people",
@@ -245,6 +251,8 @@ def main(argv: list[str] | None = None) -> int:
         return policy_cli.run(args)
     if args.command == "deep":
         return deep_cli.run(args)
+    if args.command == "camera":
+        return camera_cli.run(args)
     if args.command == "telegram":
         return telegram_cli.run(args)
     if args.command == "collect":

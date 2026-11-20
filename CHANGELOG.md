@@ -11,6 +11,11 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **`vidette camera setup-reolink`** ([docs/camera-ai.md](docs/camera-ai.md#setting-up-a-new-reolink-camera)):
+  one command for a new Reolink camera: reads model, firmware and streams, turns on RTSP
+  and ONVIF, sweeps the focus for a region and keeps the sharpest position (autofocus
+  off), writes the main and sub stream URL files (chmod 600) and prints a disk-aware
+  collector command and the serve.yaml snippet. `--dry-run` only reads.
 - **`vidette collect --continuous --detect-url-file`** ([docs/collect.md](docs/collect.md)):
   the motion gate reads a second stream of the same camera (its sub-stream) and the main
   stream is only copied into the ring, never decoded. A 4K camera's collector went from

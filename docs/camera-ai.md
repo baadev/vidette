@@ -59,3 +59,23 @@ alert happened.
   no decoding); a skipped animal-only clip saves a model call;
 - storage: a few hundred bytes per event;
 - latency: none added; the evidence is read from memory when the clip arrives.
+
+## Setting up a new Reolink camera
+
+```bash
+vidette camera setup-reolink --ip 192.0.2.20 --name front_door --dry-run   # read only
+vidette camera setup-reolink --ip 192.0.2.20 --name front_door \
+  --focus-region 0.6,0.05,0.2,0.5 --rotate 270
+```
+
+It logs in with `--credentials-file` (default `~/.config/vidette/reolink.env`), prints the
+model, firmware and both streams, turns on RTSP and ONVIF when they are off (new firmware
+ships them off), and with `--focus-region` (x, y, width, height as fractions of the frame
+as the camera sends it) sweeps the focus around where autofocus settled
+(`--focus-step`, `--focus-spread`; `--zoom` first if you want one), keeps the sharpest
+position by ffmpeg's `blurdetect` on one frame each, and switches autofocus off. The frames
+stay on this machine and are deleted. It then writes `rtsp-url-<name>` and
+`rtsp-url-<name>-sub` (`chmod 600`, `--force` to replace) and prints the collector
+command, with the motion gate on the sub-stream and `--max-size` sized to what the disk
+has free above the 10 GB floor (at most 15 GB), and the `camera_ai` snippet for
+serve.yaml. `--dry-run` changes nothing on the camera and writes nothing.
