@@ -70,6 +70,14 @@ verdict is weighed with the cloud's (`decides: either`) or only kept next to it
 
 Early windows get no second opinion: their whole clip does.
 
+Two lanes (ADR-0036): with two judges, a clip the cloud judges first (a candidate) never
+waits behind one the local model judges. The judge loop runs once per lane: the `cloud`
+lane takes the candidates, the `local` lane everything else, each newest first by the
+pre-filter's rank; one event is never judged in both at once (an early window and its
+whole clip share a key), and the face check takes one clip at a time, the cloud lane's
+first. With one judge (or `decides: local`, where the local verdict is awaited anyway)
+there is one lane, as before.
+
 Known people (docs/people.md): with a face check configured, the incident's frames go
 through it once before the policies are judged. The report rides along to the judge
 (names for a local model only) and is kept in the event's `intent.people`, with face
@@ -81,12 +89,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
+import heapq
+import itertools
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import ValidationError
 
@@ -109,7 +121,7 @@ from vidette.triage.service import Triager
 from vidette.triage.track import Sighting, pack, person_track, stored_sightings
 from vidette.verdicts.base import Case, FrameSet, Judge, PolicyText, Verdict, policy_text
 from vidette.verdicts.frames import first_video, frame_set
-from vidette.verdicts.routed import arbitrate, first_stands, pending_local
+from vidette.verdicts.routed import arbitrate, first_stands, is_candidate, pending_local
 from vidette.verdicts.windows import Window, activity_window, plan, real_times, window_frames
 
 logger = logging.getLogger(__name__)
@@ -132,6 +144,9 @@ ALERT_CLIP_WAIT_S = 120.0  # an early alert's whole clip waits no longer for its
 RANK_ALERT_CLIP = -1  # that clip comes before every pre-filter rank (triage.rules.rank)
 BUSY_WINDOWS = 3  # with other clips waiting, a long clip's windows stop after this many
 UNANSWERED_LOOKBACK_S = 6 * 3600.0  # second opinions lost with a restart: looked for this far
+Lane = Literal["cloud", "local", "all"]
+ONE_LANE: Lane = "all"
+_LANE: contextvars.ContextVar[Lane] = contextvars.ContextVar("verdict_lane", default=ONE_LANE)
 
 
 class FaceCheck(Protocol):
@@ -207,6 +222,50 @@ class SecondOpinion:
     alert: bool  # the event is an alert already: its message waits for the line
 
 
+class FaceTurns:
+    """The face check for one clip at a time, as before there were two lanes (anonymous
+    identities are assigned in turn: two checks at once could each start an identity for
+    the same stranger); a clip of the cloud lane goes first when both lanes wait."""
+
+    def __init__(self, check: FaceCheck) -> None:
+        self.inner = check
+        self._busy = False
+        self._order = itertools.count()
+        self._waiting: list[tuple[int, int, asyncio.Future[None]]] = []
+
+    async def check(self, *args: Any, **kwargs: Any) -> PeopleReport:
+        await self._take(0 if _LANE.get() == "cloud" else 1)
+        try:
+            result: PeopleReport = await self.inner.check(*args, **kwargs)
+            return result
+        finally:
+            self._give()
+
+    async def _take(self, priority: int) -> None:
+        if not self._busy and not self._waiting:
+            self._busy = True
+            return
+        turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        heapq.heappush(self._waiting, (priority, next(self._order), turn))
+        try:
+            await turn
+        except asyncio.CancelledError:
+            if turn.done() and not turn.cancelled():
+                self._give()  # handed the turn while being cancelled: pass it on
+            else:
+                self._waiting = [w for w in self._waiting if w[2] is not turn]
+                heapq.heapify(self._waiting)
+            raise
+
+    def _give(self) -> None:
+        while self._waiting:
+            _priority, _n, turn = heapq.heappop(self._waiting)
+            if not turn.done():
+                turn.set_result(None)  # the turn passes on: still busy
+                return
+        self._busy = False
+
+
 def policies_for(config: VidetteConfig, camera: str) -> list[PolicyConfig]:
     return [p for p in config.policies if p.cameras == "all" or camera in p.cameras]
 
@@ -265,6 +324,22 @@ class VerdictWorker:
         self._ranks: dict[str, int] = {}  # the pre-filter's order of each (triage.rules.rank)
         self._decided: dict[str, int] = {}  # set by `triage`, taken by the intake
         self._ready: asyncio.Event | None = None
+        route = config.understanding.judge
+        # two lanes (ADR-0036): the cloud's candidates never wait behind a local verdict
+        self.lanes: tuple[Lane, ...] = (
+            ("cloud", "local")
+            if route.two_judges
+            and route.decides != "local"
+            and config.understanding.vlm.cloud is not None
+            else (ONE_LANE,)
+        )
+        self._candidates = frozenset(route.candidates)
+        self._lane: dict[str, Lane] = {}  # incident key → its lane (two lanes only)
+        self._lane_ready: dict[Lane, asyncio.Event] = {}
+        self._judging: set[str] = set()  # incident keys being judged now, in any lane
+        self._prefiltered: dict[tuple[str, bool], tuple[float, float]] = {}  # → started, done
+        if people is not None and len(self.lanes) > 1:
+            people = FaceTurns(people)
         self._people = people
         self._calibration = calibration
         self._config = config
@@ -280,7 +355,9 @@ class VerdictWorker:
         self._subscription: Subscription | None = None
         self._task: asyncio.Task[None] | None = None
         self._judge_cache: dict[VlmBackend, Judge] = {}
-        self._queued: dict[str, float] = {}  # incident key → when it was taken off the bus
+        # (incident key, early window) → when it was taken off the bus: an early window
+        # and its whole clip share the key, and each keeps its own time
+        self._queued: dict[tuple[str, bool], float] = {}
         self._second: dict[str, SecondOpinion] = {}  # event id → waiting for the local model
         self._second_ready: asyncio.Event | None = None
         self.status = WorkerStatus()
@@ -289,11 +366,22 @@ class VerdictWorker:
         self.backlog = 0  # incidents waiting to be looked at or judged
         self.urgent = 0  # of those, not `later` (deep analysis waits for these)
         self.taken: int | None = None  # the rank `next_incident` took last
-        self.working = False  # judging one now
 
     @property
     def running(self) -> bool:
         return self._task is not None and not self._task.done()
+
+    @property
+    def working(self) -> bool:
+        """Judging a clip now, in any lane."""
+        return bool(self._judging)
+
+    def lane_of(self, key: str) -> Lane:
+        """The lane an incident waits in: `all` with one lane; else `cloud` for a clip the
+        pre-filter made a candidate, `local` for any other."""
+        if len(self.lanes) == 1:
+            return ONE_LANE
+        return self._lane.get(key, "local")
 
     @property
     def has_triage(self) -> bool:
@@ -319,23 +407,29 @@ class VerdictWorker:
     async def _run(self, subscription: Subscription) -> None:
         """Two loops: the intake (off the bus, through the pre-filter) and the judge."""
         self._ready = asyncio.Event()
+        self._lane_ready = {lane: asyncio.Event() for lane in self.lanes}
         self._second_ready = asyncio.Event()
         if self._triage is not None:
             await self._warm()
         await self._unanswered_since_restart()
-        judge = asyncio.create_task(self._judge_loop(), name="verdicts:judge")
-        second = asyncio.create_task(self._second_loop(), name="verdicts:second")
+        loops = [
+            asyncio.create_task(
+                self._judge_loop(lane),
+                name="verdicts:judge" if lane == ONE_LANE else f"verdicts:judge:{lane}",
+            )
+            for lane in self.lanes
+        ]
+        loops.append(asyncio.create_task(self._second_loop(), name="verdicts:second"))
         try:
             await self._intake_loop(subscription)
         finally:
-            judge.cancel()
-            second.cancel()
+            for loop in loops:
+                loop.cancel()
             for watcher in list(self._watchers):
                 watcher.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await judge
-            with contextlib.suppress(asyncio.CancelledError):
-                await second
+            for loop in loops:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await loop
 
     async def _warm(self) -> None:
         """The usual movement per camera from the decisions of the last day."""
@@ -393,31 +487,52 @@ class VerdictWorker:
         self._pending[incident.key] = incident
         self._ranks[incident.key] = order
         self._count()
+        self._wake(incident.key)
+
+    def _wake(self, key: str) -> None:
+        """Tell the lane `key` waits in (or every lane) that there is work."""
         if self._ready is not None:
             self._ready.set()
+        lane = self._lane_ready.get(self.lane_of(key))
+        if lane is not None:
+            lane.set()
+
+    def _wake_all(self) -> None:
+        for event in self._lane_ready.values():
+            event.set()
 
     def _count(self) -> None:
         later = sum(1 for k in self._pending if self._ranks.get(k, 0) >= RANK_LATER)
         self.backlog = len(self._raw) + len(self._pending)
         self.urgent = self.backlog - later
 
-    async def _judge_loop(self) -> None:
-        assert self._ready is not None
+    async def _judge_loop(self, lane: Lane = ONE_LANE) -> None:
+        """One lane's loop (the only one with one judge): the newest clip of the best rank
+        waiting in it, one at a time."""
+        ready = self._lane_ready.setdefault(lane, asyncio.Event())
+        _LANE.set(lane)  # this task's context: the face check lets the cloud lane first
         while True:
             incident: Incident | None = None
             try:
-                idle = await self._idle() if self._pending else True
-                self._ready.clear()
-                incident = self.next_incident(self._pending, idle=idle)
+                waiting = any(self._in_lane(k, lane) for k in self._pending)
+                idle = await self._idle() if waiting else True
+                ready.clear()
+                incident = self.next_incident(self._pending, idle=idle, lane=lane)
                 taken = self.taken
                 self._count()
                 if incident is None:
-                    timeout = WAIT_FOR_SLOT_S if self._pending else None
+                    waiting = any(self._in_lane(k, lane) for k in self._pending)
+                    timeout = WAIT_FOR_SLOT_S if waiting else None
                     with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(self._ready.wait(), timeout=timeout)
+                        await asyncio.wait_for(ready.wait(), timeout=timeout)
                     continue
-                self.working = True
-                row = await self.handle(incident)
+                self._judging.add(incident.key)
+                try:
+                    row = await self.handle(incident)
+                finally:
+                    self._judging.discard(incident.key)
+                    if incident.key in self._pending:  # its whole clip waited meanwhile
+                        self._wake_all()
                 if row is not None and taken is not None and taken >= RANK_LATER:
                     self.status.later_judged += 1
                 if incident.key in self._alert_clips:
@@ -431,8 +546,22 @@ class VerdictWorker:
                         await self._release(incident, f"the judge failed: {exc}")
                 if incident is None:
                     await asyncio.sleep(WAIT_FOR_SLOT_S)
-            finally:
-                self.working = False
+
+    def _in_lane(self, key: str, lane: Lane) -> bool:
+        return lane == ONE_LANE or self.lane_of(key) == lane
+
+    def _forget_marks(self, keep: int = 500) -> None:
+        """Timeline marks and lanes of clips that were never judged (skipped, too old):
+        dropped once there are more than `keep`."""
+        if len(self._queued) + len(self._prefiltered) + len(self._lane) <= keep:
+            return
+        cutoff = self._clock() - 2 * max(self._max_age_s, self._later_max_age_s)
+        if cutoff == -math.inf or cutoff != cutoff:  # an endless max age (tests): keep all
+            return
+        self._queued = {k: at for k, at in self._queued.items() if at >= cutoff}
+        self._prefiltered = {k: v for k, v in self._prefiltered.items() if v[1] >= cutoff}
+        live = set(self._pending) | self._judging | set(self._raw)
+        self._lane = {k: lane for k, lane in self._lane.items() if k in live}
 
     async def _idle(self) -> bool:
         """Whether the model's slot is free for a `later` clip (always, without a gate)."""
@@ -459,14 +588,17 @@ class VerdictWorker:
         waiting = pending.get(incident.key)
         if incident.partial and waiting is not None and not waiting.partial:
             return
-        self._queued[incident.key] = self._clock()
+        self._queued[(incident.key, incident.partial)] = self._clock()
         pending[incident.key] = incident
 
-    def next_incident(self, pending: dict[str, Incident], *, idle: bool = True) -> Incident | None:
+    def next_incident(
+        self, pending: dict[str, Incident], *, idle: bool = True, lane: Lane = ONE_LANE
+    ) -> Incident | None:
         """Drop what is too old to judge, then take the most recent incident of the best
-        rank (triage.rules.rank: people, then moving vehicles, then `later`). A `later`
-        one is taken only when the model's slot is `idle`; it waits `later_max_age`, the
-        others `max_age_s`."""
+        rank (triage.rules.rank: people, then moving vehicles, then `later`) waiting in
+        `lane` (every incident with one lane). A `later` one is taken only when the model's
+        slot is `idle`; it waits `later_max_age`, the others `max_age_s`. An incident whose
+        event is being judged in another lane (its early window) waits for that."""
         now = self._clock()
         for key, incident in list(pending.items()):
             if key in self._alert_clips:
@@ -476,17 +608,22 @@ class VerdictWorker:
             if now - (incident.ended_at or incident.started_at) > limit:
                 del pending[key]
                 self._ranks.pop(key, None)
+                self._lane.pop(key, None)
                 if later:
                     self.status.later_expired += 1
                 else:
                     self.status.skipped_old += 1
-        best = self._best_rank(pending)
+        free = {
+            k: v for k, v in pending.items() if k not in self._judging and self._in_lane(k, lane)
+        }
+        best = self._best_rank(free)
         self.taken = None
         if best is None or (best >= RANK_LATER and not idle):
             return None
-        keys = [k for k in pending if self._ranks.get(k, 0) == best]
-        key = max(keys, key=lambda k: pending[k].ended_at or pending[k].started_at)
+        keys = [k for k in free if self._ranks.get(k, 0) == best]
+        key = max(keys, key=lambda k: free[k].ended_at or free[k].started_at)
         self._ranks.pop(key, None)
+        self._lane.pop(key, None)
         self.taken = best
         return pending.pop(key)
 
@@ -515,9 +652,12 @@ class VerdictWorker:
         if row is None or not self._judgeable(incident, row):
             return None
         case = Case(incident=incident, media=tuple(Path(m) for m in incident.media))
+        looked = self._clock()
         decision, observation = await self._triage.decide(
             case, camera=incident.camera, partial=incident.partial
         )
+        self._prefiltered[(incident.key, incident.partial)] = (looked, self._clock())
+        self._forget_marks()
         settings = self._config.understanding.triage
         record = decision.record(
             observation,
@@ -569,6 +709,10 @@ class VerdictWorker:
             summary = None
         intent["triage"] = record
         self._decided[incident.key] = rank(klass, str(record.get("reason")))
+        if len(self.lanes) > 1:  # the cloud judges a candidate first: it never waits behind
+            self._lane[incident.key] = (  # a clip the local model judges (ADR-0036)
+                "cloud" if is_candidate(record, self._candidates) else "local"
+            )
         await self._db.update_event(row.id, intent=intent, summary=summary)
         logger.info(
             "pre-filter %s %s%s: %s (%s) in %.1f s",
@@ -635,6 +779,7 @@ class VerdictWorker:
             return
         if self._pending.pop(incident.key, None) is not None:
             self._ranks.pop(incident.key, None)
+            self._lane.pop(incident.key, None)
             self._count()
         row = await self._row(incident)
         if row is None:
@@ -798,6 +943,7 @@ class VerdictWorker:
         judged_case = case  # what every judge is given (a second opinion too)
         windowed: dict[str, Any] | None = None
         results: list[tuple[PolicyConfig, Verdict]] = []
+        prepared = self._clock()
         for policy in policies:
             if planned is None:
                 verdict = await judge.judge(case, policy_text(policy))
@@ -806,6 +952,7 @@ class VerdictWorker:
                 chosen = shown
                 case = replace(case, frames=shown)
             results.append((policy, verdict))
+        answered = self._clock()
 
         alerting = [(p, v) for p, v in results if counts_as_alert(p, v)]
         decided = [(p, v) for p, v in results if not v.abstained]
@@ -846,7 +993,9 @@ class VerdictWorker:
         )
         if album:
             intent["album"] = album
-        intent["timeline"] = self._timeline(previous, incident, started, results)
+        intent["timeline"] = self._timeline(
+            previous, incident, started, results, prepared=prepared, answered=answered
+        )
         self.status.judged += 1
         self.status.last_judged_at = self._clock()
         concluded = await self._conclude(
@@ -1324,9 +1473,17 @@ class VerdictWorker:
         incident: Incident,
         started: float,
         results: list[tuple[PolicyConfig, Verdict]],
+        *,
+        prepared: float | None = None,
+        answered: float | None = None,
     ) -> dict[str, float]:
         """Where the time went: the upstream stages, then the judge's. An early window's
-        judge stages are kept under `early_*` next to the clip's."""
+        judge stages are kept under `early_*` next to the clip's.
+
+        Judge stages: `judge_queued` (taken off the bus), `prefilter_started` and
+        `prefilter_finished` (the pre-filter's look), `judge_started` (taken by the judge
+        loop), `judge_prepared` (frames, faces and windows ready), `judge_answered` (the
+        model's verdicts in), `judge_finished` (the album too: the event is written now)."""
         prefix = "early_" if incident.partial else ""
         timeline = {
             k: float(v) for k, v in (previous.get("timeline") or {}).items()
@@ -1335,10 +1492,17 @@ class VerdictWorker:
         for key, value in incident.timeline.items():
             name = f"early_{key}" if incident.partial and key == "picked_up" else key
             timeline.setdefault(name, float(value))
-        queued = self._queued.pop(incident.key, None)
+        queued = self._queued.pop((incident.key, incident.partial), None)
         if queued is not None:
             timeline[f"{prefix}judge_queued"] = queued
+        looked = self._prefiltered.pop((incident.key, incident.partial), None)
+        if looked is not None:
+            timeline[f"{prefix}prefilter_started"], timeline[f"{prefix}prefilter_finished"] = looked
         timeline[f"{prefix}judge_started"] = started
+        if prepared is not None:
+            timeline[f"{prefix}judge_prepared"] = prepared
+        if answered is not None:
+            timeline[f"{prefix}judge_answered"] = answered
         timeline[f"{prefix}judge_finished"] = self._clock()
         seen = [v.person_at_s for _p, v in results if v.person_at_s is not None]
         if seen and "person_seen" not in timeline:
