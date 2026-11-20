@@ -48,12 +48,28 @@ _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 class VlmError(Exception):
     """`sent`: whether a request left the machine (False for a spent budget, a missing key
-    or SDK): only sent requests count as calls."""
+    or SDK): only sent requests count as calls.
 
-    def __init__(self, kind: ErrorKind, message: str, *, sent: bool = True) -> None:
+    What the server said about the slot, when it said it (llama.cpp): `prompt_tokens`,
+    the prompt's size; `context_tokens`, the slot's; `truncated`, the answer stopped for
+    lack of room (in the slot, or `max_output_tokens`) before it was complete."""
+
+    def __init__(
+        self,
+        kind: ErrorKind,
+        message: str,
+        *,
+        sent: bool = True,
+        prompt_tokens: int | None = None,
+        context_tokens: int | None = None,
+        truncated: bool = False,
+    ) -> None:
         super().__init__(message)
         self.kind = kind
         self.sent = sent and kind not in ("budget", "off")
+        self.prompt_tokens = prompt_tokens
+        self.context_tokens = context_tokens
+        self.truncated = truncated
 
 
 @dataclass(frozen=True)
@@ -293,6 +309,10 @@ class VlmClient:
         usage_block = payload.get("usage") or {}
         tokens_in = usage_block.get("prompt_tokens")
         tokens_out = usage_block.get("completion_tokens")
+        try:
+            finished = str(payload["choices"][0].get("finish_reason") or "")
+        except (KeyError, IndexError, TypeError, AttributeError):
+            finished = ""
         usd = estimate_usd(
             endpoint,
             tokens_in=tokens_in if isinstance(tokens_in, int) else None,
@@ -301,7 +321,19 @@ class VlmClient:
         )
         if usd:
             await self._ledger.add(backend, calls=0, usd=usd)
-        data = parse_json_answer(_content_text(message))
+        try:
+            data = parse_json_answer(_content_text(message))
+        except VlmError as exc:  # with what the slot held: the judge may make room
+            exc.prompt_tokens = tokens_in if isinstance(tokens_in, int) else None
+            exc.truncated = finished == "length"
+            if (
+                exc.truncated
+                and isinstance(tokens_in, int)
+                and isinstance(tokens_out, int)
+                and tokens_out < endpoint.max_output_tokens
+            ):  # stopped before its own limit: the slot was full
+                exc.context_tokens = tokens_in + tokens_out
+            raise
         return VlmAnswer(
             data=data,
             latency_s=round(latency, 3),
@@ -354,7 +386,26 @@ class VlmClient:
             )
         if status == 429:
             raise VlmError("rate_limited", f"{endpoint.host} is rate limiting (HTTP 429)")
-        raise VlmError("server", f"{endpoint.host} answered HTTP {status}: {detail}")
+        prompt, context = _context_refusal(response)
+        raise VlmError(
+            "server", f"{endpoint.host} answered HTTP {status}: {detail}",
+            prompt_tokens=prompt, context_tokens=context,
+        )  # fmt: skip
+
+
+def _context_refusal(response: httpx.Response) -> tuple[int | None, int | None]:
+    """llama.cpp's refusal of a prompt larger than the slot: (its size, the slot's)."""
+    if response.status_code != 400 or "context" not in response.text:
+        return None, None
+    try:
+        error = response.json().get("error") or {}
+        prompt, context = error.get("n_prompt_tokens"), error.get("n_ctx")
+    except (ValueError, AttributeError):
+        return None, None
+    return (
+        prompt if isinstance(prompt, int) else None,
+        context if isinstance(context, int) else None,
+    )
 
 
 def _format_rejected(body: str) -> bool:

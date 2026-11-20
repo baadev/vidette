@@ -22,7 +22,7 @@ from __future__ import annotations
 import itertools
 import logging
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -58,6 +58,7 @@ from vidette.verdicts.vehicles import (
     vehicles_text,
 )
 from vidette.vlm.client import VisionClient, VlmError
+from vidette.vlm.slotbudget import SlotBudget, jpeg_size
 
 logger = logging.getLogger(__name__)
 
@@ -351,6 +352,19 @@ def _confidence(value: object) -> float | None:
     return None
 
 
+@dataclass(frozen=True)
+class _Prompt:
+    prefix: str  # the policy: the same on every call (a vendor's prompt cache)
+    text: str
+    schema: dict[str, Any]
+    schema_name: str
+    examples: str | None  # the household's examples, when told
+
+    @property
+    def chars(self) -> int:
+        return len(SYSTEM_PROMPT) + len(self.text)
+
+
 @dataclass
 class VlmJudge:
     """`name` is `vlm-local` or `vlm-cloud`: the id on the command line and in reports.
@@ -374,6 +388,9 @@ class VlmJudge:
     # The household's examples of useful and not needed alerts (ADR-0033), at most this
     # many characters of them; 0: none are told, and `owner_wants` is not asked
     preference_chars: int = 0
+    # A local model's slot holds the prompt and the answer (vidette.vlm.slotbudget): the
+    # frames are made smaller, and the optional text left out, so the answer has room
+    budget: SlotBudget | None = None
 
     @property
     def name(self) -> str:
@@ -402,10 +419,134 @@ class VlmJudge:
         references = self.identities.get() if self.identities is not None and shared else []
         vehicles = self.vehicles.at(case.incident.camera) if self.vehicles is not None else []
         photos = await self.vehicles.references(vehicles) if self.vehicles and shared else []
+
+        def compose(told: Case) -> _Prompt:
+            return self._prompt(
+                told, policy, frames, len(clip), backend=endpoint.backend, shared=shared,
+                references=references, photos=photos, vehicles=vehicles,
+            )  # fmt: skip
+
+        prompt = compose(case)
+        budget = self.budget if local else None
+        key = case.incident.camera
+        sizes = [size for size in (jpeg_size(image) for image in clip) if size is not None]
+        side = endpoint.max_image_side
+        if budget is not None:  # room for the answer in the local model's slot
+            side, fits = budget.side(key, prompt.chars, sizes, endpoint.max_image_side)
+            if not fits and (case.context or prompt.examples):
+                # the least valuable text goes before the frames get smaller still: the
+                # other cameras' hint and the household's examples, never a rule
+                prompt = compose(replace(case, context=None, preferences=None))
+                side, fits = budget.side(key, prompt.chars, sizes, endpoint.max_image_side)
+            budget.tight += 0 if fits else 1
+            if side < endpoint.max_image_side:
+                try:
+                    clip = await to_jpegs(frames.paths, max_side=side)
+                    budget.shrunk += 1
+                except (MediaToolError, OSError):
+                    side = endpoint.max_image_side
+        images, captions = layout(clip, references, photos)
+        calls = 0
+        while True:
+            try:
+                answer = await self.client.ask(
+                    system=SYSTEM_PROMPT,
+                    text=prompt.text,
+                    images=images,
+                    schema=prompt.schema,
+                    schema_name=prompt.schema_name,
+                    cache_prefix=prompt.prefix,
+                    captions=captions,
+                )
+                break
+            except VlmError as exc:
+                calls += 1 if exc.sent else 0
+                retry = smaller_side(exc, side, calls)
+                if budget is not None and exc.prompt_tokens is not None:
+                    sent = [s for s in (jpeg_size(image) for image in clip) if s is not None]
+                    budget.learn(
+                        key, exc.prompt_tokens, prompt.chars, sent, context=exc.context_tokens
+                    )
+                    if calls == 1 and exc.context_tokens is not None:
+                        # refused, or cut off with the slot full: as small as needs be
+                        fitted, _fits = budget.side(key, prompt.chars, sizes, side)
+                        retry = fitted if fitted < side else retry
+                if retry is not None and retry < side:
+                    # the slot is too small for this prompt: the same frames, smaller
+                    logger.info("%s: %s; retrying at %d px", self.name, exc, retry)
+                    try:
+                        clip = await to_jpegs(frames.paths, max_side=retry)
+                        images, captions = layout(clip, references, photos)
+                        side = retry
+                        continue
+                    except (MediaToolError, OSError):
+                        pass
+                logger.info("%s abstained on %s: %s", self.name, case.incident.key, exc)
+                return Verdict(
+                    alert=False,
+                    abstained=True,
+                    rationale=f"{exc.kind}: {exc}",
+                    vlm_calls=calls,
+                    images_sent=len(images) * calls,
+                    error=exc.kind,
+                    model=endpoint.model,
+                )
+        if budget is not None:
+            sent = [s for s in (jpeg_size(image) for image in clip) if s is not None]
+            budget.learn(key, answer.tokens_in, prompt.chars, sent)
+        examples = prompt.examples
+        measured: dict[str, Any] = {
+            "vlm_calls": answer.calls + calls,
+            "images_sent": answer.images,
+            "latency_s": answer.latency_s,
+            "tokens_in": answer.tokens_in,
+            "tokens_out": answer.tokens_out,
+            "cost_usd": answer.usd,
+            "model": answer.model,
+        }
+        if examples:  # only ever lowers an alert, and never a protected one (ADR-0033)
+            measured["owner_wants"] = owner_wants(answer.data.get("owner_wants"))
+        if policy.levels:
+            return self._level_verdict(
+                answer.data, policy, measured, frames, vehicles=vehicles, people=case.people
+            )
+        decision = str(answer.data.get("decision", "")).lower()
+        label = answer.data.get("label")
+        description = answer.data.get("description")
+        unsure = decision not in ("alert", "silent")
+        return Verdict(
+            alert=decision == "alert",
+            abstained=unsure,
+            label=str(label)[:80] if label else None,
+            confidence=_confidence(answer.data.get("confidence")),
+            rationale=(
+                f"unsure: {description or 'the frames do not show enough'}"[:400]
+                if unsure
+                else (str(description)[:400] if description else None)
+            ),
+            **measured,
+        )
+
+    def _prompt(
+        self,
+        case: Case,
+        policy: PolicyText,
+        frames: FrameSet,
+        count: int,
+        *,
+        backend: VlmBackend,
+        shared: bool,
+        references: list[ReferenceFace],
+        photos: list[VehicleReference],
+        vehicles: list[HouseholdVehicle],
+    ) -> _Prompt:
+        """The words of one call: the policy first (the part every call shares), then the
+        clip's facts and the answer's instructions."""
+        local = backend is VlmBackend.local
         facts = case_facts(
             case,
-            len(clip),
-            backend=endpoint.backend,
+            count,
+            backend=backend,
             quiet=policy.known_people == "quiet" and not policy.levels,
             timing=frames,
             share_names=shared,
@@ -413,11 +554,10 @@ class VlmJudge:
         if vehicles:
             facts += "\n" + vehicles_text(vehicles, plates=local or shared)
         if references or photos:  # before the scene, apart from it, every picture labelled
-            facts += "\n" + reference_block(references, photos, len(clip))
+            facts += "\n" + reference_block(references, photos, count)
         examples = preferences_block(case.preferences, self.preference_chars)
         if examples:  # after the facts, under its own heading: never part of the policy
             facts += "\n\n" + examples
-        images, captions = layout(clip, references, photos)
         sentence = "one sentence about what is visible"
         persons = (
             "persons (different people in the scene frames only, never the reference "
@@ -454,72 +594,7 @@ class VlmJudge:
             schema, schema_name = VERDICT_SCHEMA, "verdict"
         if examples:
             schema = _with_owner_wants(schema)
-        calls = 0
-        while True:
-            try:
-                answer = await self.client.ask(
-                    system=SYSTEM_PROMPT,
-                    text=text,
-                    images=images,
-                    schema=schema,
-                    schema_name=schema_name,
-                    cache_prefix=prefix,
-                    captions=captions,
-                )
-                break
-            except VlmError as exc:
-                calls += 1 if exc.sent else 0
-                side = smaller_side(exc, endpoint.max_image_side, calls)
-                if side is not None:
-                    # the slot is too small for this prompt: the same frames, smaller
-                    logger.info("%s: %s; retrying at %d px", self.name, exc, side)
-                    try:
-                        clip = await to_jpegs(frames.paths, max_side=side)
-                        images, captions = layout(clip, references, photos)
-                        continue
-                    except (MediaToolError, OSError):
-                        pass
-                logger.info("%s abstained on %s: %s", self.name, case.incident.key, exc)
-                return Verdict(
-                    alert=False,
-                    abstained=True,
-                    rationale=f"{exc.kind}: {exc}",
-                    vlm_calls=calls,
-                    images_sent=len(images) * calls,
-                    error=exc.kind,
-                    model=endpoint.model,
-                )
-        measured: dict[str, Any] = {
-            "vlm_calls": answer.calls + calls,
-            "images_sent": answer.images,
-            "latency_s": answer.latency_s,
-            "tokens_in": answer.tokens_in,
-            "tokens_out": answer.tokens_out,
-            "cost_usd": answer.usd,
-            "model": answer.model,
-        }
-        if examples:  # only ever lowers an alert, and never a protected one (ADR-0033)
-            measured["owner_wants"] = owner_wants(answer.data.get("owner_wants"))
-        if policy.levels:
-            return self._level_verdict(
-                answer.data, policy, measured, frames, vehicles=vehicles, people=case.people
-            )
-        decision = str(answer.data.get("decision", "")).lower()
-        label = answer.data.get("label")
-        description = answer.data.get("description")
-        unsure = decision not in ("alert", "silent")
-        return Verdict(
-            alert=decision == "alert",
-            abstained=unsure,
-            label=str(label)[:80] if label else None,
-            confidence=_confidence(answer.data.get("confidence")),
-            rationale=(
-                f"unsure: {description or 'the frames do not show enough'}"[:400]
-                if unsure
-                else (str(description)[:400] if description else None)
-            ),
-            **measured,
-        )
+        return _Prompt(prefix, text, schema, schema_name, examples)
 
     @staticmethod
     def _level_verdict(
@@ -597,4 +672,5 @@ def vlm_judge(config: VidetteConfig, backend: VlmBackend, client: VisionClient) 
         identities=identities,
         vehicles=HouseholdVehicles(household) if household.vehicles else None,
         preference_chars=chars if preferences.enabled else 0,
+        budget=SlotBudget() if backend is VlmBackend.local else None,
     )
