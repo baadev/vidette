@@ -46,12 +46,12 @@ do not resurrect it on this line. See [ROADMAP.md](ROADMAP.md) for what exists.
 | `server/vidette/events/` | Event intake (incident → observed event), canonical payload |
 | `server/vidette/verdicts/` | `Judge` interface and model-free baselines (the VLM judge lands here) |
 | `server/vidette/people/` | Known people (ADR-0012): face store, YuNet/SFace engine (opt-in extra), face check, `vidette people`; anonymous identities and the recurrence rule (ADR-0014) |
-| `server/vidette/eval/` | `vidette eval`: dataset format, metrics, runner, reports |
+| `server/vidette/eval/` | `vidette eval`: dataset format, the camera behind each entry (`devices.py`: quality, replaced), metrics, runner, reports |
 | `server/vidette/db/` | SQLite store (WAL, append-only migrations, single-writer discipline) |
 | `server/vidette/auth/` | scrypt hashing, sessions, scoped tokens, FastAPI deps |
 | `server/vidette/notify/` | Webhooks (HMAC), Apprise, web push, MQTT + HA discovery, dispatcher |
 | `server/vidette/telegram/` | The Telegram bot (ADR-0013): Bot API client, routing by policy level, alerts, digest, commands, buttons |
-| `server/vidette/label/` | `vidette label`: drafts, contact sheets, review replies; `feedback.py` turns live answers into labels |
+| `server/vidette/label/` | `vidette label`: drafts, the review queue (`queue.py`; reviewed one clip at a time by `telegram/review.py`, `/label`), contact sheets, review replies; `feedback.py` turns live answers into labels |
 | `server/vidette/api/` | FastAPI app + routers (auth/events/metrics/push/system/ws); 501 stubs |
 | `server/vidette/runtime.py` | AppRuntime: boots/stops every subsystem in order (lifespan) |
 | `server/tests/` | Pytest suite; `fixtures/frigate/` holds recorded-format Frigate sessions |

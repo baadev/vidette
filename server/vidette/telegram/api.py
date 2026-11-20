@@ -451,6 +451,82 @@ class TelegramApi:
         )
         return result
 
+    async def send_video(
+        self,
+        chat_id: int,
+        upload: Upload,
+        *,
+        caption: str,
+        reply_markup: dict[str, Any] | None = None,
+        thread_id: int | None = None,
+        silent: bool = False,
+        size: tuple[int, int] | None = None,
+        duration: float | None = None,
+        timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        """A video with an HTML caption and buttons under it (a clip to review)."""
+        result: dict[str, Any] = await self.call(
+            "sendVideo",
+            {
+                "chat_id": str(chat_id),
+                "message_thread_id": None if thread_id is None else str(thread_id),
+                "video": "attach://file",
+                "supports_streaming": "true",
+                "caption": caption,
+                "parse_mode": "HTML",
+                "reply_markup": reply_markup,
+                "disable_notification": "true" if silent else None,
+                "width": None if size is None else str(size[0]),
+                "height": None if size is None else str(size[1]),
+                "duration": None if duration is None else str(max(1, round(duration))),
+            },
+            files={"file": upload},
+            timeout=timeout,
+            retry_timeouts=False,  # the upload may have arrived: never send a clip twice
+        )
+        return result
+
+    async def edit_message_caption(
+        self,
+        chat_id: int,
+        message_id: int,
+        caption: str,
+        *,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        """A new caption for a photo or video; without `reply_markup` its buttons go."""
+        try:
+            await self.call(
+                "editMessageCaption",
+                {
+                    "chat_id": chat_id,
+                    "message_id": message_id,
+                    "caption": caption,
+                    "parse_mode": "HTML",
+                    "reply_markup": reply_markup or {"inline_keyboard": []},
+                },
+            )
+        except TelegramError as exc:
+            if "message is not modified" not in exc.description:
+                raise
+
+    async def edit_message_reply_markup(
+        self, chat_id: int, message_id: int, reply_markup: dict[str, Any] | None
+    ) -> None:
+        """Only the buttons under a message (None: no buttons)."""
+        try:
+            await self.call(
+                "editMessageReplyMarkup",
+                {
+                    "chat_id": chat_id,
+                    "message_id": message_id,
+                    "reply_markup": reply_markup or {"inline_keyboard": []},
+                },
+            )
+        except TelegramError as exc:
+            if "message is not modified" not in exc.description:
+                raise
+
     async def send_chat_action(
         self, chat_id: int, action: str = "typing", *, thread_id: int | None = None
     ) -> None:

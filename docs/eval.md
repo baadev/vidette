@@ -109,6 +109,11 @@ vidette eval ~/vidette-data/porch ~/vidette-data/garden \
   dry-run`](calibration.md#dry-run-what-a-policy-would-have-done) is for).
 - Only `status: reviewed` entries (and hand-written ones) are truth; machine drafts are
   not scored unless `--include-drafts` says so, loudly.
+- **`--quality weak|good|unknown`** and **`--device VENDOR|MODEL`** (both repeatable)
+  score only the entries recorded by such cameras, as the set's `devices:` declares them
+  ([label.md](label.md#cameras-what-recorded-each-clip)); the report's header says which.
+  A camera swapped for a better one is measured apart from its predecessor this way:
+  `--device reolink` for the new one, `--quality weak` for the old.
 
 ## Replaying the alerts the household rated
 
@@ -125,7 +130,11 @@ vidette eval alerts --config serve.yaml \
   --set understanding.windows.enabled=false                           # measure a variant
 vidette eval alerts --config serve.yaml --cloud-judge claude-haiku-5-5   # cloud for people
 vidette eval alerts --config serve.yaml --rebuild --opinions          # two judges, no replay
+vidette eval alerts --config serve.yaml --device reolink              # the new cameras only
 ```
+
+`--quality` and `--device` keep the rated alerts whose clip was recorded by such a camera,
+by the `devices:` of the clip's dataset, as in `vidette eval`.
 
 `--opinions` replays nothing and calls no model: with `understanding.judge.mode: compare`
 ([cloud-judge.md](cloud-judge.md#modes-and-who-decides)) every candidate keeps both judges'
@@ -256,7 +265,10 @@ not scored until reviewed ([label.md](label.md)). An answer from the Telegram bo
 person's `reason` when they said why an alert was wrong (`passing`, `light`, `stalled`,
 `unimportant`: the alert was right but not worth it, …; [telegram.md](telegram.md#the-buttons));
 it is not scored, it is what the false-alert analysis counts. An optional top-level `aliases:` maps
-extra review words to scenarios.
+extra review words to scenarios. An optional top-level `devices:` says which hardware
+recorded each camera and since when, and with it each entry's picture quality
+([label.md](label.md#cameras-what-recorded-each-clip)); periods of one camera must not
+overlap.
 
 Rules the loader enforces (each failure names the entry):
 

@@ -47,7 +47,7 @@ from vidette.label.entries import clip_entry, watched_hours
 Answer = Literal["right", "wrong", "unsure", "ours"]
 HOUSEHOLD = "household_member"
 OTHER_MEANING = "none of the policy's scenarios (the alert was false)"
-_LOCK = threading.Lock()  # one labels.yaml edit at a time in this process
+LOCK = threading.Lock()  # one labels.yaml edit at a time in this process (queue.py too)
 
 
 class FeedbackError(Exception):
@@ -209,7 +209,7 @@ def record(
     early window's answer goes to its whole clip (`labelled_clip`); `ClipNotReadyError` while
     that is still being recorded."""
     root, clip = _resolve(clip)
-    with _LOCK:
+    with LOCK:
         try:
             ensure_vocabulary(root, scenarios)
             before = {e.id for e in load_dataset(root).labels.entries}
@@ -226,7 +226,7 @@ def record(
             reply = reply_for(answer, entry.number, live, vocabulary, truth)
             applied = apply_reply(root, reply, store=None, engine=lambda: None)
             if reason != entry.reason or (note is not None and note != entry.notes):
-                _set_fields(root, entry.id, reason=reason, notes=note or entry.notes)
+                set_fields(root, entry.id, reason=reason, notes=note or entry.notes)
         except FeedbackError:
             raise
         except Exception as exc:  # a dataset problem must not take the bot down
@@ -242,14 +242,14 @@ def propose(
     entry someone already reviewed is left alone (None). Returns (dataset name, review
     number). Blocking; run in a thread."""
     root, clip = _resolve(clip)
-    with _LOCK:
+    with LOCK:
         try:
             ensure_vocabulary(root, scenarios)
             entry = ensure_entry(root, clip, proposal)
             if entry.status == "reviewed":
                 return None
             if entry.notes != note:
-                _set_fields(root, entry.id, notes=note)
+                set_fields(root, entry.id, notes=note)
         except FeedbackError:
             raise
         except Exception as exc:  # a dataset problem must not stop the worker
@@ -258,7 +258,7 @@ def propose(
     return root.name, entry.number
 
 
-def _set_fields(root: Path, entry_id: str, **fields: str | None) -> None:
+def set_fields(root: Path, entry_id: str, **fields: str | None) -> None:
     dataset = load_dataset(root)
     entry = next(e for e in dataset.labels.entries if e.id == entry_id)
     updated = entry.model_copy(update=fields)
@@ -277,7 +277,7 @@ def restore(clip: Path, previous: dict[str, str | None]) -> None:
     if whole is None:
         raise FeedbackError(f"{clip} is not in a dataset folder (<dataset>/clips/)")
     root, clip = whole.parent.parent, whole
-    with _LOCK:
+    with LOCK:
         try:
             dataset = load_dataset(root)
             relative = clip.relative_to(root).as_posix()

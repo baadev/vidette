@@ -246,6 +246,35 @@ def add_scenarios(text: str, scenarios: Mapping[str, str]) -> str:
     return "".join(lines)
 
 
+_DEVICES_RE = re.compile(r"^devices:\s*(?:#.*)?$")
+DEVICES_NOTE = (
+    "# The hardware behind each camera and since when: picture quality, and whether its\n"
+    "# clips are still offered for review (docs/label.md, Cameras). `vidette label devices`\n"
+    "# rewrites this block.\n"
+)
+
+
+def set_devices(text: str, block: str) -> str:
+    """Put `block` (a whole `devices:` mapping, `devices.render_devices`) in place of the
+    file's `devices:` block, or before `entries:` when there is none. Every other byte
+    stays as it was."""
+    lines = text.splitlines(keepends=True)
+    start = next(
+        (i for i, line in enumerate(lines) if _DEVICES_RE.match(line.rstrip("\n"))), None
+    )
+    if start is None:
+        index = _entries_line(lines)
+        lines[index:index] = [DEVICES_NOTE, block, "\n"]
+        return "".join(lines)
+    end = start + 1
+    while end < len(lines) and (not lines[end].strip() or lines[end][0].isspace()):
+        end += 1
+    while end - 1 > start and not lines[end - 1].strip():
+        end -= 1  # the blank lines after the block stay where they are
+    lines[start:end] = [block]
+    return "".join(lines)
+
+
 def set_observed_hours(text: str, hours: float) -> tuple[str, bool]:
     """Refresh the tool-managed `observed_hours` line; a hand-set value is left alone."""
     lines = text.splitlines(keepends=True)

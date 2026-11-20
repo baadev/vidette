@@ -36,6 +36,7 @@ from pydantic import (
 )
 
 from vidette.core.incidents import Incident, UpstreamSummary
+from vidette.eval.devices import Device, DeviceFilter, DevicePeriod, check_periods, device_for
 from vidette.verdicts.base import Case, PolicyText
 
 LABELS_FILE = "labels.yaml"
@@ -112,6 +113,9 @@ class Labels(_Strict):
     policies: dict[str, DatasetPolicy] = Field(min_length=1)
     # Extra words for reviewing by number ("3 courier"); built-ins cover the starter set.
     aliases: dict[str, str] = Field(default_factory=dict)
+    # The hardware behind each camera and since when (vidette.eval.devices): what
+    # recorded each entry, its picture quality, whether it is still in use.
+    devices: dict[str, list[DevicePeriod]] = Field(default_factory=dict)
     entries: list[Entry] = Field(default_factory=list)
 
     @field_validator("entries", mode="before")
@@ -136,6 +140,9 @@ class Labels(_Strict):
         for alias, scenario in self.aliases.items():
             if scenario not in known:
                 raise ValueError(f"alias '{alias}' points to unknown scenario '{scenario}'")
+        overlaps = check_periods(self.devices)
+        if overlaps:
+            raise ValueError("; ".join(overlaps))
         seen: set[str] = set()
         numbers: set[int] = set()
         for entry in self.entries:
@@ -215,6 +222,20 @@ class Dataset:
             media=tuple(self.root / item for item in entry.media),
         )
 
+    def device(self, entry: Entry) -> Device | None:
+        """What recorded the entry, as `devices:` declares it (None: not declared)."""
+        return device_for(self.labels.devices, entry.camera, entry.at)
+
+    def only(self, wanted: DeviceFilter) -> Dataset:
+        """The dataset with only the entries `wanted` admits (`--quality`, `--device`);
+        its description says which."""
+        if wanted.is_open:
+            return self
+        kept = [entry for entry in self.labels.entries if wanted.admits(self.device(entry))]
+        described = f"{self.labels.description or self.labels.name} [{wanted.describe()}]"
+        labels = self.labels.model_copy(update={"entries": kept, "description": described})
+        return Dataset(root=self.root, labels=labels, include_drafts=self.include_drafts)
+
 
 def entry_day(entry: Entry) -> str | None:
     """The entry's local calendar date (YYYY-MM-DD); naive times are read as UTC."""
@@ -237,9 +258,13 @@ def union(datasets: list[Dataset]) -> Dataset:
     root = Path(os.path.commonpath([str(d.root.resolve()) for d in datasets]))
     scenarios: dict[str, str] = {}
     aliases: dict[str, str] = {}
+    devices: dict[str, list[DevicePeriod]] = {}
     for dataset in datasets:
         scenarios.update(dataset.labels.scenarios)
         aliases.update(dataset.labels.aliases)
+        for camera, periods in dataset.labels.devices.items():
+            known_periods = devices.setdefault(camera, [])
+            known_periods += [p for p in periods if p not in known_periods]
     first = datasets[0].labels.policies
     policies = {
         name: policy
@@ -280,6 +305,7 @@ def union(datasets: list[Dataset]) -> Dataset:
             scenarios=scenarios,
             policies=policies,
             aliases=aliases,
+            devices=devices,
             entries=entries,
         )
     except ValidationError as exc:

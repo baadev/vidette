@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import shutil
 import struct
 import time
@@ -240,7 +239,7 @@ def test_draft_sheets_apply_and_eval(
             f"storage: {{database: {tmp_path / 'none.db'}}}\n"
             f"understanding: {{vlm: {{local: {{base_url: '{url}', model: fake-vlm}}}}}}\n"
         )
-        assert main(["label", "draft", str(root), "--config", str(config)]) == 0
+        assert main(["label", "draft", str(root), "--config", str(config), "--sheets"]) == 0
     out = capsys.readouterr().out
     assert "added 3 entries (#1-#3)" in out and "Frames stay on this machine" in out
 
@@ -292,8 +291,9 @@ def test_without_a_reachable_model_clips_still_get_numbers(
     assert main(["label", "draft", str(root), "--config", str(config)]) == 0
     out = capsys.readouterr().out
     assert "ollama serve" in out and "stopping drafts" in out
+    # Sheets are no longer drawn by default: the bot's /label reviews one clip at a time.
+    assert "/label" in out and not (root / "review").exists()
     entries = load_dataset(root).labels.entries
     assert [(e.number, e.status, e.draft) for e in entries] == [(1, None, None), (2, None, None)]
     assert main(["label", "apply", str(root), "1 cat, 2 passer"]) == 0
     assert len(load_dataset(root).scored_entries) == 2
-    assert os.path.exists(root / "review" / "sheet-0001-0002.png")

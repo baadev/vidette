@@ -169,6 +169,21 @@ def main(argv: list[str] | None = None) -> int:
         "--frames-per-call", type=int, default=4, help="frames per VLM call in the projection"
     )
     evaluate.add_argument(
+        "--quality",
+        action="append",
+        choices=["weak", "good", "unknown"],
+        default=None,
+        help="only entries from cameras of this picture quality, as labels.yaml devices: "
+        "says (repeatable; docs/label.md, Cameras)",
+    )
+    evaluate.add_argument(
+        "--device",
+        action="append",
+        default=None,
+        metavar="VENDOR|MODEL",
+        help="only entries recorded by this vendor or model (repeatable)",
+    )
+    evaluate.add_argument(
         "--scaffold",
         action="store_true",
         help="print labels.yaml entries for clips that have none, then exit",
@@ -190,7 +205,8 @@ def main(argv: list[str] | None = None) -> int:
 
     label = subparsers.add_parser(
         "label",
-        help="draft labels with a VLM, review them on contact sheets (docs/label.md)",
+        help="draft labels with a VLM, review them in the bot or on contact sheets "
+        "(docs/label.md)",
     )
     label_cli.add_arguments(label)
 
@@ -278,6 +294,8 @@ def main(argv: list[str] | None = None) -> int:
             known_people=args.known_people,
             from_config=args.policy_from_config,
             database=args.db,
+            quality=args.quality,
+            devices=args.device,
             cost=CostModel(
                 usd_per_call=args.usd_per_call,
                 usd_per_image=args.usd_per_image,

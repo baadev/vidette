@@ -365,6 +365,7 @@ always, also when nothing happened.
 | `/live` | says that live view will be part of the Vidette app itself; no links to a separate restreamer | every allowed chat |
 | `/quiet` | quiet for `quiet_for` (1 h): `always` levels still alert, the rest is in the digest; `/quiet off` ends it | per chat |
 | `/tuning` | what your 👍/👎 changed ([calibration.md](calibration.md)), one Undo button per change | every allowed chat |
+| `/label` | drafts waiting for review, one clip at a time: a short video, the model's guess, buttons ok / alert / courier / ours / animal / other; each answer is a reviewed label, the next clip follows ([label.md](label.md#in-telegram-one-clip-at-a-time)); `/разметка` works too | the first allowed chat (`review.chats`) |
 | `/help` | what the bot does | every allowed chat |
 | any other text | a question for the assistant ([assistant.md](assistant.md)) | every allowed chat |
 

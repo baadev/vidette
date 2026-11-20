@@ -16,6 +16,10 @@ Cut with a stream copy from the key frame at or before the start (cameras send o
 1 to 4 s: the cut takes a fraction of a second); when that key frame is more than
 `KEY_SLACK_S` before, the excerpt is re-encoded fast instead. Excerpts are files next to
 the media, shared by every recipient of one alert, removed after `KEEP_S`.
+
+A clip under review (/label, docs/label.md) is always re-encoded (`small_excerpt`): H.264
+at most 720 pixels on the short side, no sound, upright, whatever the camera sent (a 4K
+H.265 stream copy is tens of megabytes and some phones will not play it inline).
 """
 
 from __future__ import annotations
@@ -184,6 +188,79 @@ async def cut(src: Path, dst: Path, start: float, end: float) -> float:
             return begin
         tmp.unlink(missing_ok=True)
     raise MediaToolError(f"cannot cut {src.name} at {start:.1f} s: {stderr.strip()[-200:]}")
+
+
+@dataclass(frozen=True)
+class Small:
+    path: Path
+    width: int | None
+    height: int | None
+    duration: float
+    start: float  # seconds into the recording
+    end: float
+    of: float  # the whole recording's length
+
+
+SMALL_SIDE = 720  # the short side of a review clip, at most
+SMALL_MAX_S = 15.0  # a review clip is at most this long
+
+
+def head_span(duration: float, longest: float) -> Span | None:
+    """Without anything known about the clip: its first `longest` seconds (None: all)."""
+    if longest <= 0 or duration <= longest + 0.5:
+        return None
+    return Span(0.0, round(longest, 2), "head")
+
+
+async def small_excerpt(
+    clip: Path,
+    folder: Path,
+    *,
+    name: str,
+    row: EventRow | None,
+    pad: float,
+    longest: float,
+    side: int = SMALL_SIDE,
+) -> Small:
+    """The part of `clip` around its moment (`span_for` when the event is known, else
+    the head) as a small H.264 MP4 in `folder` (cached by `name` and the span): the
+    short side at most `side`, no audio, turned upright by its display rotation. Raises
+    MediaToolError."""
+    info = await probe(clip)
+    longest = min(longest, SMALL_MAX_S) if longest > 0 else SMALL_MAX_S
+    span = (
+        span_for(row, duration=info.duration_s, pad=pad, longest=longest)
+        if row is not None
+        else head_span(info.duration_s, longest)
+    )
+    if span is None and info.duration_s > longest + 0.5:
+        span = head_span(info.duration_s, longest)
+    start, end = (0.0, info.duration_s) if span is None else (span.start, span.end)
+    folder.mkdir(parents=True, exist_ok=True)
+    prune(folder)
+    dst = folder / f"{name}-{start:.1f}-{end:.1f}-{side}.mp4"
+    if not dst.is_file():
+        tmp = dst.with_name(dst.name + ".tmp")
+        scale = (
+            f"scale=w='if(lte(iw,ih),min(iw,{side}),-2)':"
+            f"h='if(lte(iw,ih),-2,min(ih,{side}))'"
+        )
+        rc, _, stderr = await run(
+            [binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+             "-ss", f"{start:.3f}", "-i", str(clip), "-t", f"{max(0.5, end - start):.3f}",
+             "-map", "0:v:0", "-vf", f"{scale},format=yuv420p", "-c:v", "libx264",
+             "-preset", "veryfast", "-crf", "27", "-an", "-movflags", "+faststart",
+             "-f", "mp4", str(tmp)],
+            timeout=180,
+        )  # fmt: skip
+        if rc != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+            tmp.unlink(missing_ok=True)
+            raise MediaToolError(
+                f"cannot make a review clip of {clip.name}: {stderr.strip()[-200:]}"
+            )
+        tmp.replace(dst)
+    out = await probe(dst)
+    return Small(dst, out.width, out.height, out.duration_s, start, end, info.duration_s)
 
 
 def prune(folder: Path, *, now: float | None = None, keep_s: float = KEEP_S) -> int:

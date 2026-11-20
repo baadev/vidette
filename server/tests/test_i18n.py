@@ -45,8 +45,10 @@ def test_user_facing_code_says_nothing_outside_the_catalog() -> None:
     allowed = {
         "assistant/agent.py": re.compile(r'^\s*r"|re\.compile\(r"'),  # question patterns
         "telegram/service.py": re.compile(r"QUIET_OFF_WORDS"),  # "/quiet выкл"
+        "telegram/review.py": re.compile(r"COMMAND_WORDS"),  # "/разметка"
     }
     for relative in ("telegram/service.py", "telegram/text.py", "telegram/reasons.py",
+                     "telegram/review.py",
                      "telegram/routing.py", "assistant/agent.py", "assistant/tools.py",
                      "linked.py", "runtime.py", "deep/worker.py"):  # fmt: skip
         for number, line in enumerate((SERVER / relative).read_text().splitlines(), start=1):

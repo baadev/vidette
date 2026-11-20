@@ -11,6 +11,26 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **Labelling one clip at a time in the bot** ([docs/label.md](docs/label.md#in-telegram-one-clip-at-a-time)):
+  `/label` (or `/разметка`) sends the drafts waiting for review one message each: a
+  video of at most 15 s around the moment (H.264, short side at most 720 px, no sound,
+  upright), "3 of 10", the model's guess in one line, and buttons ok / alert / courier /
+  ours / animal / other ("other" asks for a few words: a scenario's name, "don't know",
+  or a note on `other`). The answer is a reviewed label written by the same code as a
+  contact sheet's reply; the message becomes "✓ courier" without buttons, so a second
+  tap does nothing, and the next clip follows. The session survives a restart; `vidette
+  telegram label` starts one from the command line. Optional daily offer
+  (`notifications.telegram.review.offer`, `offer_at` limited to 09:00 to 22:00). Settings
+  under `notifications.telegram.review`.
+- **The camera behind each clip** ([docs/label.md](docs/label.md#cameras-what-recorded-each-clip)):
+  `devices:` in a dataset's `labels.yaml` declares per camera which hardware recorded it
+  and since when (`vendor`, `model`, `quality`, `since`, `until`, `replaced`); every entry
+  gets its device and picture quality (`weak` for cameras behind a Eufy base station,
+  `good` when declared, else `unknown`) by camera and time. Nothing is deleted: clips of
+  replaced cameras stay as the "weak camera" case and are not offered for review.
+  `vidette label devices` shows and records swaps, `vidette label queue` shows what
+  `/label` would offer, and `vidette eval` / `vidette eval alerts` take `--quality` and
+  `--device`.
 - **Two judges, and who decides** ([docs/cloud-judge.md](docs/cloud-judge.md#modes-and-who-decides),
   [ADR-0027](docs/architecture/adr/0027-two-judges-who-decides.md)):
   `understanding.judge.mode` `local` | `cloud` | `compare` and `decides` `either` |
@@ -430,6 +450,9 @@ released; no images published from it; the last release is v0.1.3.
 - `server/uv.lock`; CI installs from it (`--locked`).
 
 ### Changed
+- `vidette label draft` no longer draws contact sheets by default: drafts are reviewed in
+  the bot with `/label`. `--sheets` (or `vidette label sheets DIR`) draws them for review
+  without the bot. Review answers and alert buttons share one lock on `labels.yaml`.
 - **The clip under an alert is the part about it** ([docs/telegram.md](docs/telegram.md#the-clip)),
   not the whole one or two minutes: from `notifications.telegram.clip_pad` (4 s) before
   the person or subject is first seen (the detector's sightings, the judge's person and

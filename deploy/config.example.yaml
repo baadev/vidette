@@ -156,6 +156,9 @@ notifications:
   #   digest_at: "21:00"     # the day's digest, only when something needs a look
   #   digest_until: "23:30"  # Telegram out of reach: the digest is retried until then
   #   late_alerts_for: 2h    # and alerts are sent late, marked as such, for this long
+  #   review:                # /label: drafts reviewed one clip at a time (docs/label.md)
+  #     batch: 10
+  #     offer: 0             # clips offered once a day when drafts wait (offer_at 09-22 h)
   rules:
     - when: event.confirmed  # an event the judge confirmed (docs/vlm.md)
       channels: [push, telegram, hooks]

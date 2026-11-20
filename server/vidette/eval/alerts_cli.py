@@ -7,6 +7,8 @@
         # the local model filters, Claude judges the candidates (docs/cloud-judge.md)
     vidette eval alerts --config serve.yaml --rebuild --opinions
         # no replay: the two judges' opinions the service kept (mode compare), side by side
+    vidette eval alerts --config serve.yaml --device reolink --quality good
+        # only alerts on clips from these cameras (labels.yaml devices:, docs/label.md)
 
 The set (`set.json`) and the cached replays live in `--dir` (default
 `~/vidette-data/eval-alerts`), outside any repository: they hold event ids, clip paths
@@ -19,6 +21,7 @@ import argparse
 import asyncio
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +43,7 @@ from vidette.eval.alerts import (
     replay_all,
     write_set,
 )
+from vidette.eval.devices import QUALITIES, DeviceFilter, clip_device
 from vidette.verdicts.base import Case, Judge, PolicyText, Verdict
 
 DEFAULT_DIR = Path("~/vidette-data/eval-alerts")
@@ -97,6 +101,10 @@ def parser() -> argparse.ArgumentParser:
     )  # fmt: skip
     p.add_argument("--refresh", action="store_true", help="replay again, ignoring the cache")
     p.add_argument("--only", action="append", default=[], help="these event ids only")
+    p.add_argument("--quality", action="append", choices=QUALITIES, default=[],
+                   help="only alerts on clips from cameras of this picture quality")
+    p.add_argument("--device", action="append", default=[], metavar="VENDOR|MODEL",
+                   help="only alerts on clips recorded by this vendor or model")  # fmt: skip
     p.add_argument("--json", action="store_true")
     p.add_argument(
         "--compare", action="append", default=[], metavar="FINGERPRINT",
@@ -222,6 +230,13 @@ def run(argv: list[str]) -> int:
         return 2
     if args.only:
         alerts = [a for a in alerts if a.event_id in set(args.only)]
+    wanted = DeviceFilter.of(args.quality, args.device)
+    if not wanted.is_open:
+        alerts = [
+            a for a in alerts
+            if wanted.admits(clip_device(a.clip, a.camera, datetime.fromtimestamp(a.at, UTC)))
+        ]  # fmt: skip
+        print(f"set: {len(alerts)} alert(s) with {wanted.describe()}", file=sys.stderr)
     if args.opinions:
         from vidette.db import read_events
 

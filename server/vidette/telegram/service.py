@@ -12,6 +12,7 @@
 
     getUpdates (long poll) ─▶ only `allowed_chats`
         /status /live /quiet /help    commands, answered where they were asked
+        /label                        drafts reviewed one clip at a time (review.py)
         button presses                👍 verdict right, 👎 false alarm, "This is …", "?":
                                       the event's feedback, a reviewed label in the clip's
                                       dataset, people confirm; the alert's text is edited
@@ -82,6 +83,10 @@ from vidette.telegram.api import TelegramApi, TelegramError, Upload
 from vidette.telegram.excerpt import EXCERPTS, Excerpt, excerpt
 from vidette.telegram.i18n import t
 from vidette.telegram.links import public_base
+from vidette.telegram.review import COMMAND_WORDS as LABEL_WORDS
+from vidette.telegram.review import GO as REVIEW_GO
+from vidette.telegram.review import PREFIX as REVIEW_PREFIX
+from vidette.telegram.review import LabelReview
 from vidette.telegram.routing import (
     alerting_verdict,
     decide,
@@ -119,7 +124,7 @@ REFRESH_TOPICS = frozenset({"event.updated", "event.dismissed"})  # the whole cl
 EARLY_MARK = ".early"  # a clip path inside a dataset's early windows
 MAX_DIGEST_EVENTS = 5000
 _FAILURE_EMIT_EVERY = 10
-COMMANDS = ("status", "live", "quiet", "tuning", "help")  # `cmd.<name>` in the catalog
+COMMANDS = ("status", "live", "quiet", "tuning", "label", "help")  # `cmd.<name>` in the catalog
 QUIET_OFF_WORDS = frozenset({"off", "stop", "выкл", "стоп"})  # /quiet off, in any language
 UNJUDGED_REASONS = (  # what a verdict's summary says → `unjudged.<key>` in the catalog
     ("context size", "context"),
@@ -271,6 +276,11 @@ class TelegramService:
                 config, tools, ledger=MetaLedger(db), clock=clock, gate_for=gate_for
             )
         self.status = TelegramStatus()
+        self.review = LabelReview(
+            config, db, self.api, clock=clock, camera_name=self.camera_name,
+            thread_for=self._thread, failed=self._failed, sleep=sleep,
+            spawn=self._background,
+        )  # fmt: skip
 
     # --- lifecycle ---------------------------------------------------------------------
 
@@ -283,6 +293,7 @@ class TelegramService:
             asyncio.create_task(self._poll(), name="telegram:poll"),
             asyncio.create_task(self._digests(), name="telegram:digest"),
             asyncio.create_task(self._resend(), name="telegram:resend"),
+            asyncio.create_task(self.review.offer_loop(), name="telegram:review-offer"),
         ]
 
     async def stop(self) -> None:
@@ -1334,6 +1345,10 @@ class TelegramService:
             return
         message = update.get("message")
         if isinstance(message, Mapping):
+            if self.allowed((message.get("chat") or {}).get("id")) and await self.review.reply(
+                message
+            ):
+                return
             if await self._prompt_reply(message):
                 return
             text = message.get("text")
@@ -1378,6 +1393,11 @@ class TelegramService:
             await self.api.send_message(chat, say.quiet_text(until, now=now), thread_id=thread)
         elif command == "tuning":
             await self.send_tuning(chat, thread=thread)
+        elif command in LABEL_WORDS:
+            if self.review.may_review(chat):  # cutting the clip takes seconds: not here
+                self._background(self.review.start(chat, thread), "review")
+            else:
+                await self.api.send_message(chat, t("review.not_here"), thread_id=thread)
         elif command in ("start", "help"):
             await self.api.send_message(chat, say.help_text(), thread_id=thread)
 
@@ -1390,6 +1410,15 @@ class TelegramService:
         if not self.allowed(chat):
             return  # never answer strangers, not even with an error
         parts = str(callback.get("data") or "").split(":")
+        if parts[0] in (REVIEW_PREFIX, REVIEW_GO):
+            assert isinstance(chat, int)  # allowed() said so
+            try:
+                said = await self.review.button(chat, message, str(callback.get("data")))
+            except TelegramError as exc:
+                await self._failed("review", exc)
+                said = t("review.failed")
+            await self.api.answer_callback_query(callback_id, said)
+            return
         if len(parts) == 2 and parts[0] == "b":
             await self.api.answer_callback_query(
                 callback_id, await self.cloud_button(parts[1], message)

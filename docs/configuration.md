@@ -359,7 +359,7 @@ notifications:
 ### `notifications.telegram`
 
 The Telegram bot: alerts with feedback buttons, the day's digest, `/status`, `/live`,
-`/quiet` ([telegram.md](telegram.md), [ADR-0013](architecture/adr/0013-telegram-bot.md),
+`/quiet`, `/label` ([telegram.md](telegram.md), [ADR-0013](architecture/adr/0013-telegram-bot.md),
 [ADR-0017](architecture/adr/0017-subject-frames-other-cameras-and-questions.md)).
 
 ```yaml
@@ -382,6 +382,16 @@ notifications:
     quiet_for: 1h                 # /quiet
     late_alerts_for: 2h           # alerts Telegram could not take go late for this long; 0: never
     labels: true                  # answers become reviewed labels in the clip's dataset
+    review:                       # /label: drafts reviewed one clip at a time (label.md)
+      enabled: true
+      batch: 10                   # clips per session ("3 of 10")
+      clip_max: 15s               # the video around the moment: 5s to 15s, small H.264
+      offer: 0                    # clips offered once a day when drafts wait; 0: only /label
+      offer_at: "19:00"           # local time, 09:00 to 22:00 (never at night)
+      chats: first                # first | all: who reviews
+      quality: []                 # weak | good | unknown, by labels.yaml devices:; []: any
+      devices: []                 # vendor or model names; []: any
+      replaced: false             # also clips of cameras that were replaced
     camera_names: {}              # camera → name in messages
     clip_url: null                # default server.base_url; never a local or home-network address
     api_url: https://api.telegram.org

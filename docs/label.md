@@ -1,15 +1,18 @@
 # Labelling clips: drafts by a model, review on a phone
 
 Hand-labelling 50 clips is the step nobody gets to. `vidette label` lets a VLM draft
-every label, lays the drafts out on contact sheets you can check on a phone, and applies
-your corrections from a one-line reply such as `3 courier, 7 alert, rest ok`.
+every label; you then look at the clips one at a time in the Telegram bot (`/label`: a
+short video, the model's guess, a few buttons) and each tap is a reviewed label. Without
+the bot, the drafts go on contact sheets and a one-line reply such as `3 courier, 7
+alert, rest ok` applies your corrections.
 
 Drafts are never ground truth on their own: `vidette eval` does not score them until you
 have reviewed them, and the report says how many truth labels are model drafts you
 accepted unchanged.
 
-Status: ✅ drafting, sheets and replies, tested with a fake OpenAI-compatible model. Not
-yet run with a real model.
+Status: ✅ drafting, the bot's one-clip review, sheets and replies, tested with a fake
+OpenAI-compatible model and a fake Bot API; drafting runs with a local model on real
+clips, the bot's review on a test deployment.
 
 ## The loop
 
@@ -24,20 +27,103 @@ uv run vidette label draft ~/vidette-data/front-door
 #     #2 20261114-213011: door_handle_attempt (ALERT, 64%) A person pulls the handle.
 #     …
 #   added 9 entries (#1-#9) to labels.yaml: 9 drafted, 0 without a draft
-#   9 entries to review on 2 contact sheet(s):
-#     /Users/you/vidette-data/front-door/review/sheet-0001-0008.png
-#     /Users/you/vidette-data/front-door/review/sheet-0009-0009.png
+#   review them in the bot with /label, or on contact sheets: vidette label sheets …
 
-# 2. Look at the sheets, then answer by number
-uv run vidette label apply ~/vidette-data/front-door "3 courier, 7 alert, rest ok"
+# 2. Review: /label in the Telegram bot, one clip at a time (below). What it will offer:
+uv run vidette label queue ~/vidette-data/front-door ~/vidette-data/yard
 
 # 3. Measure
 uv run vidette eval ~/vidette-data/front-door --judge always --judge vlm-local
 ```
 
 Run step 1 whenever the collector has added clips: it only touches clips without an
-entry, gives them the next numbers and draws sheets for them alone. `vidette label
-sheets DIR` redraws the sheets for everything still waiting for review.
+entry and gives them the next numbers. With `vidette serve` running, deep analysis adds
+the clips where two judges disagreed to the same queue ([deep.md](deep.md)).
+
+## In Telegram: one clip at a time
+
+`/label` in the bot (or `/разметка` with a Russian bot) starts a session: the newest
+`review.batch` clips of the queue (10 by default), one message each:
+
+```text
+[a 12-second video around the moment]
+🏷 3 из 10 · Двор · 15.01 10:05 · слабая камера
+Похоже: курьер у двери. Человек подходит к двери и оставляет пакет.
+[ ок ] [ тревога ] [ курьер ]
+[ свои ] [ животное ] [ другое ]
+```
+
+| Button | The label |
+|---|---|
+| ok | the model's guess is right (`N ok`); not shown when the model had no guess |
+| alert | the guess, if it is a scenario that alerts; else the only alerting one; else a choice of them |
+| courier, ours, animal | `courier_at_door`, `household_member`, `animal` |
+| other | the bot asks "what is it?": a scenario's name, alias or title is that scenario, "don't know" leaves it unlabelled (reviewed, not scored), anything else is `other` with your words as the entry's `notes` |
+
+An answer goes through the same code as a contact sheet's reply, into the same
+`labels.yaml`, so `vidette eval` reads it the same way. The message is edited to
+"✓ courier" and loses its buttons (a second tap changes nothing), and the next clip
+comes. Buttons on an older message still work. When the session ends the bot says how
+many still wait; `/label` again starts the next batch, or continues one that was
+interrupted (a restart of the service included).
+
+The video is the part of the recording around what the judge saw (from `clip_pad`
+before the person is first seen to `clip_pad` after, as under an alert,
+[telegram.md](telegram.md#the-clip)), at most `review.clip_max` (15 s), re-encoded to
+H.264 with the short side at most 720 px and no sound: a few hundred kilobytes that
+play inline on any phone, whatever the camera sent (a 4K H.265 stream copy would not).
+Excerpts are kept with the alert excerpts for three days.
+
+Optionally the bot offers clips once a day: with `review.offer: 3` and `review.offer_at:
+"19:00"` it asks "12 clips wait to be labelled. Look at 3?" at seven in the evening,
+only when something waits, at most once a day, and never before 09:00 or after
+midnight (the setting refuses earlier or later times). `vidette telegram label` starts a
+session from the command line, as `/label` would; the running service answers its
+buttons.
+
+Settings (`notifications.telegram.review`, [configuration.md](configuration.md#notificationstelegram)):
+`enabled`, `batch`, `clip_max`, `offer`, `offer_at`, `chats` (`first`: only the first
+allowed chat reviews; `all`), and what is offered by the camera that recorded it:
+`quality`, `devices`, `replaced` (next section).
+
+## Cameras: what recorded each clip
+
+A dataset says once per camera what hardware fed it and since when, under `devices:` in
+`labels.yaml`. Every entry gets its device from that by its camera and time, so a camera
+swapped for a better one splits its clips into before and after without a list of files:
+
+```yaml
+devices:
+  porch:
+    - {vendor: eufy, until: 2026-01-15T10:00:00Z}
+    - {vendor: reolink, model: RLC-510A, since: 2026-01-15T10:00:00Z}
+  yard:
+    - {vendor: eufy, replaced: true}   # still recording, about to be swapped
+```
+
+- **Picture quality** is `weak`, `good` or `unknown`: said in the period (`quality:`),
+  or known for the vendor. Battery cameras behind a Eufy base station wake a second or
+  more after the motion, stream about 1 Mbit/s and smear faces at a few metres: `weak`.
+  Anything else is `unknown` until you say.
+- **Replaced** hardware (a period with `until`, or `replaced: true` for one about to go)
+  keeps its clips and labels: nothing is deleted. Its clips are no longer offered for
+  review, and `vidette eval --quality weak` measures them on their own: the case of a
+  household with a poor camera.
+- The bot's review offers every camera but replaced ones by default; `review.quality`,
+  `review.devices` and `review.replaced` narrow or widen that. `vidette eval` and
+  `vidette eval alerts` take `--quality` and `--device` (vendor or model) the same way,
+  so a set measured on the new cameras alone is `vidette eval DIR --device reolink`.
+
+```bash
+uv run vidette label devices ~/vidette-data/porch           # what recorded what, counts
+uv run vidette label devices ~/vidette-data/porch --vendor reolink --model RLC-510A \
+    --since 2026-01-15T10:00                                  # the day you swap it
+uv run vidette label queue ~/vidette-data/* --quality good    # what the bot would offer
+```
+
+`label devices --vendor` ends the camera's open period where the new one starts and
+rewrites only the `devices:` block. A time without an offset is local time there; in
+the file, as everywhere in a dataset, a time without an offset is UTC.
 
 ## What a draft looks like
 
@@ -85,7 +171,8 @@ sure". `5 ?` alone still leaves the scenario unlabelled.
 
 ## Contact sheets
 
-`review/sheet-0001-0008.png`: 8 clips per sheet (`--per-sheet 8` to `12`), two columns,
+For review without the bot: `vidette label sheets DIR` (or `label draft --sheets`) draws
+the entries still waiting onto sheets. `review/sheet-0001-0008.png`: 8 clips per sheet (`--per-sheet 8` to `12`), two columns,
 1080 px wide. Each cell has the review number in a large badge (red: the draft would
 alert; grey: silent; amber: unclear or no draft), the proposed scenario and confidence,
 four key frames in time order, the time, length and camera, and the model's one-line
@@ -113,7 +200,7 @@ You can correct an entry again later by its number; reviewed entries keep the mo
 draft, so the eval report can say how many truth labels are drafts accepted unchanged.
 That number is the honest measure of how much the truth leans on the model being judged.
 
-## From Telegram
+## From the alert buttons
 
 The buttons under a [Telegram alert](telegram.md#the-buttons) are replies too: 👍 sets the
 scenario the judge named, 👎 sets `other`, "Не знаю" is `?`, "Это свой" is

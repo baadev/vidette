@@ -115,7 +115,10 @@ class FakeTelegram:
             media = params.get("media")
             items = json.loads(media) if isinstance(media, str) else media
             result = [self._message(params) for _ in items]
-        elif method in ("editMessageText", "answerCallbackQuery", "setMyCommands", "deleteMessage"):
+        elif method in (
+            "editMessageText", "editMessageCaption", "editMessageReplyMarkup",
+            "answerCallbackQuery", "setMyCommands", "deleteMessage",
+        ):  # fmt: skip
             result = True
         elif method == "editMessageMedia":
             result = self._message(params)

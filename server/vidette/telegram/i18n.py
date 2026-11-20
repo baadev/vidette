@@ -213,7 +213,7 @@ EN: dict[str, str] = {
     "digest.and_more": "…and {n} more",
     "digest.total": "All day: {clips}",
     "digest.unjudged": "Not checked by the judge: {n} ({why}).",
-    "digest.deep": "Second look: {clips}; {disputed} to labelling.",
+    "digest.deep": "Second look: {clips}; {disputed} to labelling (/label).",
     "digest.second_look": " (second look)",
     "digest.calibrated": " · in the digest by your marks",
     "n.days": "day|days",
@@ -244,6 +244,7 @@ EN: dict[str, str] = {
     "cmd.quiet": "quiet for an hour; /quiet off to end it",
     "cmd.help": "what the bot can do",
     "cmd.tuning": "what your 👍/👎 changed, and undo",
+    "cmd.label": "label clips one by one",
     # calibration (vidette.calibration, ADR-0020)
     "cal.what": "{scenario} ({camera})",
     "cal.why_one": "{times} 👎 “{reason}”",
@@ -283,6 +284,7 @@ EN: dict[str, str] = {
     "/live: live video (coming in the Vidette app)\n"
     "/quiet: quiet for an hour (critical alerts still come), /quiet off: end it\n"
     "/tuning: what your 👍/👎 changed, and undo\n"
+    "/label: label clips one by one (a short video, the model's guess, a few buttons)\n"
     "Under an alert: 👍 right, 👎 false alarm (I'll ask why), Who is it?, Not sure, "
     "📹 Other cameras. Tap an answer to take it back.\n"
     "You can just ask: “where else was this person?” or “send the other cameras” in reply "
@@ -408,6 +410,54 @@ EN: dict[str, str] = {
     "tool.mark_chat_only": "marking works only from the chat with the bot",
     "tool.answer_values": "answer: right, wrong or unsure",
     "tool.digest_chat_only": "the digest is only available in the chat with the bot",
+    # labelling clips one by one: /label (vidette.telegram.review)
+    "review.head": "🏷 {i} of {n} · {camera} · {when}",
+    "review.weak": " · weak camera",
+    "review.guess": "Looks like: {what}. {line}",
+    "review.guess_bare": "Looks like: {what}.",
+    "review.unsure": "The model is not sure. {line}",
+    "review.no_guess": "No guess: what is it?",
+    "review.answered": "✓ {what}",
+    "review.kb.ok": "ok",
+    "review.kb.alert": "alert",
+    "review.kb.courier": "courier",
+    "review.kb.ours": "ours",
+    "review.kb.animal": "animal",
+    "review.kb.other": "other",
+    "review.kb.back": "← back",
+    "review.kb.go": "Show {n}",
+    "review.which": "Which one?",
+    "review.no_guess_toast": "There is no guess: pick an answer",
+    "review.no_alerts": "No scenario alerts here: pick another answer",
+    "review.already": "Already marked: {what}",
+    "review.gone": "This clip is gone",
+    "review.failed": "The answer was not saved",
+    "review.saved": "Saved: {what}",
+    "review.write": "Write in a few words",
+    "review.prompt": "What is it? A few words, for example “a neighbour”, “a cat on the "
+    "fence”, “don't know”.",
+    "review.prompt_hint": "a few words",
+    "review.empty": "🏷 Nothing to label: no drafts are waiting.",
+    "review.done_all": "🏷 Done, everything is labelled. Thank you!",
+    "review.done_more": "🏷 Done, thank you! {count} still wait: /label",
+    "review.off": "Labelling in the bot is off (notifications.telegram.review).",
+    "review.not_here": "Labelling goes to another chat of this bot.",
+    "review.offer": "🏷 {count} wait to be labelled. Look at {n}?",
+    "review.starting": "Here they come",
+    "review.s.unlabelled": "don't know",
+    "review.s.other": "other",
+    "review.s.passer_by": "passer-by",
+    "review.s.courier_at_door": "courier",
+    "review.s.visitor_at_door": "visitor",
+    "review.s.door_handle_attempt": "tries the door",
+    "review.s.lingering_at_door": "lingers at the door",
+    "review.s.household_member": "ours",
+    "review.s.cat": "cat",
+    "review.s.dog": "dog",
+    "review.s.animal": "animal",
+    "review.s.car_passing": "car passing",
+    "review.s.car_lights": "headlights",
+    "review.s.night_noise": "night noise",
 }
 
 RU: dict[str, str] = {
@@ -587,7 +637,7 @@ RU: dict[str, str] = {
     "digest.and_more": "…и ещё {n}",
     "digest.total": "Всего за день {clips}",
     "digest.unjudged": "Не проверено судьёй: {n} ({why}).",
-    "digest.deep": "Перепроверка: {clips}; {disputed} на разметку.",
+    "digest.deep": "Перепроверка: {clips}; {disputed} на разметку (/label).",
     "digest.second_look": " (перепроверка)",
     "digest.calibrated": " · в сводке по вашим отметкам",
     "n.days": "день|дня|дней",
@@ -617,6 +667,7 @@ RU: dict[str, str] = {
     "cmd.quiet": "тишина на час; /quiet off снять",
     "cmd.help": "что умеет бот",
     "cmd.tuning": "что изменили ваши 👍/👎, и отмена",
+    "cmd.label": "разметка клипов по одному",
     "cal.what": "{scenario} ({camera})",
     "cal.why_one": "{times} 👎 «{reason}»",
     "cal.why_mixed": "{times} 👎 ({reasons})",
@@ -652,6 +703,8 @@ RU: dict[str, str] = {
     "/live: живое видео (будет в приложении Vidette)\n"
     "/quiet: тишина на час (критичное всё равно придёт), /quiet off: снять\n"
     "/tuning: что изменили ваши 👍/👎, и отмена\n"
+    "/label (или /разметка): разметка клипов по одному: короткое видео, догадка модели, "
+    "кнопки\n"
     "Под тревогой: 👍 верно, 👎 ложная (спрошу почему), Кто это?, Не знаю, 📹 Другие камеры. "
     "Ответ можно отменить, нажав на него.\n"
     "Можно просто спросить: «где ещё был этот человек?» или «пришли другие камеры» в ответ "
@@ -774,6 +827,53 @@ RU: dict[str, str] = {
     "tool.mark_chat_only": "отмечать можно только из чата с ботом",
     "tool.answer_values": "answer: right, wrong или unsure",
     "tool.digest_chat_only": "сводка доступна только в чате с ботом",
+    # разметка клипов по одному: /label (vidette.telegram.review)
+    "review.head": "🏷 {i} из {n} · {camera} · {when}",
+    "review.weak": " · слабая камера",
+    "review.guess": "Похоже: {what}. {line}",
+    "review.guess_bare": "Похоже: {what}.",
+    "review.unsure": "Модель не уверена. {line}",
+    "review.no_guess": "Догадки нет: что тут?",
+    "review.answered": "✓ {what}",
+    "review.kb.ok": "ок",
+    "review.kb.alert": "тревога",
+    "review.kb.courier": "курьер",
+    "review.kb.ours": "свои",
+    "review.kb.animal": "животное",
+    "review.kb.other": "другое",
+    "review.kb.back": "← назад",
+    "review.kb.go": "Показать {n}",
+    "review.which": "Что именно?",
+    "review.no_guess_toast": "Догадки нет: выберите ответ",
+    "review.no_alerts": "Здесь ничто не тревожит: выберите другой ответ",
+    "review.already": "Уже отмечено: {what}",
+    "review.gone": "Этого клипа больше нет",
+    "review.failed": "Ответ не записался",
+    "review.saved": "Записал: {what}",
+    "review.write": "Напишите парой слов",
+    "review.prompt": "Что там? Пару слов, например «сосед», «кот на заборе», «не знаю».",
+    "review.prompt_hint": "пару слов",
+    "review.empty": "🏷 Размечать нечего: черновиков нет.",
+    "review.done_all": "🏷 Готово, всё размечено. Спасибо!",
+    "review.done_more": "🏷 Готово, спасибо! Ещё ждут {count}: /label",
+    "review.off": "Разметка в боте выключена (notifications.telegram.review).",
+    "review.not_here": "Разметка идёт в другой чат этого бота.",
+    "review.offer": "🏷 Ждут разметки {count}. Посмотрим {n}?",
+    "review.starting": "Сейчас пришлю",
+    "review.s.unlabelled": "не знаю",
+    "review.s.other": "другое",
+    "review.s.passer_by": "прохожий",
+    "review.s.courier_at_door": "курьер",
+    "review.s.visitor_at_door": "гость",
+    "review.s.door_handle_attempt": "дёргает дверь",
+    "review.s.lingering_at_door": "топчется у двери",
+    "review.s.household_member": "свои",
+    "review.s.cat": "кот",
+    "review.s.dog": "собака",
+    "review.s.animal": "животное",
+    "review.s.car_passing": "машина проехала",
+    "review.s.car_lights": "свет фар",
+    "review.s.night_noise": "ночной шум",
 }
 
 CATALOGS: dict[str, dict[str, str]] = {"en": EN, "ru": RU}

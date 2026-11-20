@@ -1,15 +1,19 @@
-"""`vidette telegram check | try`: is the bot set up, and one real alert end to end.
+"""`vidette telegram check | try | label`: is the bot set up, one real alert end to end,
+and a labelling session started from here.
 
     vidette telegram check --config ~/.config/vidette/vidette.yaml --env-file …/telegram.env
     vidette telegram try ~/vidette-data/porch/clips/20260115-101500.mp4 --config … \
         --env-file …/telegram.env
+    vidette telegram label --config … --env-file …/telegram.env     # what /label does
 
 `check` asks Telegram who the bot is and prints the chats and topics it will use (counts,
 never ids or the token). `try` runs one clip through the live path (event row, face
 check, the configured judge) and sends the result as a test alert with buttons to the
 recipients' alerts topic, whatever the routing would have done; the note in the message
-says where it would have gone. The buttons are answered by the running `vidette serve`,
-which shares the database. Docs: docs/telegram.md.
+says where it would have gone. `label` sends the first clip of a review session to the
+first reviewing chat's alerts topic, as /label would (docs/label.md, In Telegram). The
+buttons are answered by the running `vidette serve`, which shares the database. Docs:
+docs/telegram.md.
 """
 
 from __future__ import annotations
@@ -60,6 +64,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "try", help="judge one clip and send it as a test alert with buttons"
     )
     attempt.add_argument("clip", type=Path, help="a clip in a clip folder (or a dataset)")
+    label = actions.add_parser(
+        "label", help="start a labelling session in the bot: the first clip goes now"
+    )
+    label.add_argument("--batch", type=int, default=None, help="clips in the session")
 
 
 def load_env_files(paths: list[Path]) -> None:
@@ -83,7 +91,35 @@ def run(args: argparse.Namespace) -> int:
         return 2
     if args.telegram_command == "check":
         return asyncio.run(_check(config))
+    if args.telegram_command == "label":
+        return asyncio.run(_label(config, args.batch))
     return asyncio.run(_try(config, args.clip.expanduser().resolve()))
+
+
+async def _label(config: VidetteConfig, batch: int | None) -> int:
+    db = Database(config.storage.database)
+    await db.connect()
+    service = TelegramService(config, db, InProcessEventBus(), emit=_noop)
+    try:
+        review = service.review
+        if not review.enabled:
+            print("error: labelling in the bot is off (notifications.telegram.review, labels, "
+                  "clip_folders)", file=sys.stderr)  # fmt: skip
+            return 2
+        chat = review.chats()[0]
+        count = await review.start(chat, service._thread(chat, "alerts"), size=batch, notify=True)
+    except TelegramError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        await service.api.aclose()
+        await db.close()
+    if not count:
+        print("nothing to label: the queue is empty (vidette label queue shows it)")
+        return 0
+    print(f"sent the first of {count} clip(s); `vidette serve` answers the buttons and sends "
+          "the next")  # fmt: skip
+    return 0
 
 
 async def _check(config: VidetteConfig) -> int:

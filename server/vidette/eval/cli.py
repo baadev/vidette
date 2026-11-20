@@ -18,6 +18,7 @@ from vidette.eval.dataset import (
     union,
     with_policy,
 )
+from vidette.eval.devices import DeviceFilter
 from vidette.eval.metrics import CostModel
 from vidette.eval.report import render_json, render_text
 from vidette.eval.runner import Enrich, run_eval
@@ -112,6 +113,8 @@ def cmd_eval(
     known_people: str | None = None,
     from_config: list[str] | None = None,
     database: Path | None = None,
+    quality: list[str] | None = None,
+    devices: list[str] | None = None,
 ) -> int:
     from vidette.people.engine import EngineUnavailableError
     from vidette.people.models import ModelError
@@ -119,12 +122,13 @@ def cmd_eval(
 
     try:
         paths = dataset_path if isinstance(dataset_path, list) else [dataset_path]
+        wanted = DeviceFilter.of(quality, devices)
         sets = [load_dataset(path, include_drafts=include_drafts) for path in paths]
         if from_config:
             config, _source = cli_config(config_path)
             for name, description, alert_on, known in config_policies(config, from_config):
                 sets = [with_policy(d, name, description, alert_on, known) for d in sets]
-        dataset = union(sets)
+        dataset = union(sets).only(wanted)  # by the camera that recorded each entry
         chosen = _judges(judges or list(BASELINES), config_path, dataset, database)
         policy_names = policies or (from_config or list(dataset.labels.policies))
         enrich = _face_check(config_path) if people else None

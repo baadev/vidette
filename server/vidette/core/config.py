@@ -1023,6 +1023,53 @@ def _parse_topics(value: object) -> object:
     return topics
 
 
+REVIEW_EARLIEST = 9 * 60  # no review offer before 09:00 local time...
+REVIEW_LATEST = 22 * 60  # ...and none started after 22:00 (it runs for at most two hours)
+
+
+class LabelReviewConfig(StrictModel):
+    """Labelling clips one by one in the bot (/label; docs/label.md, In Telegram): a short
+    video, the model's guess, a few buttons; the answer is a reviewed label."""
+
+    enabled: bool = True
+    batch: int = Field(default=10, ge=1, le=50)  # clips per session ("3 of 10")
+    clip_max: str = "15s"  # the video around the moment; at most 15 s, small H.264
+    # Once a day at `offer_at` (local time, 09:00 to 22:00) the bot offers this many clips
+    # when drafts are waiting; 0: only when asked with /label.
+    offer: int = Field(default=0, ge=0, le=20)
+    offer_at: str = "19:00"
+    chats: Literal["first", "all"] = "first"  # who reviews: the first allowed chat or all
+    # What is offered, by the camera that recorded it (labels.yaml `devices:`): picture
+    # quality (weak, good, unknown; empty: any), vendor or model names (empty: any), and
+    # whether clips of replaced cameras are offered too.
+    quality: list[Literal["weak", "good", "unknown"]] = Field(default_factory=list)
+    devices: list[str] = Field(default_factory=list)
+    replaced: bool = False
+
+    @model_validator(mode="after")
+    def _check(self) -> LabelReviewConfig:
+        longest = _duration(self.clip_max, "notifications.telegram.review.clip_max")
+        if not 5 <= longest <= 15:
+            raise ValueError("notifications.telegram.review.clip_max must be 5s to 15s")
+        at = _local_minutes(self.offer_at)
+        if at is None or not REVIEW_EARLIEST <= at <= REVIEW_LATEST:
+            raise ValueError(
+                "notifications.telegram.review.offer_at must be a local time from 09:00 to "
+                "22:00 (no offers at night)"
+            )
+        return self
+
+    @property
+    def clip_max_s(self) -> float:
+        return _duration(self.clip_max, "clip_max")
+
+    @property
+    def offer_minutes(self) -> int:
+        at = _local_minutes(self.offer_at)
+        assert at is not None  # _check
+        return at
+
+
 class TelegramConfig(StrictModel):
     """The Telegram bot (docs/telegram.md, ADR-0013): alerts with feedback buttons,
     hourly digests, /status /live /quiet. Long polling only: no webhook, no open port."""
@@ -1066,6 +1113,7 @@ class TelegramConfig(StrictModel):
     # as before (the digest lists it).
     late_alerts_for: str = "2h"
     labels: bool = True  # answers become reviewed labels in the clip's dataset
+    review: LabelReviewConfig = Field(default_factory=LabelReviewConfig)  # /label
     camera_names: dict[str, str] = Field(default_factory=dict)  # camera → name in messages
     # base URL a phone can open for clips too big to send (default server.base_url); a
     # local or home-network address is never linked: such clips go as files up to 49 MB
