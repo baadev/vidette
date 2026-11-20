@@ -2,11 +2,12 @@
 
 ## Title options
 
-Hacker News titles are limited to 80 characters and should describe, not sell.
+Hacker News titles are limited to 80 characters and should describe, not sell. The order
+follows the headline tier of the [feature ledger](feature-ledger.md).
 
-1. `Show HN: Vidette – plain-language alert rules for home cameras, judged locally`
-2. `Show HN: Vidette – a self-hosted layer that decides which camera alerts wake you`
-3. `Show HN: Vidette – camera alerts judged by a local VLM, with its own eval tool`
+1. `Show HN: Vidette – camera alerts you can answer, scored on your own clips` (73)
+2. `Show HN: Vidette – self-hosted camera alerts that measure their own accuracy` (76)
+3. `Show HN: Vidette – a self-hosted layer that decides which camera alerts wake you` (80)
 
 URL: `https://github.com/baadev/vidette`
 
@@ -21,29 +22,44 @@ courier and the neighbour's cat, because "a person is in the frame" is not the t
 care about. What I care about is closer to "someone is trying the door handle", and that
 depends on my house and my rules.
 
-So in Vidette you write the rule in plain language, split into levels:
+Judging a clip with a vision model is no longer unusual. Frigate's GenAI review summaries
+give each review item a threat level, Home Assistant's LLM Vision can decide whether to
+notify you, and Google Home and UniFi take rules in words. Vidette does that part too:
+you write the rule in plain language, split into levels, and a vision-language model
+names one scenario per incident and the frames that show it:
 
     critical (always wake):  someone pulls or tries the door handle, a window or the gate
     elevated (unless known): a person who stops at the house and stays, with no errand
     none (never):            walks past without stopping or touching anything
 
-For each incident a vision-language model looks at a few frames and names one scenario.
-The level decides whether anyone is woken. The alert goes to Telegram with the frames
-that show the subject, the clip, a sentence on what the judge saw, and thumbs up / down
-buttons. A thumbs down asks why, becomes a labelled clip, and after several on the same
-scenario and camera that scenario gets quieter, with an undo. You can also ask the bot
-questions ("where else was this person?"), and events on other cameras within a few
-minutes are linked into one incident.
+What I built it for are three things I found elsewhere only in a plainer form, or not
+at all:
+
+1. **Alerts you can argue with.** Every alert arrives in Telegram with 👍 / 👎. A 👎 asks
+   why (walked past, one of us, an animal, the light), and the answer is stored as a
+   labelled clip. After four 👎 on one scenario of one camera, that scenario goes a step
+   quieter: first it needs the judge to be 90 % sure, then it goes to an evening digest.
+   The bot says so in one line with an Undo, and one 👍 brings it back. Scenarios at the
+   critical level never go quiet, whatever the marks say. Agent DVR has a plain version
+   of this (per camera, by picture similarity); I did not find the floor anywhere.
+2. **It measures itself.** `vidette eval` runs the judge over clips you labelled and
+   prints precision, recall and false alarms per day with confidence intervals, next to
+   trivial baselines (always alert, never alert, Frigate's own severity and GenAI
+   summary). `vidette eval alerts` replays the alerts you rated through today's settings
+   and lists every right alert a change would lose; a dry run shows what a rule would
+   have woken you for last week. I built the meter before the judge, because I did not
+   want to tune a security system by feel.
+3. **The cloud only where it pays.** The judge is a local model by default. If you want
+   a better one, a small detector on your machine picks the clips with a person, only
+   those go to a cloud model, the local model judges whenever the cloud gives no answer,
+   and when the day's spend reaches your cap the bot asks: keep going, or switch the paid
+   model off. This part is a few days old.
 
 Where incidents come from: Frigate's review items (Frigate is the NVR this is designed to
 sit on top of, and it does recording and detection far better than I would), or a folder
-of clips for cameras Frigate cannot use, such as battery cameras.
-
-The part I would most like feedback on is `vidette eval`. It runs the same judge over
-clips you labelled and prints precision, recall and false alarms per day with confidence
-intervals, next to trivial baselines (always alert, never alert, Frigate's own severity
-and GenAI summary). I built it before the judge, because I did not want to tune a
-security system by feel.
+of clips for cameras Frigate cannot use, such as battery cameras. You can also ask the
+bot questions ("where else was this person?"), and events on other cameras within a few
+minutes are linked into one incident.
 
 Which brings me to the honest part. This is a development line, not a release: no
 published images, you run it from a checkout, and it has been running on one test
@@ -55,10 +71,11 @@ produced them is the point. Also: on a 27B model shared with other work, one ver
 51 to 115 seconds, so early alerts from the first seconds of a clip exist for that reason.
 
 Privacy: it runs on your machine, there is no telemetry and no account. The judge runs on
-a local model through any OpenAI-compatible server (Ollama, llama.cpp, vLLM); a cloud
-model is opt-in and gets a few still frames per incident. Telegram is a cloud service,
-and the docs say exactly what passes through it. Face recognition is opt-in, local, and
-only for people who agreed to be enrolled.
+a local model through any OpenAI-compatible server (Ollama, llama.cpp, vLLM). A cloud
+model is opt-in and, by default, gets a few still frames of the clips with a person and
+no names; sending it the household's names and reference faces is a separate switch, off
+by default. Telegram is a cloud service, and the docs say exactly what passes through it.
+Face recognition is opt-in, local, and only for people who agreed to be enrolled.
 
 What it is not: an NVR, a mobile app, or finished. Python, FastAPI, SQLite, a small React
 app, Apache-2.0.
@@ -68,13 +85,25 @@ report tells you what you would need to know before trusting it.
 
 ## Likely questions, with honest answers
 
-- **"Frigate has GenAI descriptions already."** Yes. They describe and rate a scene;
-  they do not decide under a rule you wrote, and they come without error rates.
-  `vidette eval` scores them as a baseline (`frigate-genai`), so you can compare on your
-  own clips instead of taking my word.
+- **"Frigate already gives a threat level."** Yes, since 0.17, with a summary that shows
+  in Frigate's notifications. A pull request to suppress notifications below a threat level was
+  closed in October 2026, and the maintainer suggested doing that outside Frigate for now
+  ([PR 24804](https://github.com/blakeblackshear/frigate/pull/24804)). Vidette sits
+  outside Frigate and makes that decision with its own judge; `vidette eval` scores
+  Frigate's summary as a baseline (`frigate-genai`), so you can compare on your own clips
+  instead of taking my word.
+- **"Agent DVR already learns from feedback."** It does, per camera, by suppressing
+  detections that look like ones you marked wrong. Vidette's version works on the
+  scenarios of your policy, keeps a floor that critical scenarios never pass, says each
+  step in the chat with an Undo, and keeps every answer as a label `vidette eval` can
+  score.
 - **"Precision 0.17?"** Yes, on 12 alerts that got an answer. After the policy was
   reworded on the second day there were fewer alerts, and still too few to quote a rate.
   The plan is a labelled set large enough to say something.
+- **"What does the cloud judge cost?"** An estimate, not a bill: about $0.0005 a call with
+  the cheapest current Claude model with vision, about $17 a month at the test
+  deployment's 1,200 calls a day ([cloud-judge.md](../cloud-judge.md#what-it-costs)). The
+  daily cap is there because estimates are wrong sometimes.
 - **"Why Telegram?"** Buttons, albums, video and a chat for questions, with no app to
   build and no open port (long polling only). Signed webhooks, Apprise, web push and
   MQTT with Home Assistant discovery also exist.
@@ -86,6 +115,9 @@ report tells you what you would need to know before trusting it.
 
 ## Before posting
 
-Re-read the numbers against `docs/eval.md`. "About a week" must be true on the day. If
-cameras in the web app has landed on `v0.2`, add one sentence about it; if not, leave
-it out.
+- Re-read the numbers against `docs/eval.md`. "About a week" and "a few days old" must be
+  true on the day.
+- Re-check the headline entries of the [feature ledger](feature-ledger.md) that week. If
+  another project shipped one of the three, say so in the comment or drop the point.
+- Cameras in the web app are on `v0.2` since 2026-11-20, but they are table stakes: leave
+  them out of the post unless someone asks.

@@ -5,8 +5,8 @@
 **Your cameras see everything. Vidette tells you what happened.**
 
 A self-hosted AI layer for home cameras. It judges each clip against rules you write in
-plain language, explains the verdict, alerts you in Telegram, and measures how often it
-is right.
+plain language and alerts you in Telegram, where your answers change what wakes you next.
+And it measures how often it is right, on your own clips.
 
 *A **vidette** was a mounted sentry posted ahead of the picket line: the first to see
 trouble coming, and the one trusted to tell a passing farmer from an approaching threat.*
@@ -34,19 +34,29 @@ You write a rule the way you would say it to a neighbour:
 
 Then, for every clip your cameras record:
 
-1. **It judges what happened.** A vision-language model (on your own machine, or a cloud
-   one if you opt in) looks at the frames that matter and names one scenario of your policy:
-   `door_attempt`, `passer_by`, and so on.
-2. **It explains itself.** The alert in Telegram carries the frames that show the
-   subject, the clip, and one or two sentences on what the judge saw.
-3. **It learns from your answer.** 👍 / 👎 under the alert becomes a labelled clip, and
-   repeated 👎 on one scenario of one camera makes that scenario quieter, with an Undo.
-4. **You can ask it.** "Where else was this person?", "What happened at the gate after
-   9?" A small assistant answers from the events, in the same chat.
-5. **It links cameras.** Events on several cameras within minutes of an alert become
-   one incident, with a line per camera in the alert.
-6. **It measures itself.** `vidette eval` scores the same judge on your labelled clips:
-   precision, recall, false alarms per day, with confidence intervals.
+1. **It judges what happened, and shows you.** A vision-language model (on your own
+   machine, or a cloud one if you opt in) names one scenario of your policy
+   (`door_attempt`, `passer_by`, and so on) and the frames that show it; a scenario no
+   frame shows is not an alert. The alert in Telegram carries those frames, the clip and
+   a sentence on what the judge saw.
+2. **You answer it, and the answer counts.** 👍 / 👎 under the alert, with a reason,
+   becomes a labelled clip. Repeated 👎 on one scenario of one camera make that scenario
+   a step quieter, said in one line with an Undo; one 👍 brings it back. Scenarios at
+   your critical level never go quiet.
+3. **It measures itself.** `vidette eval` scores the judge on your labelled clips:
+   precision, recall, false alarms per day, with confidence intervals. `vidette eval
+   alerts` replays the alerts you rated through today's settings and lists every right
+   alert a change would lose; `vidette policy dry-run` shows what a rule would have woken
+   you for over the last days.
+4. **The cloud only where it pays, and it asks before it spends more** (🚧 new). If you
+   want a cloud model, the local one keeps judging the other clips and only clips with a
+   person go to the cloud (Claude, for one); when the cloud gives no answer, the local
+   model judges. When the day's spend reaches your cap, the bot asks: keep going, or
+   switch the paid model off.
+
+Also in the same chat: questions in plain words ("where else was this person?"), alerts
+linked across cameras, known people recognised on your machine, and the rest of
+[what it does today](#what-it-does-today).
 
 Everything runs on your own machine. No account, no telemetry, no cloud unless you
 configure one.
@@ -60,7 +70,8 @@ configure one.
 >
 > **What is measured.** Every part is tested against fakes (an RTSP camera, an
 > OpenAI-compatible model, the Telegram API), and the clip-folder path has been running
-> on a test deployment with a local model since November 2026. The first numbers from
+> on a test deployment with a local model since November 2026, with a cloud judge for
+> the clips with people since 2026-11-20. The first numbers from
 > that deployment are in [docs/eval.md](docs/eval.md#first-numbers-on-a-test-deployment):
 > 32 reviewed clips, 3 of which should alert. On that set the live judge's precision was
 > 0.17 (95 % CI 0.05 to 0.45) and its recall 0.67 (0.21 to 0.94).
@@ -78,23 +89,30 @@ A camera that sees everything is easy. A notification you do not learn to ignore
 Most camera software answers "is there a person in the frame?". That question fires for
 the courier, the neighbour, and you taking out the bins. The question you care about is
 "did something happen that I should know about?", and the answer depends on your house
-and your rules. Vidette is built around that second question.
+and your rules.
 
-- **It judges and explains.** A verdict is a named scenario from your policy plus a
-  sentence on what the judge saw, with the frames it points at. A scenario no frame shows
-  is an abstention, never an alert.
-- **Alerts carry understanding and take feedback.** The alert says what, where, who the
-  local face check recognized, and what the other cameras saw. Your 👍 / 👎 changes what
-  wakes you next time, one visible step at a time.
-- **You can ask questions.** In plain words, in Telegram, or from your own assistant over
-  MCP with the same read-only tools.
-- **Incidents, not single clips.** Events on neighbouring cameras within minutes are
-  linked, by face when there is one, otherwise only by time.
-- **Private by default.** The judge runs on your network. A cloud model is a separate
-  config section and a confirmation, and receives a few still frames per incident.
+Judging a clip in words is no longer rare: Frigate's GenAI review summaries, Home
+Assistant's LLM Vision, Google Home and UniFi's AI Key all do a version of it (see
+[how it compares](#how-it-compares)). What Vidette adds is harder to find: when we last
+looked, in November 2026, we found each of these elsewhere only in a plainer form or in a
+project with a handful of users, if at all
+([the feature ledger](docs/launch/feature-ledger.md) has the sources):
+
+- **Alerts you can answer.** Every 👍 / 👎 in Telegram, with its reason, is kept as a
+  labelled clip that `vidette eval` can score, and one tap takes it back.
+- **Your answers change what wakes you, within a floor.** One scenario on one camera goes
+  a step quieter after repeated 👎, each step said in the chat with an Undo, and a
+  scenario at your critical level never goes quiet. (Agent DVR has a plain version of
+  this: per camera, by picture similarity, without a floor.)
 - **It measures itself.** `vidette eval` is in the box, and nothing in this repository
   claims an accuracy figure that did not come out of it on a named dataset. A policy you
   cannot measure is a vibe, and a security system that runs on vibes gets switched off.
+- **A paid model with a cap that asks** (🚧 new). The local model filters; the cloud
+  judges only clips with a person; at the day's cap the bot asks before spending more,
+  and the local model takes over when you say stop.
+- **Private by default.** The judge runs on your network. A cloud model is a separate
+  config section and a confirmation, and by default it receives a few still frames per
+  clip and nothing else: no names, no reference photos.
 
 ### How it compares
 
@@ -106,16 +124,19 @@ timeline and deep Home Assistant integration today, use Frigate, and we mean tha
 | | Vidette | Frigate | Scrypted, Blue Iris | Vendor apps (Eufy, Reolink, …) |
 |---|---|---|---|---|
 | Centre of gravity | Deciding which incidents deserve your attention, and saying why | NVR: recording, real-time object detection, tracking, review | NVR and camera management; Scrypted also bridges cameras into smart-home ecosystems | Live view, recording and notifications for that vendor's cameras |
-| An alert is based on | A scenario of a policy you wrote in plain words, matched by a vision model | Detected objects, zones and review severity; optional GenAI descriptions | Motion and object detection | Motion and object classes such as person, vehicle, pet |
-| Explains the alert in words | Yes, with the frames that show it | With GenAI configured, descriptions and summaries | Not the focus, as far as we know | Varies by vendor and plan |
-| Feedback changes later alerts | 👍 / 👎 per scenario and camera, visible and reversible | Not the focus, as far as we know | Not the focus, as far as we know | Varies |
-| Tool to measure alert quality on your clips | `vidette eval` | None that we know of | None that we know of | None that we know of |
+| An alert is based on | A scenario of a policy you wrote in plain words, matched by a vision model; the scenario's level decides who wakes | Detected objects, zones and review severity; with GenAI (0.17+), a summary and a threat level from your description of what is normal | Motion and object detection | Motion and object classes; some now take a rule in words (Google Home, Swann, UniFi's AI Key) |
+| Explains the alert in words | Yes, with the frames that show it | With GenAI, a title and summary in its notifications | Scrypted: AI summaries. Blue Iris: not the focus, as far as we know | Many do now (Google, Ring, Arlo, Wyze), mostly on a paid plan |
+| Feedback changes later alerts | 👍 / 👎 per scenario and camera, never past a floor, visible and reversible | Feedback trains its detectors (faces, classification, Frigate+), not what alerts | Not the focus, as far as we know | Mostly implicit: Ring learns a routine; Google's thumbs improve its model |
+| Tool to measure alert quality on your clips | `vidette eval`, a replay of the alerts you rated, a dry run of a rule over past days | No metrics; Debug Replay (0.18) re-runs a clip through detection | None that we know of | UniFi previews a rule's matches over past events (counts, not accuracy) |
 | Recording, live view, timeline | No. Use a recorder; Vidette keeps motion clips only for cameras without one | Yes, its core | Yes | Yes |
 | Maturity | Development line, one test deployment | Mature, large community | Mature | Shipping products |
 | Where it runs | Your machine; cloud model opt-in | Your machine | Your machine | Vendor app; cloud features vary by vendor |
 
 This table describes each project as we understand it in November 2026, and they move
-fast. If a cell is wrong or out of date, [open an issue](https://github.com/baadev/vidette/issues)
+fast. One more belongs next to it: Agent DVR asks a vision model questions about each
+picture and learns from Correct / Incorrect marks, per camera. The sources for every
+cell, feature by feature, are in the [feature ledger](docs/launch/feature-ledger.md). If
+a cell is wrong or out of date, [open an issue](https://github.com/baadev/vidette/issues)
 and it gets fixed. Where both overlap (Frigate's GenAI summaries), `vidette eval` scores
 Frigate's own output as a baseline (`frigate-genai`), so the comparison can be a number
 on your clips.
@@ -171,11 +192,10 @@ synthetic set. Its numbers mean nothing; it shows the format.
 
 ### Your own camera, without Frigate
 
-> **New on the `product-polish` line:** the web app's **Cameras** page can stand in for
-> the address file and the `vidette collect` terminal below: it finds the camera, tests
-> it and runs the recorder for you
-> ([cameras from the web app](#new-cameras-from-the-web-app)). The steps below are the
-> command-line path and work on every `v0.2` checkout.
+> **Or from the web app:** its **Cameras** page can stand in for the address file and
+> the `vidette collect` terminal below: it finds the camera, tests it and runs the
+> recorder for you ([cameras in the web app](docs/cameras-in-the-app.md), 🚧 not yet
+> run on a real camera). The steps below are the command-line path.
 
 Also needed: ffmpeg, an RTSP camera, a vision model behind an OpenAI-compatible API (for
 example `ollama pull qwen2.5vl:7b`), a Telegram bot from
@@ -273,32 +293,123 @@ example `ollama pull qwen2.5vl:7b`), a Telegram bot from
 a `frigate:` section instead of `clip_folders:`, and compose builds the image from the
 checkout.
 
-## New: cameras from the web app
-
-> 🚧 New on the `product-polish` line, not yet on `v0.2`. The screenshots below are taken
-> from a staged setup with synthetic cameras.
-
-Until now a camera without Frigate meant an address file and a `vidette collect` process
-per camera. On this line the web app does it:
-
-- **Add a camera in the browser.** Vidette looks for cameras on your network; you enter
-  the camera's login, see a live snapshot to confirm it works, give it a name and save.
-- **No per-camera service files.** The server starts the recorder for each camera and
-  keeps it running.
-- **A health page.** For each camera: online or offline, the last clip, resolution and
-  frame rate, disk use, how long the judge takes, and any problem in plain language with
-  what to do about it.
-- **A setup checklist on first run**, so a new install says what is still missing.
-
-Details: [docs/cameras-in-the-app.md](docs/cameras-in-the-app.md).
-
-| Cameras and their health | Adding a camera | First-run checklist |
-|---|---|---|
-| <img src="docs/assets/screens/cameras.png" width="270" alt="The Cameras page: each camera with its status, last clip and any problem in plain language"> | <img src="docs/assets/screens/add-camera.png" width="270" alt="Adding a camera: cameras found on the network, login, a test snapshot and a name"> | <img src="docs/assets/screens/setup.png" width="270" alt="The setup checklist shown on first run"> |
-
 ## What it does today
 
-### Incidents from a recorder, or from a folder of clips
+The full list, the parts people asked for most first. Which of these are rare and which
+are table stakes, with sources: [the feature ledger](docs/launch/feature-ledger.md).
+
+### Telegram: alerts you can argue with
+
+- **A built-in bot**, long polling only (no webhook, no open port), answering only the
+  chats you allow ([docs/telegram.md](docs/telegram.md)).
+- **An alert** is an album of up to three frames that show the subject (the sharpest moment
+  of each face, then the frames the judge points at) and the part of the clip about it,
+  with the camera, the time, what the judge saw and who the face check recognized.
+- **👍 / 👎 / Who is it? / Not sure**: 👎 asks why (passed by, own car, ours, an animal,
+  light, a stalled recording, …). Each answer is feedback on the event and a reviewed label
+  in the clip's dataset; the buttons then shrink to one that takes the answer back.
+- **Your answers change who is woken**: after four 👎 and no 👍 on one scenario of one
+  camera, it wakes only when the judge is at least 90 % sure, then goes to the digest
+  only; never a scenario of a `wake: always` level. Each step is said in one line with an
+  Undo button, `/tuning` lists them, and one 👍 takes a step back
+  ([docs/calibration.md](docs/calibration.md)).
+- **Early alerts** from the first seconds of a recording, for levels that wake for anyone;
+  the same message is updated when the whole clip has been judged.
+- **Questions in plain words** ("where else was this person?", "send the other cameras"):
+  a small tool-calling assistant answers from events, clips and identities, on the judge's
+  local model by default. The same read-only tools are served over MCP at
+  `POST /api/v1/mcp` ([docs/assistant.md](docs/assistant.md)).
+- **An evening digest**, sent only when something needs a look; `/status` (including where
+  the last alert's time went), `/quiet`, `/help`.
+
+The bot speaks English by default and Russian with `notifications.telegram.language: ru`
+(every phrase lives in one catalog per language). The judge's description, deep analysis
+and the assistant's answers follow the same language unless `understanding.vlm.language`
+says otherwise.
+
+### Measuring it
+
+- **`vidette eval`**: precision, recall and false alarms per day with 95 % intervals,
+  abstentions by reason, measured cost and latency, for VLM judges side by side with four
+  model-free baselines; or the verdicts a running service already gave, read from its
+  database with no model call, over several datasets at once ([docs/eval.md](docs/eval.md)).
+- **`vidette eval alerts`**: the alerts you rated in Telegram, each clip replayed through
+  today's pipeline (pre-filter, face check, judge, routing) on a throw-away database: how
+  many wrong alerts would still fire, and every right one that would not; `--opinions`
+  scores the two judges' ways of deciding without a model call
+  ([docs/eval.md](docs/eval.md#replaying-the-alerts-the-household-rated)).
+- **`vidette policy dry-run`**: the last days' stored verdicts routed through a policy, as
+  written or proposed, and calibration: what would have woken you, gone to the digest or
+  stayed silent. Read-only, no model call
+  ([docs/calibration.md](docs/calibration.md#dry-run-what-a-policy-would-have-done)).
+- **Labels**: a model drafts them (`vidette label draft`); `/label` in the bot sends each
+  draft as a short clip with the model's guess and six buttons, the next clip follows, and
+  ↩️ corrects an answer within 48 hours. Contact sheets and replies such as `3 courier,
+  7 alert, rest ok` work without the bot. A draft is not truth until someone reviews it
+  ([docs/label.md](docs/label.md)).
+
+### The judge: your policy, a vision model, levels
+
+- **A policy in plain words**, optionally split into **levels** (say *critical*,
+  *elevated*, *none*), each with named scenarios and a `wake` rule: `always`,
+  `unless_quiet`, `unless_known` or `never`. The judge names one scenario; its level
+  decides whether it is an alert and who is woken
+  ([docs/telegram.md](docs/telegram.md#levels-who-wakes-for-what)).
+- **Local or cloud**, your choice: one OpenAI-compatible client with a `local` backend
+  (Ollama, llama.cpp, vLLM) and a `cloud` one (OpenAI, Gemini, OpenRouter or any compatible
+  URL, or Claude through Anthropic's SDK), set in the config or switched on the System
+  page, which asks before frames go to a vendor ([docs/vlm.md](docs/vlm.md)).
+- **Or both, with a cap that asks** (🚧 new): the local model judges, only the clips with
+  a person go to the cloud one, and the local model judges whenever the cloud gives no
+  answer. With `mode: compare` both judge those clips and `decides` says whose alert goes
+  out when they disagree; the first verdict stands, and the alert shows both opinions in
+  one line. `max_usd_per_day` stops the cloud for the day, or, with `on_budget: ask`, the
+  bot asks you whether to keep going or switch it off
+  ([docs/cloud-judge.md](docs/cloud-judge.md)).
+- **Evidence, not vibes**: the judge sees real frames where the picture changed, with
+  their times and where the stream stalled, and names the frames that show its subject. A
+  scenario that no frame shows is an abstention, not an alert. Daily call budgets,
+  timeouts; no verdict means no alert.
+- **The household's own vehicles** (🚧 new): describe your cars and where they stand;
+  both judges say which one a person touches, opens or leans into, and anyone the face
+  check did not recognise there is raised to the alerting scenario you chose
+  ([docs/configuration.md](docs/configuration.md#household-vehicles)).
+- **A second look**: the day's clips with people or vehicles get a slower look by the
+  judge's model whenever its slot is free, mostly at night, never ahead of a live call;
+  where it disagrees with the live verdict the clip becomes a labelling draft, and the
+  evening digest quotes it ([docs/deep.md](docs/deep.md)).
+
+### People, opt-in
+
+- **Known people**: local face recognition (OpenCV's YuNet and SFace) for people who
+  agreed to be enrolled; the judge is told who it saw, and an `unless_known` level stays
+  in the digest when everyone in the clip is known ([docs/people.md](docs/people.md)).
+- **The household for a cloud judge**, off by default: with `share_identities` the cloud
+  judge hears the enrolled people's names and sees up to two of their enrolled face crops
+  each, so one of the household on a far camera stops waking everyone
+  ([docs/cloud-judge.md](docs/cloud-judge.md#when-the-household-shares-its-own-identities-opt-in)).
+- **Anonymous identities**, off by default: every face found becomes a number ("stranger
+  #12, 3rd time today") that is counted when it comes back, on any camera. Nobody is named
+  unless you type a name. Mark one **familiar** (a neighbour, the postman: quiet like the
+  household, while the critical level still wakes) or suspicious; merge, split, promote to
+  a known person, and take any answer back. Unnamed identities are deleted after 30 days
+  ([docs/people.md](docs/people.md#strangers-who-come-back)). These are biometric data of
+  people who never agreed:
+  [read this first](docs/people.md#privacy-and-the-law).
+
+### Incidents across cameras
+
+- **An alert names the other cameras**: events with a person on other cameras within
+  minutes are linked (the same face; with the opt-in clothing cue, "probably the same
+  person" only when the model agrees; otherwise only the time) and the same person's clip
+  follows. After an alert every camera keeps everything for ten minutes
+  ([docs/incidents.md](docs/incidents.md)).
+- **The other cameras at that moment**, for any clip-folder event: what every camera
+  recorded around it, approximate times for cameras whose video arrives late, and all of
+  them as one mosaic video (ffmpeg only). On the web event card and under the alert
+  ([docs/other-cameras.md](docs/other-cameras.md)).
+
+### Where the clips come from
 
 - **Frigate** (0.14 or newer): review items and tracked objects over MQTT; snapshots,
   frames and clips over its HTTP API, read-only. Vidette opens no camera connection
@@ -315,104 +426,37 @@ Details: [docs/cameras-in-the-app.md](docs/cameras-in-the-app.md).
     mounted on its side;
   - **`--early 8s`**: the first seconds of a recording go to the judge while the camera
     still records;
-  - **`--prune-oldest`**: past 95 % of the folder's cap the oldest clips nothing needs are
-    deleted down to 90 %, instead of the camera stopping: a new clip beats an old one
-    nobody needs. Labelled clips, events that alerted or were marked (and the other
-    cameras around them) and the last hour are always kept; clips with faces keep their
-    video within a quarter of the cap, then their key frames and face report.
+  - **`--prune-oldest`**: makes room under the folder's cap by deleting the oldest clips
+    nothing needs, instead of stopping the camera.
 
   Hard caps on the folder and on free disk; the camera's URL is read from a file or the
   environment, never from the command line, and never printed.
 
-### The judge: your policy, a vision model, levels
+### Smaller things
 
-- **A policy in plain words**, optionally split into **levels** (say *critical*,
-  *elevated*, *none*), each with named scenarios and a `wake` rule: `always`,
-  `unless_quiet`, `unless_known` or `never`. The judge names one scenario; its level
-  decides whether it is an alert and who is woken
-  ([docs/telegram.md](docs/telegram.md#levels-who-wakes-for-what)).
-- **Local or cloud**, your choice: one OpenAI-compatible client with a `local` backend
-  (Ollama, llama.cpp, vLLM) and a `cloud` one (OpenAI, Gemini, OpenRouter or any compatible
-  URL, or Claude through Anthropic's SDK), set in the config or switched on the System
-  page, which asks before frames go to a vendor ([docs/vlm.md](docs/vlm.md)). Or both:
-  the local model judges, and only the clips with a person go to the cloud one, with the
-  local model as the fallback ([docs/cloud-judge.md](docs/cloud-judge.md)).
-- **Evidence, not vibes**: the judge sees real frames where the picture changed, with
-  their times and where the stream stalled, and names the frames that show its subject. A
-  scenario that no frame shows is an abstention, not an alert. Daily call budgets,
-  timeouts; no verdict means no alert.
 - **A pre-filter before the model** (opt-in): a small object detector on this machine
   looks at every clip first. Clips with people or moving vehicles are judged first, clips
   where something moved but nobody was seen only while the model is idle, and clips with
   nobody in them and only light or the usual movement are not judged at all, with the
   reason kept. Nothing is skipped without the detector having looked
   ([docs/prefilter.md](docs/prefilter.md)).
-
-### Telegram: alerts you can argue with
-
-- **A built-in bot**, long polling only (no webhook, no open port), answering only the
-  chats you allow ([docs/telegram.md](docs/telegram.md)).
-- **An alert** is an album of up to three frames that show the subject (the sharpest moment
-  of each face, then the frames the judge points at) and the clip, with the camera, the
-  time, what the judge saw and who the face check recognized.
-- **👍 / 👎 / Who is it? / Not sure**: 👎 asks why (passed by, own car, ours, an animal,
-  light, a stalled recording, …). Each answer is feedback on the event and a reviewed label
-  in the clip's dataset; the buttons then shrink to one that takes the answer back.
-- **Early alerts** from the first seconds of a recording, for levels that wake for anyone;
-  the same message is updated when the whole clip has been judged.
-- **An evening digest**, sent only when something needs a look; `/status` (including where
-  the last alert's time went), `/quiet`, `/help`.
-- **Questions in plain words** ("where else was this person?", "send the other cameras"):
-  a small tool-calling assistant answers from events, clips and identities, on the judge's
-  local model by default. The same read-only tools are served over MCP at
-  `POST /api/v1/mcp` ([docs/assistant.md](docs/assistant.md)).
-
-The bot speaks English by default and Russian with `notifications.telegram.language: ru`
-(every phrase lives in one catalog per language). The judge's description, deep analysis
-and the assistant's answers follow the same language unless `understanding.vlm.language`
-says otherwise.
-
-### People, opt-in
-
-- **Known people**: local face recognition (OpenCV's YuNet and SFace) for people who
-  agreed to be enrolled; the judge is told who it saw, and an `unless_known` level stays
-  in the digest when everyone in the clip is known ([docs/people.md](docs/people.md)).
-- **Anonymous identities**, off by default: every face found becomes a number ("stranger
-  #12, 3rd time today") that is counted when it comes back, on any camera. Nobody is named
-  unless you type a name. Mark one **familiar** (a neighbour, the postman: quiet like the
-  household, while the critical level still wakes) or suspicious; merge, split, promote to
-  a known person, and take any answer back. Unnamed identities are deleted after 30 days
-  ([docs/people.md](docs/people.md#strangers-who-come-back)). These are biometric data of
-  people who never agreed:
-  [read this first](docs/people.md#privacy-and-the-law).
-
-### The other cameras at that moment
-
-For any clip-folder event: what every camera recorded around its moment, "the same
-person" only when a face says so, approximate times for cameras whose video arrives late,
-and all of them as one mosaic video (ffmpeg only). On the web event card and under the
-alert ([docs/other-cameras.md](docs/other-cameras.md)).
-
-### Measuring it
-
-- **`vidette label draft | sheets | apply`**: a model drafts labels, numbered contact
-  sheets are drawn for review on a phone, and a reply such as `3 courier, 7 alert, rest
-  ok` (Russian works too) applies them. A draft is not truth until someone reviews it
-  ([docs/label.md](docs/label.md)).
-- **`vidette eval`**: precision, recall and false alarms per day with 95 % intervals,
-  abstentions by reason, measured cost and latency, for VLM judges side by side with four
-  model-free baselines; or the verdicts a running service already gave, read from its
-  database with no model call, over several datasets at once ([docs/eval.md](docs/eval.md)).
-- **Calibration**: 👍/👎 quiet one scenario on one camera a step at a time (a confidence
-  bar, then the digest only), never a critical one; each step said in one line with an
-  Undo button. **`vidette policy dry-run`** replays the last days' stored verdicts through
-  a policy and calibration and shows what would have woken you ([docs/calibration.md](docs/calibration.md)).
+- **The camera's own detector as evidence** (🚧 new, off by default): a Reolink camera's
+  onboard person and animal detection is kept with each clip; turned on for a camera, a
+  clip in which it saw a person is judged first, and one in which it saw only an animal
+  (and the pre-filter nobody) is not judged ([docs/camera-ai.md](docs/camera-ai.md)).
+- **`vidette camera setup-reolink`**: turns on RTSP and ONVIF, sweeps a varifocal
+  camera's focus over the region you name and keeps the sharpest position, writes the
+  stream files and prints the collector command
+  ([docs/camera-ai.md](docs/camera-ai.md#setting-up-a-new-reolink-camera)).
+- **Other destinations** for confirmed events: signed webhooks, Apprise (100+ services),
+  web push, and MQTT with Home Assistant discovery
+  ([docs/events-and-automations.md](docs/events-and-automations.md)).
 
 ### The web app
 
-Events (with the other cameras and answers about faces), People and Identities, and System
-(sources, the judge switch, the day's budget). An account is created on first start; there
-are no default credentials.
+Events (with the other cameras and answers about faces), Cameras (add one, see how each
+is doing), People and Identities, and System (sources, the judge switch, the day's
+budget). An account is created on first start; there are no default credentials.
 
 <div align="center">
 <img src="docs/assets/eval-report.svg" width="820" alt="A drawn terminal with the vidette eval report format on the five-entry synthetic sample set">
@@ -430,19 +474,25 @@ everything else: [ROADMAP.md](ROADMAP.md).
 | VLM judge, local or cloud, policies with levels, evidence frames, budgets; Off / Local / Cloud on the System page | ✅ tested with a fake model; running live on a local model; not measured yet |
 | Telegram bot: alerts with the subject's frames and the clip, 👍 / 👎 with reasons as labels, early alerts, evening digest, `/status` `/quiet` | 🚧 tested against a fake Telegram API; running live |
 | Questions in plain words to the bot; read-only MCP tools | 🚧 tested against fakes; slow on a shared model |
-| The other cameras at an event's moment, one mosaic video | 🚧 clip folders only; the on-screen clock is not read |
+| Incidents across cameras: links in the alert, incident mode, the other cameras at an event's moment, one mosaic video | 🚧 clip folders only; the on-screen clock is not read |
 | Known people (opt-in) | 🚧 small faces on security cameras are often unreadable |
 | Anonymous identities with familiar and suspicious marks (opt-in, off by default) | 🚧 no accuracy figure; thresholds from one deployment |
 | `vidette label`: model drafts, phone contact sheets, replies by number | ✅ |
-| `vidette eval`: baselines, VLM judges side by side, intervals, cost; stored live and deep verdicts, several datasets, per day | ✅ |
+| `/label` in the bot: drafts reviewed one clip at a time, ↩️ to correct an answer within 48 h | 🚧 tested against a fake Telegram API; running on a test deployment |
+| `vidette eval`: baselines, VLM judges side by side, intervals, cost; stored live and deep verdicts, several datasets, per day; `vidette eval alerts` replays the alerts you rated | ✅ |
+| Cloud judge for the clips with people with the local model as fallback; two judges (`mode: compare`, `decides`); a daily cap that asks (`on_budget: ask`) | 🚧 tested with stub clients and a fake Bot API; on a test deployment since 2026-11-20, not measured |
+| Opt-in `share_identities` for a cloud judge; the household's own vehicles | 🚧 tested with a stub client; effect not measured |
+| Deep analysis: a second look at the day's clips while the model's slot is free | 🚧 running on a test deployment; not measured against the live judge |
 | Signed webhooks, Apprise (100+ services), web push, MQTT + Home Assistant discovery | ✅ on confirmed events only |
 | The bot in English (default) or Russian (`language: ru`), one catalog per language | ✅ tested in both languages |
 | A plain-language policy shown back as an inspectable spec | 📐 levels are written by hand |
 | Dry run of a policy over past events, Frigate and clip folders alike, with calibration | ✅ read-only over the stored verdicts |
 | Calibration from 👍 / 👎, never past the floor of critical scenarios | ✅ tested against fakes; replayed over a test deployment |
 | Pre-filter before the live judge: now / later / skip from a local detector and the clip's motion, never a skip without a detector check | 🚧 replayed over a test deployment's stored events; running live there |
-| Cameras added from the web app: find, log in, test with a live snapshot, name, save; the server runs and supervises the recorder | 🚧 new on the `product-polish` line ([docs](docs/cameras-in-the-app.md)) |
-| Camera health page and first-run setup checklist | 🚧 new on the `product-polish` line |
+| A camera's own detector (Reolink) as evidence for the pre-filter | 🚧 off by default; no measured effect yet |
+| `vidette camera setup-reolink`: RTSP and ONVIF on, focus sweep, stream files | ✅ used on a test deployment's cameras |
+| Cameras added from the web app: find, log in, test with a live snapshot, name, save; the server runs and supervises the recorder | 🚧 merged 2026-11-20; tested against a fake RTSP camera, not yet a real one ([docs](docs/cameras-in-the-app.md)) |
+| Camera health page and first-run setup checklist | 🚧 merged 2026-11-20 |
 | Published accuracy on a labelled set of real clips | 🚧 first numbers on a test deployment (32 reviewed clips, 3 positives) |
 | v0.2.0 release with its own images | 📐 |
 
@@ -451,12 +501,14 @@ everything else: [ROADMAP.md](ROADMAP.md).
 The short version; [ROADMAP.md](ROADMAP.md) is the source of truth and is updated in the
 same change as the code. We promise sequence, not dates.
 
-- **Now, `v0.2`:** the judge, policies with levels, Telegram alerts with feedback,
-  incidents across cameras, the assistant, known people, `vidette eval`. Built and
-  running on a test deployment; mostly 🚧 because little of it is measured yet.
-- **Next:** cameras, health and setup in the web app (the `product-polish` line); a
-  labelled set of real clips large enough for a recall figure; the v0.2.0 release with its
-  own images.
+- **Now, `v0.2`:** the judge, policies with levels, Telegram alerts with feedback and
+  calibration, `vidette eval` and the replay of rated alerts, a cloud judge for the clips
+  with people with a cap that asks, incidents across cameras, the assistant, known
+  people, cameras added from the web app. Built and running on a test deployment; mostly
+  🚧 because little of it is measured yet.
+- **Next:** alert rules and the Telegram connection in the web app; a labelled set of
+  real clips from good cameras, large enough for a recall figure; the v0.2.0 release with
+  its own images.
 - **Designed:** a plain-language policy shown back as an inspectable spec; a Home
   Assistant sensor over MQTT.
 - **Exploring:** more incident sources (Scrypted, Home Assistant camera events), a Home
@@ -473,7 +525,10 @@ same change as the code. We promise sequence, not dates.
 - **You choose every destination.** Telegram is a cloud service: an alert's frames, its
   clip and the judge's description pass through it, to the chats you allowed. Names of
   recognized people go there only with `names: true`. Face crops, embeddings and reference
-  photos never leave your machine.
+  photos never leave your machine, with one opt-in exception: `share_identities`, off by
+  default, sends a cloud judge the enrolled household's names and a few of their enrolled
+  face crops (and, if you listed them, your own vehicles' plates and photos)
+  ([cloud-judge.md](docs/cloud-judge.md#what-leaves-the-house)).
 - **Zero telemetry.** No accounts, no phone-home, no paywalled features.
 - **Behaviour, not identity.** Vidette judges what is happening, not who someone is. The
   exceptions are opt-in: [known people](docs/people.md), recognized on your machine, only
