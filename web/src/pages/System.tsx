@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { UNAUTHORIZED_EVENT } from "../api";
+import { UNAUTHORIZED_EVENT, type SetupState } from "../api";
 import { getPushState, subscribePush, unsubscribePush, type PushState } from "../push";
 import { CalibrationCard } from "./CalibrationCard";
+import { RecipientsCard, SetupCard } from "./SetupCard";
 import { VerdictsCard } from "./VerdictsCard";
 
 type Health = { status: string; version: string };
@@ -74,7 +75,7 @@ async function fetchJson<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function SystemPage() {
+export function SystemPage({ setup = null }: { setup?: SetupState | null }) {
   const [health, setHealth] = useState<Health | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +132,7 @@ export function SystemPage() {
 
   return (
     <div className="page-narrow">
+      <SetupCard setup={setup} />
       <section className="card status">
         <h2>System</h2>
         {error && <p className="error">{error}</p>}
@@ -143,8 +145,8 @@ export function SystemPage() {
         {!health && !error && <p>Contacting API…</p>}
         {system && system.frigate === null && system.clip_folders.length === 0 && (
           <p>
-            <span className="dot bad" /> <strong>No incident source</strong>: add a{" "}
-            <code>frigate:</code> or <code>clip_folders:</code> section to receive incidents
+            <span className="dot bad" /> <strong>No cameras yet</strong>:{" "}
+            <a href="#/cameras">add a camera</a>, or connect Frigate in the config file
           </p>
         )}
         {system?.clip_folders.map((folder) => (
@@ -216,6 +218,8 @@ export function SystemPage() {
           ))}
         </ol>
       </section>
+
+      <RecipientsCard setup={setup} />
 
       <section className="card">
         <h2>Notifications</h2>

@@ -1,23 +1,29 @@
 import { useCallback, useEffect, useState } from "react";
 import { UNAUTHORIZED_EVENT, api, type Me } from "./api";
+import { setLang, useT, type Key } from "./i18n";
+import { CamerasPage } from "./pages/Cameras";
 import { EventsPage } from "./pages/Events";
 import { IdentitiesPage } from "./pages/Identities";
 import { LoginPage } from "./pages/Login";
 import { PeoplePage } from "./pages/People";
+import { SetupCard, useSetup } from "./pages/SetupCard";
 import { SystemPage } from "./pages/System";
 
-// v0.2 (ADR-0009): live view, review timeline, camera management and the setup
-// wizard belonged to the NVR core, frozen at tag `nvr-core`. Frigate does those.
-type Route = "events" | "people" | "identities" | "system";
+// v0.2 (ADR-0009): live view and the review timeline belonged to the NVR core, frozen at
+// tag `nvr-core`; Frigate does those. Cameras that have no recorder are added on the
+// Cameras page (docs/cameras-in-the-app.md).
+type Route = "events" | "cameras" | "people" | "identities" | "system";
 
-const ROUTES: { route: Route; hash: string; label: string }[] = [
-  { route: "events", hash: "#/events", label: "Events" },
-  { route: "people", hash: "#/people", label: "People" },
-  { route: "system", hash: "#/system", label: "System" },
+const ROUTES: { route: Route; hash: string; label: Key }[] = [
+  { route: "events", hash: "#/events", label: "nav.events" },
+  { route: "cameras", hash: "#/cameras", label: "nav.cameras" },
+  { route: "people", hash: "#/people", label: "nav.people" },
+  { route: "system", hash: "#/system", label: "nav.system" },
 ];
 
 function parseRoute(hash: string): Route {
   if (hash.startsWith("#/system")) return "system";
+  if (hash.startsWith("#/cameras")) return "cameras";
   if (hash.startsWith("#/people")) return "people";
   if (hash.startsWith("#/identities")) return "identities";
   return "events"; // default, including "" and unknown or retired hashes
@@ -52,8 +58,7 @@ type Boot =
 export function App() {
   const [boot, setBoot] = useState<Boot>({ phase: "loading" });
   const [route, identity] = useRoute();
-  // Identities live under the People tab: both are "who the camera saw".
-  const tabRoute: Route = route === "identities" ? "people" : route;
+  const { t } = useT();
 
   const bootstrapFlow = useCallback(async () => {
     setBoot({ phase: "loading" });
@@ -100,7 +105,7 @@ export function App() {
   if (boot.phase === "loading") {
     return (
       <div className="boot-screen">
-        <p className="muted">Contacting API…</p>
+        <p className="muted">{t("boot.loading")}</p>
       </div>
     );
   }
@@ -109,13 +114,10 @@ export function App() {
     return (
       <div className="boot-screen">
         <div className="card">
-          <h2>API unreachable</h2>
-          <p className="error">
-            Could not reach the Vidette API — check that the server (or container) is running,
-            then retry.
-          </p>
+          <h2>{t("boot.unreachable.title")}</h2>
+          <p className="error">{t("boot.unreachable.text")}</p>
           <button type="button" className="primary" onClick={() => void bootstrapFlow()}>
-            Retry
+            {t("common.retry")}
           </button>
         </div>
       </div>
@@ -125,6 +127,27 @@ export function App() {
   if (boot.phase === "wizard" || boot.phase === "login") {
     return <LoginPage mode={boot.phase} onAuthed={handleAuthed} />;
   }
+
+  return <Shell route={route} identity={identity} user={boot.user} onLogout={handleLogout} />;
+}
+
+type ShellProps = {
+  route: Route;
+  identity: number | null;
+  user: Me;
+  onLogout: () => Promise<void>;
+};
+
+/** The signed-in app: header, tabs and the page. Loads the setup state once per visit of
+ * a page, so the checklist and the language follow what was just changed. */
+function Shell({ route, identity, user, onLogout }: ShellProps) {
+  const { t, lang } = useT();
+  const { setup, reload } = useSetup();
+  const tabRoute: Route = route === "identities" ? "people" : route;
+  useEffect(() => {
+    reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route]);
 
   return (
     <div className="app">
@@ -140,24 +163,38 @@ export function App() {
               className={tabRoute === tab ? "tab active" : "tab"}
               aria-current={tabRoute === tab ? "page" : undefined}
             >
-              {label}
+              {t(label)}
             </a>
           ))}
         </nav>
         <div className="session">
-          <span className="session-user" title={`role: ${boot.user.role}`}>
-            {boot.user.username}
+          <button
+            type="button"
+            className="lang-switch"
+            title="Language / Язык"
+            onClick={() => setLang(lang === "ru" ? "en" : "ru")}
+          >
+            {lang === "ru" ? "EN" : "RU"}
+          </button>
+          <span className="session-user" title={`role: ${user.role}`}>
+            {user.username}
           </span>
-          <button type="button" className="ghost" onClick={() => void handleLogout()}>
-            Log out
+          <button type="button" className="ghost" onClick={() => void onLogout()}>
+            {t("nav.logout")}
           </button>
         </div>
       </header>
       <main className="app-main">
+        {route === "events" && (
+          <div className="setup-above">
+            <SetupCard setup={setup} dismissible />
+          </div>
+        )}
         {route === "events" && <EventsPage />}
+        {route === "cameras" && <CamerasPage />}
         {route === "people" && <PeoplePage />}
         {route === "identities" && <IdentitiesPage id={identity} />}
-        {route === "system" && <SystemPage />}
+        {route === "system" && <SystemPage setup={setup} />}
       </main>
     </div>
   );

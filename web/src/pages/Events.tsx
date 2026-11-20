@@ -13,6 +13,7 @@ import {
   type EventIncident,
   type IncidentLink,
 } from "../api";
+import { useT } from "../i18n";
 import "./pages.css";
 
 /** Fallback feed poll cadence — used only while the live socket is down. */
@@ -589,6 +590,7 @@ function OtherCameras({ eventId }: { eventId: string }) {
  * stable card keys so the layout never jumps under the cursor.
  */
 export function EventsPage() {
+  const { t } = useT();
   // Cameras seen in any loaded feed: they come from Frigate, so the feed is the source.
   const [cameras, setCameras] = useState<string[]>([]);
   const [cameraFilter, setCameraFilter] = useState("");
@@ -831,24 +833,22 @@ export function EventsPage() {
   return (
     <main className="page events-page">
       <header className="page-header">
-        <h1 className="page-title">Events</h1>
+        <h1 className="page-title">{t("events.title")}</h1>
         <p className="kbd-hint">
           <span
             className="dot"
             style={{ background: wsLive ? "var(--ok)" : "var(--muted)" }}
             aria-hidden="true"
           />
-          {wsLive
-            ? "live — new events appear as they happen"
-            : "connecting — refreshing every 10 s until live"}
+          {wsLive ? t("events.live") : t("events.connecting")}
         </p>
       </header>
 
       <div className="feed-controls">
         <label>
-          Camera{" "}
+          {t("events.camera")}{" "}
           <select value={cameraFilter} onChange={(ev) => setCameraFilter(ev.target.value)}>
-            <option value="">All cameras</option>
+            <option value="">{t("events.all")}</option>
             {cameras.map((cam) => (
               <option key={cam} value={cam}>
                 {cam}
@@ -864,29 +864,24 @@ export function EventsPage() {
           title={favoriteOnly ? "Show all events" : "Show only starred events"}
           style={favoriteOnly ? { color: "var(--accent)", borderColor: "var(--accent)" } : undefined}
         >
-          ★ only
+          {t("events.starred")}
         </button>
       </div>
 
       {error && <p className="page-error">{error}</p>}
       {voteError && <p className="page-error">{voteError}</p>}
       {favoriteError && <p className="page-error">{favoriteError}</p>}
-      {!error && events === null && <p className="page-loading">Loading events…</p>}
+      {!error && events === null && <p className="page-loading">{t("events.loading")}</p>}
 
       {events !== null && events.length === 0 && (
         <div className="empty-state">
           {favoriteOnly ? (
-            <p>
-              No starred events{cameraFilter ? " for this camera" : ""} yet — tap ☆ on an event
-              to keep it here.
-            </p>
+            <p>{t("events.empty.starred")}</p>
           ) : (
             <>
-              <p>Quiet. That&rsquo;s the product working.</p>
+              <p>{t("events.empty.quiet")}</p>
               <p>
-                Events appear when Frigate reports review items. Check the <code>frigate:</code>
-                section of your config and the System page
-                {cameraFilter ? ", or clear the camera filter above" : ""}.
+                {t("events.empty.text")} <a href="#/cameras">{t("events.empty.cameras")}</a>
               </p>
             </>
           )}

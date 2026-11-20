@@ -319,6 +319,134 @@ export type CalibrationState = {
   steps: CalibrationStep[];
 };
 
+/** A camera's state in one word (web/src/i18n.ts has the words). */
+export type CameraState =
+  | "online"
+  | "offline"
+  | "asleep"
+  | "starting"
+  | "paused"
+  | "quiet"
+  | "unknown";
+
+/** One thing wrong with a camera: a code the app has a sentence and a fix for. */
+export type CameraProblem = {
+  code: string;
+  severity: "error" | "warning" | "info";
+  params: Record<string, string | number>;
+};
+
+/** How one camera is doing (docs/cameras-in-the-app.md). */
+export type CameraHealth = {
+  id: string;
+  name: string;
+  /** Added from the web app: Vidette runs its recorder and it can be changed here. */
+  managed: boolean;
+  source: "app" | "folder" | "frigate";
+  enabled: boolean;
+  state: CameraState;
+  host: string | null;
+  vendor: string | null;
+  mode: string | null;
+  rotate: number;
+  last_clip_at: number | null;
+  clips_24h: number | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  codec: string | null;
+  disk_bytes: number | null;
+  disk_cap_bytes: number | null;
+  judge_latency_s: number | null;
+  judged: number;
+  alerts_24h: number;
+  recorder_restarts: number;
+  recorder_since: number | null;
+  snapshot: string | null;
+  problems: CameraProblem[];
+};
+
+export type CamerasState = {
+  cameras: CameraHealth[];
+  disk: { path: string; free_bytes: number; total_bytes: number; min_free_bytes: number } | null;
+  judge_on: boolean;
+  can_add: boolean;
+  cannot_add_reason: string | null;
+  discovery: boolean;
+  vendors: { id: string; label: string }[];
+};
+
+/** A device on the home network that looks like a camera. */
+export type FoundCamera = {
+  host: string;
+  port: number | null;
+  /** Its video port answered; false: found, but video access (RTSP) is switched off. */
+  rtsp: boolean;
+  onvif: boolean;
+  vendor: string | null;
+  maker: string | null;
+  name: string | null;
+};
+
+/** Where a camera is and how to log in; `url` is a full rtsp:// address instead. */
+export type CameraLogin = {
+  url?: string;
+  host?: string;
+  port?: number;
+  username?: string;
+  password?: string;
+  vendor?: string | null;
+  path?: string | null;
+  rotate?: number;
+};
+
+export type CameraTest = {
+  ok: boolean;
+  /** Why not: auth, path, refused, unreachable, no_video, no_ffmpeg, address, failed. */
+  code: string | null;
+  codec: string | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  /** The stream path that worked; sent back when the camera is saved. */
+  path: string | null;
+  /** A data: URL of one frame. */
+  snapshot: string | null;
+};
+
+export type SetupStep = {
+  id: "camera" | "judge" | "rules" | "alerts" | "people";
+  done: boolean;
+  optional: boolean;
+  /** "config": still set in the config file, the app can only say how. */
+  where: "app" | "config";
+  link: string | null;
+  docs: string | null;
+  facts: Record<string, number | string | boolean | null>;
+};
+
+export type SetupState = {
+  steps: SetupStep[];
+  todo: number;
+  complete: boolean;
+  language: string | null;
+  auth_off: boolean;
+  notifications: {
+    telegram: {
+      configured: boolean;
+      running: boolean;
+      recipients: number;
+      language: string | null;
+      digest_at: string | null;
+      alerts_sent: number;
+      last_error: boolean;
+    };
+    web_push: number;
+    channels: string[];
+    rules: number;
+  };
+};
+
 export class ApiError extends Error {
   status: number;
 
@@ -482,6 +610,46 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ endpoint }),
     });
+  },
+
+  cameras(): Promise<CamerasState> {
+    return getJson<CamerasState>(`${BASE}/cameras`);
+  },
+
+  /** Look for cameras on the home network (takes a few seconds). */
+  discoverCameras(): Promise<{ found: FoundCamera[]; scanned: boolean }> {
+    return postJson(`${BASE}/cameras/discover`, {});
+  },
+
+  /** Try a login on one camera: facts and a snapshot, or a code saying why not. */
+  testCamera(login: CameraLogin): Promise<CameraTest> {
+    return postJson<CameraTest>(`${BASE}/cameras/test`, login);
+  },
+
+  addCamera(
+    camera: CameraLogin & { name: string; mode?: "continuous" | "wake" },
+  ): Promise<CameraHealth> {
+    return postJson<CameraHealth>(`${BASE}/cameras`, camera);
+  },
+
+  async changeCamera(
+    id: string,
+    change: { name?: string; enabled?: boolean; rotate?: number },
+  ): Promise<CameraHealth> {
+    const response = await send(`${BASE}/cameras/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify(change),
+    });
+    return (await response.json()) as CameraHealth;
+  },
+
+  async removeCamera(id: string): Promise<void> {
+    await send(`${BASE}/cameras/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  setup(): Promise<SetupState> {
+    return getJson<SetupState>(`${BASE}/setup`);
   },
 
   vlmSettings(): Promise<VlmSettings> {
