@@ -79,6 +79,18 @@ numbers with the set's size, and nothing better than them.
 | First published numbers: `vidette eval` on the real set, VLM judge vs the baselines | 🚧 first numbers on a test deployment's reviewed set, 32 clips with 3 positives ([docs/eval.md](docs/eval.md#first-numbers-on-a-test-deployment)); too few positives for a recall figure |
 | Release v0.2.0 with its own images (v0.1.x images untouched) | 📐 |
 
+## Product polish *(branch `product-polish`, not merged)*
+
+The plan and its order: [docs/product-plan.md](docs/product-plan.md).
+
+| Item | Status |
+|---|---|
+| Cameras added from the web app: found on the home network (port check, ONVIF question, a never-touch list), login tested with a live picture, named, saved; the server runs one `vidette collect` per camera and restarts it; the folder joins the clip folders at runtime ([docs](docs/cameras-in-the-app.md), [ADR-0024](docs/architecture/adr/0024-cameras-managed-from-the-web-app.md)) | 🚧 tested against a fake RTSP camera; run end to end on a synthetic camera; no real camera yet; not in the Docker image (no ffmpeg) |
+| Camera health: state, last clip, picture size and frame rate, disk, the model's time per clip, problems as codes the app words with one thing to do; empty, loading, error and offline states | 🚧 tested on temporary folders; seen on a synthetic camera |
+| Setup checklist (`GET /api/v1/setup`) on first run and "who gets the alerts" on the System page; two steps still point at the config file | 🚧 tested |
+| Web app in English and Russian: navigation, Cameras, the checklist and the Events page's frame; the event card, People and most of System are still English only | 🚧 |
+| Alert rules and Telegram recipients edited in the app | 📐 |
+
 ## Later
 
 | Item | Status |
