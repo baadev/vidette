@@ -250,6 +250,7 @@ EN: dict[str, str] = {
     "cmd.help": "what the bot can do",
     "cmd.tuning": "what your 👍/👎 changed, and undo",
     "cmd.label": "label clips one by one",
+    "cmd.vacation": "away: keep everything; /vacation off to end it",
     # calibration (vidette.calibration, ADR-0020)
     "cal.what": "{scenario} ({camera})",
     "cal.why_one": "{times} 👎 “{reason}”",
@@ -281,6 +282,25 @@ EN: dict[str, str] = {
     "status.no_alert": "none",
     "status.quiet": "🔕 Quiet until {time}",
     "status.test_mode": "🧪 Test mode until {time}",
+    # storage: the archive and vacation (vidette.archive, ADR-0035)
+    "storage.vacation": "🏖 On vacation since {since}: nothing is deleted, the archive copies "
+    "every hour. To end it: /vacation off",
+    "storage.archive": "🗄 Archive: last copy {when}, {clips}, {size}{left}",
+    "storage.left": "; {n} wait for the next night",
+    "storage.there": "There: {days} day(s), {size}, {free} free",
+    "storage.running": "🗄 Archive: copying since {since}",
+    "storage.never": "🗄 Archive: the first copy comes in the night window {window}",
+    "storage.problem": "⚠️ Archive: {what}",
+    "vacation.on": "🏖 Vacation is on: nothing is deleted, here or in the archive, and the "
+    "archive copies every hour. Turn it off when you are back.",
+    "vacation.off": "Vacation is off: the usual retention applies again.",
+    "vacation.state_on": "🏖 On vacation since {since}: nothing is deleted.",
+    "vacation.state_off": "Not on vacation. On vacation nothing is deleted, here or in the "
+    "archive, until you turn it off.",
+    "kb.vacation_on": "🏖 Turn vacation on",
+    "kb.vacation_off": "Turn vacation off",
+    "toast.vacation_on": "Vacation on",
+    "toast.vacation_off": "Vacation off",
     "live": "📹 Live video will be right in the Vidette app, no other software. Until then: "
     "the latest events and the digest with /status.",
     "quiet.off": "🔔 Quiet is off: alerts arrive as usual.",
@@ -295,6 +315,7 @@ EN: dict[str, str] = {
     "(/test 60: an hour, /test stop: end it)\n"
     "/tuning: what your 👍/👎 changed, and undo\n"
     "/label: label clips one by one (a short video, the model's guess, a few buttons)\n"
+    "/vacation: away, keep everything; /vacation off: back\n"
     "Under an alert: 👍 right, 👎 false alarm (I'll ask why), Who is it?, Not sure, "
     "📹 Other cameras. Tap an answer to take it back.\n"
     "You can just ask: “where else was this person?” or “send the other cameras” in reply "
@@ -746,6 +767,7 @@ RU: dict[str, str] = {
     "cmd.help": "что умеет бот",
     "cmd.tuning": "что изменили ваши 👍/👎, и отмена",
     "cmd.label": "разметка клипов по одному",
+    "cmd.vacation": "отпуск: хранить всё; выключить: /vacation off",
     "cal.what": "{scenario} ({camera})",
     "cal.why_one": "{times} 👎 «{reason}»",
     "cal.why_mixed": "{times} 👎 ({reasons})",
@@ -774,6 +796,25 @@ RU: dict[str, str] = {
     "status.no_alert": "не было",
     "status.quiet": "🔕 Тишина до {time}",
     "status.test_mode": "🧪 Тестовый режим до {time}",
+    # хранение: архив и отпуск (vidette.archive, ADR-0035)
+    "storage.vacation": "🏖 Отпуск с {since}: ничего не удаляется, архив копирует каждый час. "
+    "Выключить: /vacation off",
+    "storage.archive": "🗄 Архив: последняя копия {when}, {clips}, {size}{left}",
+    "storage.left": "; ещё {n} ждут следующей ночи",
+    "storage.there": "Там: {days} дн., {size}, свободно {free}",
+    "storage.running": "🗄 Архив: копирует с {since}",
+    "storage.never": "🗄 Архив: первая копия будет ночью, {window}",
+    "storage.problem": "⚠️ Архив: {what}",
+    "vacation.on": "🏖 Отпуск включён: ничего не удаляется ни здесь, ни в архиве, архив "
+    "копирует каждый час. Выключите, когда вернётесь.",
+    "vacation.off": "Отпуск выключен: снова обычные сроки хранения.",
+    "vacation.state_on": "🏖 Отпуск с {since}: ничего не удаляется.",
+    "vacation.state_off": "Отпуск выключен. В отпуске ничего не удаляется ни здесь, ни в "
+    "архиве, пока вы его не выключите.",
+    "kb.vacation_on": "🏖 Включить отпуск",
+    "kb.vacation_off": "Выключить отпуск",
+    "toast.vacation_on": "Отпуск включён",
+    "toast.vacation_off": "Отпуск выключен",
     "live": "📹 Живое видео будет прямо в приложении Vidette, без отдельных программ. Пока его "
     "нет: последние события и сводка по команде /status.",
     "quiet.off": "🔔 Тишина выключена: тревоги приходят как обычно.",
@@ -788,6 +829,7 @@ RU: dict[str, str] = {
     "/tuning: что изменили ваши 👍/👎, и отмена\n"
     "/label (или /разметка): разметка клипов по одному: короткое видео, догадка модели, "
     "кнопки\n"
+    "/vacation (или /отпуск): отпуск, хранить всё; /vacation off: вернулись\n"
     "Под тревогой: 👍 верно, 👎 ложная (спрошу почему), Кто это?, Не знаю, 📹 Другие камеры. "
     "Ответ можно отменить, нажав на него.\n"
     "Можно просто спросить: «где ещё был этот человек?» или «пришли другие камеры» в ответ "

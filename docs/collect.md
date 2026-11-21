@@ -178,6 +178,7 @@ sidecar carries its [stream health](#stream-health) either way.
                                   if the collector was killed)
   .early/20261114-210304.mp4      with --early: its first seconds, while it records
   ring/20261114T210304+0200.mkv   continuous mode only: the lookback ring, 60 s a file
+                                  (with --ring-dir: <ring dir>/<camera>/ring/ instead)
   .vidette/collect-state.json     watched hours, clip count
 ```
 
@@ -418,13 +419,50 @@ ffmpeg -i clips/<id>.mp4 -noautorotate -frames:v 1 -vf transpose=cclock ccw.jpg
 Priority, highest first: the floor, the clips, the ring. Two collectors on one Mac share
 the floor; the ring yields first.
 
+### The ring in RAM: `--ring-dir`
+
+Everything a continuous camera sends passes through its ring once and is deleted within
+the hour: on a test deployment with two 4K cameras and a 1080p one, the rings and the
+clips cut out of them wrote about 9.5 GB an hour to the SSD, about 80 TB a year of wear
+for a buffer nobody watches. With `--ring-dir DIR` the ring lives in `DIR/<camera>/ring/`
+and clips are cut next to it (`DIR/<camera>/.partial/`), so the dataset's disk sees only
+the finished clip, its key frames and its sidecar
+([ADR-0035](architecture/adr/0035-rings-in-ram-an-encrypted-archive-and-vacation.md)).
+`DIR` is meant to be a RAM disk:
+
+```bash
+# macOS: a 1400 MB RAM disk at /Volumes/VidetteRAM, created again at every login
+install -m 755 deploy/macos/vidette-ramdisk.sh ~/.config/vidette/vidette-ramdisk.sh
+sed -e "s|__HOME__|$HOME|" deploy/macos/dev.vidette.ramdisk.plist \
+    > ~/Library/LaunchAgents/dev.vidette.ramdisk.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.vidette.ramdisk.plist
+# Linux: a tmpfs, e.g. in /etc/fstab
+#   tmpfs /mnt/vidette-ring tmpfs size=1400m,mode=0700,uid=vidette 0 0
+
+uv run vidette collect ~/vidette-data/street --camera street --continuous \
+  --ring-dir /Volumes/VidetteRAM --ring-size 300MB …
+```
+
+| | |
+|---|---|
+| Size of each ring | `--ring-size` is the cap there (`--ring-min-age` does not apply: the cameras share the disk, and one ring must not grow into another's room). At 4 GB an hour (a 4K camera), 300 MB is about 5 minutes: enough for the pre-roll, the early window and a clip up to `--max` |
+| The disk's floor | `--ring-min-free` (64 MB): the ring shrinks before it would take the last of the disk, and a clip that would not fit there is cut in the dataset's `.partial/` as before |
+| Size of the RAM disk | every camera's `--ring-size`, plus a clip being cut per camera (at most `--max` of video, about 130 MB for 2 minutes of 4K), plus a tenth. 1400 MB for rings of 300, 250 and 100 MB. A RAM disk gives its memory back only when it is ejected, so count all of it as used |
+| Missing at start | the collector waits `--ring-wait` (30 s) for it (the RAM disk is created at login, alongside the collectors), then keeps the ring in the dataset with a `WARNING`, looks for the directory every minute and moves the ring there when it appears (one reconnect, a few seconds) |
+| Same disk as the dataset | used, with a warning: on Linux an unmounted tmpfs leaves an empty directory on the root disk |
+| A restart | everything in the ring is gone, which costs nothing: it is a lookback. A clip that was being cut when the collector was killed (not the machine) is adopted from `.partial/` there on the next start |
+
+What a short ring gives up: [incident mode](#incident-mode) keeps a continuous camera's
+uncut stretches back to the alert's moment only while the ring still holds them, so with a
+5-minute ring an alert that comes later than that keeps less of the minutes before it.
+
 ### Budgets
 
 | | Measured on a 1920×1080 H.264 camera at 15 fps, Apple-silicon machine |
 |---|---|
 | Compute | the gate's decode: about 5 % of one core with VideoToolbox, about 20 % in software; cutting a clip is a stream copy plus 4 to 8 JPEGs |
 | Storage | the stream is about 2.6 Mbit/s, 1.2 GB an hour: a 1 GB ring holds about 50 minutes, 3 GB about 2.5 hours. A 15 s clip is about 5 MB with its frames |
-| Disk writes | everything the camera streams passes through the ring once: up to about 28 GB a day for a camera that never sleeps |
+| Disk writes | everything the camera streams passes through the ring once: up to about 28 GB a day for a camera that never sleeps; nothing on the SSD with [`--ring-dir`](#the-ring-in-ram---ring-dir) on a RAM disk, where only kept clips are written |
 | Latency | a clip lands up to one segment (60 s) plus the post-roll after the motion ends; this is a dataset tool, not an alarm |
 
 ### Measured on a real camera

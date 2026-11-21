@@ -428,6 +428,10 @@ says otherwise.
     still records;
   - **`--prune-oldest`**: makes room under the folder's cap by deleting the oldest clips
     nothing needs, instead of stopping the camera.
+  - **`--ring-dir`**: the ring on a RAM disk, so the SSD sees only the clips kept.
+- **`vidette archive`** copies the clips at night, encrypted on this machine, to another
+  machine or disk you own, and keeps them for days there; `/vacation` in the bot keeps
+  everything until you are back ([docs/archive.md](docs/archive.md)).
 
   Hard caps on the folder and on free disk; the camera's URL is read from a file or the
   environment, never from the command line, and never printed.

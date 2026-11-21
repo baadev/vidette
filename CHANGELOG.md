@@ -38,6 +38,26 @@ released; no images published from it; the last release is v0.1.3.
   people recognised. `vidette people identities tidy` removes, after a backup, the
   identities the new rules would not have started that nobody decided anything about.
 
+- **Rings in RAM, an encrypted archive, vacation mode**
+  ([ADR-0035](docs/architecture/adr/0035-rings-in-ram-an-encrypted-archive-and-vacation.md)).
+  `vidette collect --ring-dir DIR` keeps a continuous camera's ring in `DIR/<camera>/`
+  and cuts clips next to it, so the dataset's disk sees only kept clips; meant for a RAM
+  disk (`deploy/macos/vidette-ramdisk.sh` with its launchd job `dev.vidette.ramdisk`, or
+  a tmpfs). There `--ring-size` is the cap and `--ring-min-free` (64 MB) the floor; a
+  missing ring dir is waited for (`--ring-wait`, 30 s), replaced by a ring in the dataset
+  with a warning, and taken back when it appears. `managed_cameras.ring_dir` does the same
+  for cameras added in the web app ([docs](docs/collect.md#the-ring-in-ram---ring-dir)).
+  `vidette archive` and the server's `archive:` section copy each clip with its sidecar,
+  key frames and face crops to an SSH host or a folder at night, encrypted here with
+  [age](https://age-encryption.org) (on by default; the private key never leaves), at
+  `bandwidth`, oldest first; a copy counts once its SHA-256 matches there. The target
+  keeps `keep_days` (7) and `max_size`; `keep_local` (opt-in, default `forever`) deletes
+  local clips with a verified copy that nothing else keeps; the collectors' pruner deletes
+  copied clips first. `restore`, `list`, `check`, `keygen`, and `put` for imports that are
+  read back and compared file by file before `--delete`. Vacation mode
+  (`vidette archive vacation on`, the bot's `/vacation`) deletes nothing on either side
+  and copies every hour; `/status` shows it and the archive's last run
+  ([docs/archive.md](docs/archive.md)).
 - **Useful or not, and what it teaches** ([docs/telegram.md](docs/telegram.md#the-buttons),
   [ADR-0033](docs/architecture/adr/0033-useful-or-not-and-what-it-teaches.md)): the buttons
   under an alert are 👍 useful / 👎 not useful; 👎 asks one quick follow-up (the

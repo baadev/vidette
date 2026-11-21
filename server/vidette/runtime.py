@@ -39,6 +39,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from vidette.archive.worker import ArchiveWorker
 from vidette.auth.service import AuthService
 from vidette.calibration.service import Calibrator
 from vidette.cameraai.watcher import CameraAiWatcher
@@ -249,6 +250,10 @@ class AppRuntime:
         self.deep: DeepWorker | None = None
         if config.understanding.deep.enabled:
             self.deep = self._make_deep()
+        # the encrypted off-site copy of the clips, at night (ADR-0035)
+        self.archive: ArchiveWorker | None = None
+        if config.archive.enabled:
+            self.archive = ArchiveWorker(config, emit=self.emit)
         self._merge_task: asyncio.Task[None] | None = None
         self._workers_started = False
 
@@ -580,6 +585,8 @@ class AppRuntime:
         await self.cameras.start()  # one recorder per camera added from the web app
         if self.deep is not None:
             self.deep.start()  # deep analysis: the night window, one request at a time
+        if self.archive is not None:
+            self.archive.start()  # the off-site copy: the night window, at a capped rate
         if self.identities is not None and self.config.people.identities.merge.auto:
             self._merge_task = asyncio.create_task(self._identity_merges(), name="merge")
         self._workers_started = True
@@ -594,6 +601,8 @@ class AppRuntime:
         stops.append(("camera recorders", self.cameras.stop))
         if self.deep is not None:
             stops.append(("deep analysis", self.deep.stop))
+        if self.archive is not None:
+            stops.append(("archive", self.archive.stop))
         if self.camera_ai is not None:
             stops.append(("camera AI", self.camera_ai.stop))
         if self.clip_folders is not None:

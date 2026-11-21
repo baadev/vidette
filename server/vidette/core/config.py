@@ -1592,6 +1592,10 @@ class ManagedCamerasConfig(StrictModel):
     max_size: str = "15GB"  # per camera; the oldest clips nothing needs make room
     min_free: str = "10GB"  # recording stops below this much free disk
     ring_size: str = "1GB"  # per camera: the last minutes kept to cut clips out of
+    # The rings on a disk of their own, `<ring_dir>/<camera>/`: a RAM disk, so the stream
+    # that passes through them never touches the SSD (ADR-0035). None: in each camera's
+    # folder. Size the RAM disk for every camera's ring_size plus a few clips being cut.
+    ring_dir: Path | None = None
     early: str = "8s"  # judge the first seconds of a clip while it is still recorded
     discovery: DiscoveryConfig = Field(default_factory=DiscoveryConfig)
 
@@ -1608,6 +1612,70 @@ class ManagedCamerasConfig(StrictModel):
         return self
 
 
+class ArchiveConfig(StrictModel):
+    """Off-site copies of the collected clips (ADR-0035, docs/archive.md): each clip,
+    encrypted on this machine with `age`, goes to an SSH host or a folder (a NAS, a USB
+    disk), at night and at a capped rate; the copies are kept `keep_days`. Only the
+    ciphertext leaves: the private key never does. On vacation (`vidette archive
+    vacation on`, the bot's /vacation) nothing is deleted, here or there, and the copy runs
+    every `vacation_every`."""
+
+    enabled: bool = False
+    # "user@host:path" (path relative to the remote home), "ssh://user@host:port/path", or
+    # a local folder. Only standard tools are used there: sh, mkdir, cat, mv, rm, find, du,
+    # df and sha256sum (or shasum).
+    target: str | None = None
+    ssh_options: list[str] = Field(default_factory=list)  # e.g. ["-i", "~/.ssh/archive"]
+    encrypt: bool = True  # age (https://age-encryption.org); false only for a trusted disk
+    recipient: str | None = None  # the age public key, "age1…"
+    recipient_file: Path | None = None  # …or a file with it (age-keygen -y key > file)
+    identity_file: Path | None = None  # the private key, for `vidette archive restore`
+    age: str = "age"  # the age binary (name or path)
+    keep_days: int = Field(default=7, ge=1, le=3650)  # by the clip's day
+    max_size: str | None = None  # a cap on the archive: the oldest days go first
+    min_free: str = "20GB"  # nothing is sent while the target has less free than this
+    # Local clips older than this go once their copy is verified and nothing else keeps
+    # them (labels, alerts, marks, faces: the same rules as --prune-oldest). "forever":
+    # the collectors' caps alone decide, as without an archive.
+    keep_local: str = "forever"
+    window: str = "01:00-07:00"  # local time; may wrap midnight
+    bandwidth: str = "3MB"  # bytes per second the copy may use
+    vacation_every: str = "1h"
+    vacation_bandwidth: str = "1MB"  # on vacation, outside the window
+    settle: str = "30m"  # clips younger than this wait for the next run
+    # The folders to copy; default: every clip folder (`clip_folders`) and every camera
+    # added from the web app.
+    datasets: list[Path] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check(self) -> ArchiveConfig:
+        from vidette.units import parse_size
+
+        if self.enabled and not self.target:
+            raise ValueError("archive.enabled needs archive.target (user@host:path or a folder)")
+        if self.enabled and self.encrypt and not (self.recipient or self.recipient_file):
+            raise ValueError(
+                "archive.encrypt needs archive.recipient (an age public key, age1…) or "
+                "archive.recipient_file; create a key pair with `vidette archive keygen`"
+            )
+        if self.recipient is not None and not re.fullmatch(r"age1[0-9a-z]{58}", self.recipient):
+            raise ValueError("archive.recipient must be an age public key (age1… 62 characters)")
+        for key in ("min_free", "bandwidth", "vacation_bandwidth", "max_size"):
+            value = getattr(self, key)
+            if value is None:
+                continue
+            try:
+                parse_size(value)
+            except ValueError as exc:
+                raise ValueError(f"archive.{key}: {exc}") from None
+        if self.keep_local != "forever":
+            _duration(self.keep_local, "archive.keep_local")
+        for key in ("vacation_every", "settle"):
+            _duration(getattr(self, key), f"archive.{key}")
+        window_minutes(self.window, "archive.window")
+        return self
+
+
 class VidetteConfig(StrictModel):
     server: ServerConfig = ServerConfig()
     storage: StorageConfig = StorageConfig()
@@ -1621,6 +1689,7 @@ class VidetteConfig(StrictModel):
     notifications: NotificationsConfig = NotificationsConfig()
     cross_camera: CrossCameraConfig = Field(default_factory=CrossCameraConfig)
     incident: IncidentConfig = Field(default_factory=IncidentConfig)
+    archive: ArchiveConfig = Field(default_factory=ArchiveConfig)
     assistant: AssistantConfig = Field(default_factory=AssistantConfig)
     integrations: IntegrationsConfig = IntegrationsConfig()
     telemetry: TelemetryConfig = TelemetryConfig()

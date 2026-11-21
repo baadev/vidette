@@ -22,6 +22,13 @@ its key frames and sidecar exactly like a battery-camera clip, so `vidette label
 clip-folder source read it unchanged. With `--early`, a motion event that has run
 `early_s` also gets its first seconds (with the pre-roll) in .early/ under the id its clip
 will have.
+
+The ring may live on a disk of its own (`--ring-dir`, ADR-0035): a RAM disk, so the
+stream that passes through the ring all day costs the SSD nothing, and the clips are cut
+next to it so only the finished MP4 is written to the dataset. That ring is held to
+`--ring-size` and to its disk's free space (several cameras share one RAM disk), and a
+ring dir that is missing (the RAM disk is not mounted yet after a restart) is waited for,
+then replaced by a ring in the dataset, with a warning, until it appears.
 """
 
 from __future__ import annotations
@@ -29,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import sys
 import time
 from collections import deque
@@ -41,6 +49,8 @@ from typing import Literal
 from vidette.collect.clips import (
     CLIPS_DIR,
     FRAMES_DIR,
+    PART_SUFFIX,
+    PARTIAL_DIR,
     MotionInfo,
     adopt_leftovers,
     finalize,
@@ -57,7 +67,15 @@ from vidette.collect.collector import (
 )
 from vidette.collect.disk import FRAMES_RESERVE_BYTES, GB, MB, free_bytes, measure
 from vidette.collect.motion import FrameScorer, MotionDetector, MotionEvent, MotionSettings
-from vidette.collect.ring import RING_DIR, Ring, Segment, cut, output_pattern, plan_cut
+from vidette.collect.ring import (
+    RING_DIR,
+    Ring,
+    Segment,
+    cut,
+    name_time,
+    output_pattern,
+    plan_cut,
+)
 from vidette.collect.session import (
     CLUSTER_MS,
     PROBE_US,
@@ -104,6 +122,13 @@ class ContinuousSettings:
     # again, for an incident nobody saw as one at the time (ADR-0022).
     ring_min_age_s: float = 1800.0
     incident_chunk_s: float = 30.0  # a continuous stream in incident mode: clips this long
+    # The ring, and the clips being cut from it, in `<ring_dir>/<camera>/` instead of the
+    # dataset: a RAM disk (ADR-0035). There the ring is held to `ring_max_bytes` (no
+    # `ring_min_age_s`: the disk is shared) and to `ring_min_free_bytes` free on that disk.
+    ring_dir: Path | None = None
+    ring_wait_s: float = 30.0  # at start, wait this long for a missing ring_dir
+    ring_min_free_bytes: int = 64 * MB
+    ring_check_s: float = 60.0  # on the fallback ring, look for ring_dir this often
 
 
 def continuous_command(
@@ -274,7 +299,13 @@ class ContinuousCollector(Collector):
         super().__init__(target, settings, clock=clock)
         self.cont = continuous
         self.detect = detect  # a second stream of the camera for the motion gate
-        self.ring = Ring(settings.dataset / RING_DIR)
+        self._ring_path = settings.dataset / RING_DIR  # where the ring is now
+        self._scratch: Path | None = None  # clips are cut here first (the ring's own disk)
+        self._separate = False  # the ring is on a disk of its own (not the dataset's)
+        self._fallback_said = False  # the warning that the ring dir is missing was logged
+        self._ring_short_said = False
+        self._next_ring_check = 0.0
+        self.ring = Ring(self._ring_path)
         self._free = free
         self._pending: list[PendingClip] = []
         self._detector: MotionDetector | None = None
@@ -300,17 +331,19 @@ class ContinuousCollector(Collector):
 
     async def run(self, stop: asyncio.Event) -> CollectStats:
         settings = self.settings
-        for sub in (CLIPS_DIR, FRAMES_DIR, RING_DIR):
+        for sub in (CLIPS_DIR, FRAMES_DIR):
             (settings.dataset / sub).mkdir(parents=True, exist_ok=True)
         self._acquire_lock()
         try:
             self._load_state()
+            await self.place_ring(stop, wait=True)
             for meta in await adopt_leftovers(
                 settings.dataset,
                 camera=settings.camera,
                 min_seconds=settings.min_seconds,
                 rotation=settings.rotation,
                 trigger="motion",
+                scratch=self._scratch,
             ):
                 self.stats.clips += 1
                 logger.info(
@@ -321,7 +354,7 @@ class ContinuousCollector(Collector):
             segments = await self.ring.scan(writing=False)
             motion = self.cont.motion
             logger.info(
-                "collecting continuously from %s into %s · ring %s of %s, at most %s · "
+                "collecting continuously from %s into %s · ring %s of %s, at most %s%s · "
                 "clips %s to %s, pre-roll %s, post-roll %s · motion at %g fps, area %.2g%% "
                 "to %.2g%%, %d mask(s) · rotate %d° · %s",
                 self.target.redacted
@@ -330,6 +363,7 @@ class ContinuousCollector(Collector):
                 format_size(sum(s.size_bytes for s in segments)),
                 format_size(self.cont.ring_max_bytes),
                 format_duration(self.cont.ring_max_age_s),
+                self._ring_where(),
                 format_duration(settings.min_seconds),
                 format_duration(settings.max_seconds),
                 format_duration(self.cont.preroll_s),
@@ -425,7 +459,8 @@ class ContinuousCollector(Collector):
 
     async def _stream(self, stop: asyncio.Event) -> StreamResult:
         settings, cont = self.settings, self.cont
-        ring_dir = settings.dataset / RING_DIR
+        await self.place_ring(stop, wait=False)
+        ring_dir = self._ring_path
         ring_dir.mkdir(parents=True, exist_ok=True)
         command = continuous_command(
             binary("ffmpeg"),
@@ -538,6 +573,8 @@ class ContinuousCollector(Collector):
                     stop_reason = f"no video within {first_frame_deadline:.0f} s"
                 elif last_frame_mono is not None and now - last_frame_mono > cont.stall_s:
                     stop_reason = f"no video for {cont.stall_s:.0f} s"
+                elif self._ring_dir_back(now):
+                    stop_reason = "the ring's own disk is there again: moving the ring to it"
                 if stop_reason is not None:
                     break
                 self._maybe_early()
@@ -680,7 +717,7 @@ class ContinuousCollector(Collector):
             pieces = plan_cut(segments, start - self.cont.preroll_s, start + settings.early_s)
             if not pieces:
                 return
-            part = partial_path(settings.dataset, start).with_name(f"{int(start * 1000)}-early.mkv")
+            part = self._cut_path(start, 64 * MB).with_name(f"{int(start * 1000)}-early.mkv")
             entry_id = reserve_id(settings.dataset, pieces[0].wall_start)
             try:
                 await cut(pieces, part)
@@ -711,6 +748,11 @@ class ContinuousCollector(Collector):
         dataset = self.settings.dataset
         if self._free(dataset) >= limits.min_free_bytes:
             return None
+        if self._separate:  # the ring is on another disk: giving it up frees nothing here
+            return (
+                f"only {format_size(self._free(dataset))} free on the disk, the floor is "
+                f"{format_size(limits.min_free_bytes)} (--min-free)"
+            )
         segments = await self.ring.scan(writing=writing)
         freed = self.ring.trim(
             segments, max_bytes=0, max_age_s=self.cont.ring_max_age_s, now=self._clock(),
@@ -765,6 +807,9 @@ class ContinuousCollector(Collector):
     async def _trim(self, *, writing: bool) -> None:
         segments = await self.ring.scan(writing=writing)
         ring_bytes = sum(s.size_bytes for s in segments)
+        if self._separate:
+            self._trim_separate(segments, ring_bytes)
+            return
         free = self._free(self.settings.dataset)
         room = ring_bytes + free - self.settings.limits.min_free_bytes - CLIP_RESERVE_BYTES
         budget = max(0, min(self.cont.ring_max_bytes, room))
@@ -820,7 +865,7 @@ class ContinuousCollector(Collector):
             logger.info("clips can be kept again: %s", disk.describe())
             self._clips_blocked = None
 
-        part = partial_path(settings.dataset, pending.start)
+        part = self._cut_path(pending.start, need // 2)
         try:
             await cut(pieces, part)
         except MediaToolError as exc:
@@ -896,13 +941,13 @@ class ContinuousCollector(Collector):
         self._next_status = time.monotonic() + self.cont.status_every_s
         now, last = self.gate_totals(), self._reported
         self._reported = now
-        segments = [p for p in (self.settings.dataset / RING_DIR).glob("*.mkv") if p.is_file()]
+        segments = [p for p in self._ring_path.glob("*.mkv") if p.is_file()]
         ring_bytes = sum(p.stat().st_size for p in segments)
         frames = now.frames - last.frames
         logger.info(
             "status · last %s: %d motion event(s), %d clip(s) kept, %d dropped, %d woken "
             "stream(s) kept whole, %d incident stretch(es) · motion in "
-            "%.1f%% of analysed frames, light changes in %.1f%% · ring %s in %d segment(s) · "
+            "%.1f%% of analysed frames, light changes in %.1f%% · ring %s in %d segment(s)%s · "
             "%s free",
             format_duration(self.cont.status_every_s),
             now.events - last.events,
@@ -914,5 +959,184 @@ class ContinuousCollector(Collector):
             100 * (now.light - last.light) / max(1, frames),
             format_size(ring_bytes),
             len(segments),
+            self._ring_where(),
             format_size(self._free(self.settings.dataset)),
         )
+
+    # --- where the ring lives (--ring-dir, ADR-0035) --------------------------------------
+
+    def _ring_home(self) -> Path | None:
+        """`<ring_dir>/<camera>/` with its `ring/` and `.partial/`, or None when the ring
+        dir is missing (a RAM disk not mounted yet), cannot be written to or is full."""
+        ring_dir = self.cont.ring_dir
+        if ring_dir is None or not ring_dir.is_dir():
+            return None
+        home = ring_dir / self.settings.camera
+        try:
+            for sub in (RING_DIR, PARTIAL_DIR):
+                (home / sub).mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return None
+        return home
+
+    def _same_disk(self, path: Path) -> bool:
+        try:
+            return path.stat().st_dev == self.settings.dataset.stat().st_dev
+        except OSError:
+            return False
+
+    async def place_ring(self, stop: asyncio.Event, *, wait: bool) -> None:
+        """Put the ring in `--ring-dir` when it is there; otherwise in the dataset with a
+        warning (waiting up to `ring_wait_s` first when `wait`). Called before each
+        session: a ring dir that appeared is used from the next one on."""
+        cont = self.cont
+        if cont.ring_dir is None:
+            return
+        deadline = time.monotonic() + (cont.ring_wait_s if wait else 0.0)
+        home = self._ring_home()
+        if home is not None and self._ring_full(home):
+            home = None  # a full ring disk is as good as none: ffmpeg would fail at once
+        said = False
+        while home is None and wait and time.monotonic() < deadline and not stop.is_set():
+            if not said:
+                logger.warning(
+                    "the ring dir %s is not there (a RAM disk not mounted yet?); waiting up to "
+                    "%s for it",
+                    cont.ring_dir,
+                    format_duration(cont.ring_wait_s),
+                )
+                said = True
+            await self._wait(min(2.0, cont.ring_wait_s), stop, watched=False)
+            home = self._ring_home()
+        self._next_ring_check = time.monotonic() + cont.ring_check_s
+        if home is None:
+            fallback = self.settings.dataset / RING_DIR
+            if self._ring_path != fallback or not self._fallback_said:
+                logger.warning(
+                    "the ring dir %s is missing or full: the ring is kept in %s on the "
+                    "dataset's disk until it is back (checked every %s)",
+                    cont.ring_dir,
+                    fallback,
+                    format_duration(cont.ring_check_s),
+                )
+                self._fallback_said = True
+            for leftover in (fallback, self.settings.dataset / PARTIAL_DIR):
+                if leftover.is_symlink() and not leftover.exists():
+                    # a link to a RAM disk that is gone (a hand-made setup): useless now
+                    logger.warning("removing %s: it points to %s, which is gone", leftover,
+                                   os.readlink(leftover))
+                    leftover.unlink(missing_ok=True)
+            self._use_ring(fallback, scratch=None, separate=False)
+            return
+        ring = home / RING_DIR
+        separate = not self._same_disk(home)
+        if ring != self._ring_path or self._fallback_said:
+            if not separate:
+                logger.warning(
+                    "the ring dir %s is on the same disk as the dataset: if it should be a "
+                    "RAM disk, the RAM disk is not mounted",
+                    cont.ring_dir,
+                )
+            logger.info(
+                "the ring is in %s (%s free there)", ring, format_size(self._free(home))
+            )
+            self._forget_disk_ring(ring)
+            self._fallback_said = False
+        self._use_ring(ring, scratch=home / PARTIAL_DIR, separate=separate)
+
+    def _use_ring(self, ring: Path, *, scratch: Path | None, separate: bool) -> None:
+        if ring != self._ring_path:
+            self._ring_path = ring
+            self.ring = Ring(ring)
+            self._ring_short_said = False
+        self._scratch = scratch if separate else None
+        self._separate = separate
+
+    def _ring_full(self, home: Path) -> bool:
+        """Below the ring disk's floor with nothing of ours there to give up."""
+        if self._same_disk(home):
+            return False
+        mine = sum(p.stat().st_size for p in (home / RING_DIR).glob("*.mkv") if p.is_file())
+        return mine == 0 and self._free(home) < self.cont.ring_min_free_bytes
+
+    def _forget_disk_ring(self, ring: Path) -> None:
+        """The ring moved to its own disk: the segments of the fallback ring in the dataset
+        are not needed any more (every clip waiting for them was cut when the session
+        ended). Never through a symlink, never the ring itself."""
+        old = self.settings.dataset / RING_DIR
+        if old.is_symlink() or not old.is_dir():
+            return
+        try:
+            if os.path.realpath(old) == os.path.realpath(ring):
+                return
+            freed = 0
+            for path in old.iterdir():
+                if name_time(path.name) is not None and path.is_file():
+                    freed += path.stat().st_size
+                    path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("the old ring in %s was not cleared: %s", old, exc)
+            return
+        if freed:
+            logger.info("cleared the fallback ring in %s, %s freed", old, format_size(freed))
+
+    def _ring_dir_back(self, now_mono: float) -> bool:
+        """On the fallback ring: has the ring dir appeared? (Looked at every
+        `ring_check_s`; ending the session moves the ring there, a few seconds' gap.)"""
+        if self.cont.ring_dir is None or self._ring_path != self.settings.dataset / RING_DIR:
+            return False
+        if now_mono < self._next_ring_check:
+            return False
+        self._next_ring_check = now_mono + self.cont.ring_check_s
+        home = self._ring_home()
+        return home is not None and not self._same_disk(home) and not self._ring_full(home)
+
+    def _ring_where(self) -> str:
+        if self.cont.ring_dir is None:
+            return ""
+        if self._separate:
+            return f" in {self._ring_path} ({format_size(self._free(self._ring_path))} free)"
+        return f" in {self._ring_path}"
+
+    def _trim_separate(self, segments: list[Segment], ring_bytes: int) -> None:
+        """A ring on its own disk: at most --ring-size, and never into that disk's last
+        `ring_min_free_bytes` (the rings of other cameras and the clips being cut share
+        it). No minimum age: one camera's ring must not grow into another's room."""
+        free = self._free(self._ring_path)
+        room = ring_bytes + free - self.cont.ring_min_free_bytes
+        budget = max(0, min(self.cont.ring_max_bytes, room))
+        if budget < self.cont.ring_max_bytes and ring_bytes > budget:
+            if not self._ring_short_said:
+                logger.warning(
+                    "the ring's disk has %s free: the ring is held to %s (of %s) to keep %s "
+                    "free there",
+                    format_size(free),
+                    format_size(budget),
+                    format_size(self.cont.ring_max_bytes),
+                    format_size(self.cont.ring_min_free_bytes),
+                )
+                self._ring_short_said = True
+        elif budget >= self.cont.ring_max_bytes:
+            self._ring_short_said = False
+        self.ring.trim(
+            segments,
+            max_bytes=budget,
+            max_age_s=self.cont.ring_max_age_s,
+            now=self._clock(),
+            keep_from=self._keep_from(),
+            min_keep=MIN_RING_SEGMENTS,
+        )
+
+    def _cut_path(self, start: float, need_bytes: int) -> Path:
+        """Where a clip is cut before it is remuxed into the dataset: next to a ring on its
+        own disk when it fits there (the SSD then sees only the MP4), else the dataset's
+        `.partial/`."""
+        scratch = self._scratch
+        if scratch is not None and self._separate:
+            try:
+                room = self._free(scratch) - self.cont.ring_min_free_bytes
+            except OSError:
+                room = 0
+            if room > need_bytes:
+                return scratch / f"{int(start * 1000)}{PART_SUFFIX}"
+        return partial_path(self.settings.dataset, start)

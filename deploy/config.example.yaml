@@ -48,6 +48,7 @@ frigate:
 #   max_size: 15GB             # per camera; the oldest clips nothing needs make room
 #   min_free: 10GB             # recording stops below this much free disk
 #   ring_size: 1GB             # per camera: the last minutes, to cut clips with pre-roll
+#   ring_dir: /mnt/vidette-ring  # the rings on a RAM disk (tmpfs): the SSD sees only clips
 #   early: 8s                  # judge the first seconds while the clip is still recorded
 #   discovery:
 #     enabled: true            # the "Find cameras on my network" button
@@ -195,6 +196,20 @@ cross_camera:
 #   look: false              # opt-in: clothing colours for "probably the same person"
 #   look_min_person: 0.65    # ...only between two sure people, and only when the judge's
 #   look_confirm_timeout: 90s  # model, shown both, answers "yes" within this long
+
+# Encrypted copies of the clips elsewhere, at night (docs/archive.md). Only ciphertext
+# leaves: the private key stays here. `vidette archive keygen` makes the key pair.
+archive:
+  enabled: false
+  # target: backup@nas:vidette-archive   # or a folder: /mnt/usb/vidette-archive
+  # recipient: age1…                             # the public key
+  # identity_file: ~/.config/vidette/archive.key # the private key, for restore
+  keep_days: 7
+  # max_size: 200GB
+  min_free: 20GB
+  keep_local: forever       # e.g. 1d: copied clips older than a day go here
+  window: 01:00-07:00
+  bandwidth: 3MB            # per second
 
 # Questions in plain words to the Telegram bot, and the same tools over MCP
 # (docs/assistant.md). local: the judge's own server; cloud never gets names or faces.
