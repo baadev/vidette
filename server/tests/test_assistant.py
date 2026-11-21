@@ -17,10 +17,11 @@ from test_linked import T0, an_event, clip_at, config
 
 import vidette.auth.deps as auth_deps
 from vidette.api.routers.mcp import router as mcp_router
-from vidette.assistant.agent import Assistant, can_do
+from vidette.assistant.agent import Assistant, can_do, fit_tool_results
 from vidette.assistant.tools import ToolError, Tools, parse_when
 from vidette.auth.service import ANONYMOUS_ADMIN, Principal
 from vidette.db import Database
+from vidette.telegram.i18n import t
 from vidette.vlm.budget import MemoryLedger
 
 NOW = T0.timestamp() + 3600
@@ -137,6 +138,72 @@ async def test_a_server_without_tools_gets_a_json_action_prompt(tmp_path: Path) 
     assert reply.text == "Два события, оба прохожие."
     assert "tools" not in seen[1] and '"tool"' in seen[1]["messages"][0]["content"]
     assert seen[2]["messages"][-1]["content"].startswith("Result of find_events:")
+    await db.close()
+
+
+# llama-server's refusal of a prompt over the slot, as it came on 21.11
+CONTEXT_REFUSAL = json.dumps({"error": {
+    "code": 400, "type": "exceed_context_size_error",
+    "message": "request (2080 tokens) exceeds the available context size (2048 tokens), "
+               "try increasing it",
+    "n_prompt_tokens": 2080, "n_ctx": 2048,
+}})  # fmt: skip
+
+
+def test_tool_results_are_cut_to_leave_room_for_the_answer() -> None:
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": "s" * 1000},
+        {"role": "user", "content": "что было?"},
+        {"role": "tool", "tool_call_id": "a", "content": "x" * 700},
+        {"role": "user", "content": "Result of find_events: " + "y" * 677},
+        {"role": "tool", "tool_call_id": "b", "content": "short"},
+    ]
+    before = [len(m["content"]) for m in messages]
+    assert fit_tool_results(messages, 2080, 2048)
+    after = [len(m["content"]) for m in messages]
+    assert after[:2] == before[:2] and after[4] == before[4], "only the long results are cut"
+    assert after[2] < 700 and after[3] < 700 and after[2] == after[3]
+    assert messages[2]["content"].endswith("…")
+    # ~2600 chars for 2080 tokens: 282 tokens over 1798 (2048 less the answer) ≈ 420 chars
+    assert 400 < (before[2] + before[3]) - (after[2] + after[3]) < 520
+    sizes_unknown = [{"role": "tool", "content": "z" * 650}]
+    assert fit_tool_results(sizes_unknown, None, None)
+    assert len(sizes_unknown[0]["content"]) == 650 - 251 + 1, "half of what can go, and …"
+    nothing_to_cut = [{"role": "tool", "content": "z" * 150}, {"role": "user", "content": "?"}]
+    assert not fit_tool_results(nothing_to_cut, 2080, 2048)
+
+
+async def test_found_events_over_the_slot_are_cut_and_asked_again(tmp_path: Path) -> None:
+    db, cfg, _event = await setup(tmp_path)
+    seen: list[dict[str, Any]] = []
+    since = json.dumps({"since": "-3h"})
+    call = {"id": "c1", "type": "function",
+            "function": {"name": "find_events", "arguments": since}}  # fmt: skip
+    http = fake_model(
+        [{"role": "assistant", "content": "", "tool_calls": [call]},
+         {"status": 400, "text": CONTEXT_REFUSAL},
+         {"role": "assistant", "content": "Два события, оба прохожие."}],
+        seen,
+    )  # fmt: skip
+    assistant = Assistant(cfg, Tools(cfg, db, clock=lambda: NOW), ledger=MemoryLedger(),
+                          http=http, clock=lambda: NOW)  # fmt: skip
+    reply = await assistant.answer("Что было за последние три часа?")
+    assert reply.text == "Два события, оба прохожие." and reply.model_calls == 3
+    refused, retried = seen[1]["messages"][-1]["content"], seen[2]["messages"][-1]["content"]
+    assert len(retried) < len(refused) and retried.endswith("…")
+    assert seen[2]["tools"], "still the native tools, not the JSON prompt"
+    await db.close()
+
+
+async def test_a_question_alone_over_the_slot_is_told_plainly(tmp_path: Path) -> None:
+    db, cfg, _event = await setup(tmp_path)
+    seen: list[dict[str, Any]] = []
+    http = fake_model([{"status": 400, "text": CONTEXT_REFUSAL}], seen)
+    assistant = Assistant(cfg, Tools(cfg, db, clock=lambda: NOW), ledger=MemoryLedger(),
+                          http=http, clock=lambda: NOW)  # fmt: skip
+    reply = await assistant.answer("Что было за последние три часа?")
+    assert len(seen) == 1, "nothing to cut: no second try"
+    assert t("assistant.err.context") in reply.text
     await db.close()
 
 

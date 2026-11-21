@@ -33,7 +33,7 @@ from vidette.core.config import VidetteConfig, VlmBackend
 from vidette.telegram.i18n import model_language, t
 from vidette.telegram.text import plural
 from vidette.vlm.budget import UsageLedger
-from vidette.vlm.client import parse_json_answer
+from vidette.vlm.client import context_refusal, parse_json_answer
 from vidette.vlm.endpoint import VlmEndpoint, VlmUnavailableError, endpoint_for
 from vidette.vlm.gate import SlotGate
 
@@ -87,6 +87,12 @@ _OTHER_CAMERA = re.compile(
 )
 _ASKS = re.compile(r"\?|почему|что\s+|где\s+|когда|как\s+|не\s+вижу|why|what|where|when|how")
 TOOL_RESULT_CHARS = 700  # a shared server's slot holds about 2000 tokens in all
+ANSWER_TOKENS = 250  # answers are short; the slot is small
+# A question plus what the tools found can still top the slot (21.11: 2080 tokens on a
+# 2048-token slot, and the owner got "did not fit the model"). Then the tool results are
+# cut to fit, leaving room for the answer, and the model is asked again, at most twice.
+CONTEXT_RETRIES = 2
+MIN_TOOL_CHARS = 150  # what is left of a tool result however small the slot
 # What a model sometimes writes instead of an answer: its tool call or a tool's result
 # copied as text (17.11: «[tool_result]\n{"id": …}\n[/tool_result]» reached the chat).
 # 18.11: a bare «[tool: send_clips]» (a call written as a one-line marker) did too.
@@ -358,7 +364,7 @@ class Assistant:
         nudged = False
         for step in range(self.config.assistant.max_steps + 1):
             final = step == self.config.assistant.max_steps
-            message, used = await self._ask(endpoint, messages, final=final)
+            message, used = await self._ask_fitting(endpoint, messages, final=final)
             calls += used
             requested = self._tool_requests(message)
             raw = self._text(message)
@@ -408,6 +414,35 @@ class Assistant:
             lines += [str(link["line"]) for link in links if isinstance(link, dict)]
         return "\n".join(lines) or t("assistant.no_answer") + can_do()
 
+    async def _ask_fitting(
+        self, endpoint: VlmEndpoint, messages: list[dict[str, Any]], *, final: bool
+    ) -> tuple[dict[str, Any], int]:
+        """`_ask`; after a refusal for the slot's size, the tool results cut to fit and the
+        model asked again (at most CONTEXT_RETRIES times). The cut stays in `messages`, so
+        later rounds start small. Nothing to cut (no tool result yet): the refusal stands."""
+        used = 0
+        for attempt in range(CONTEXT_RETRIES + 1):
+            try:
+                message, calls = await self._ask(endpoint, messages, final=final)
+            except _ContextError as exc:
+                used += 1
+                specs = (
+                    len(json.dumps(self.tools.specs(), ensure_ascii=False))
+                    if self._native_tools and not final
+                    else 0
+                )
+                if attempt == CONTEXT_RETRIES or not fit_tool_results(
+                    messages, exc.prompt_tokens, exc.context_tokens, extra_chars=specs
+                ):
+                    raise
+                logger.info(
+                    "assistant: %s tokens over a %s-token slot; tool results cut, asking again",
+                    exc.prompt_tokens, exc.context_tokens,
+                )  # fmt: skip
+                continue
+            return message, used + calls
+        raise AssertionError("unreachable: the last attempt returns or raises")
+
     async def _ask(
         self, endpoint: VlmEndpoint, messages: list[dict[str, Any]], *, final: bool
     ) -> tuple[dict[str, Any], int]:
@@ -418,7 +453,7 @@ class Assistant:
         body: dict[str, Any] = {
             "model": endpoint.model,
             "messages": messages if self._native_tools else self._as_prompt(messages, final),
-            endpoint.token_param: 250,  # answers are short; the slot is small
+            endpoint.token_param: ANSWER_TOKENS,
             "temperature": 0.2,
         }
         if self._native_tools and not final:
@@ -451,7 +486,10 @@ class Assistant:
             logger.info("assistant: %s answered HTTP %d: %s", endpoint.host, response.status_code,
                         detail)  # fmt: skip
             if "context" in detail.lower():
-                raise _ModelError(t("assistant.err.context"))
+                prompt, context = context_refusal(response)
+                raise _ContextError(
+                    t("assistant.err.context"), prompt_tokens=prompt, context_tokens=context
+                )
             raise _ModelError(f"HTTP {response.status_code}")
         try:
             message = response.json()["choices"][0]["message"]
@@ -535,5 +573,58 @@ class Assistant:
         return [first, *messages[1:]]
 
 
+def _is_tool_result(message: dict[str, Any]) -> bool:
+    """A tool's result in either dialect: a `tool` turn, or the JSON prompt's user turn."""
+    content = message.get("content")
+    if not isinstance(content, str):
+        return False
+    return message.get("role") == "tool" or (
+        message.get("role") == "user" and content.startswith("Result of ")
+    )
+
+
+def fit_tool_results(
+    messages: list[dict[str, Any]],
+    prompt_tokens: int | None,
+    context_tokens: int | None,
+    *,
+    extra_chars: int = 0,
+) -> bool:
+    """Cut the tool results in `messages` (in place) so the prompt fits a slot of
+    `context_tokens` with ANSWER_TOKENS left for the answer. Characters per token come
+    from the refused prompt itself (`extra_chars`: what else was sent, the tool specs),
+    with a 20 % margin; each result gives up the same share of what it has above
+    MIN_TOOL_CHARS. Sizes unknown (a server that does not say them): half of what can go.
+    False when nothing is left to cut."""
+    turns = [m for m in messages if _is_tool_result(m)]
+    room = sum(max(0, len(m["content"]) - MIN_TOOL_CHARS) for m in turns)
+    if room == 0:
+        return False
+    if prompt_tokens and context_tokens:
+        chars = extra_chars + sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
+        over = prompt_tokens - (context_tokens - ANSWER_TOKENS)
+        cut = int(max(over, 1) * chars / prompt_tokens * 1.2) + 1
+    else:
+        cut = room // 2 + 1
+    share = min(1.0, cut / room)
+    for message in turns:
+        content = message["content"]
+        spare = len(content) - MIN_TOOL_CHARS
+        if spare > 0:
+            message["content"] = content[: len(content) - int(spare * share)] + "…"
+    return True
+
+
 class _ModelError(Exception):
     pass
+
+
+class _ContextError(_ModelError):
+    """The server refused the prompt as larger than its slot (sizes when it said them)."""
+
+    def __init__(
+        self, message: str, *, prompt_tokens: int | None, context_tokens: int | None
+    ) -> None:
+        super().__init__(message)
+        self.prompt_tokens = prompt_tokens
+        self.context_tokens = context_tokens

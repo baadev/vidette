@@ -670,6 +670,13 @@ released; no images published from it; the last release is v0.1.3.
   after 35 s each. The judge now measures (the server counts every prompt) and sends the
   largest frames that leave 220 tokens free, the optional text left out before a rule
   ever is; a refusal or a cut-off answer is asked once more at the size that fits.
+- **A question in the bot failed when what was found did not fit the local model**
+  ([ADR-0017](docs/architecture/adr/0017-subject-frames-other-cameras-and-questions.md)): a question plus
+  the tools' results came to 2080 tokens on the 2048-token slot, and the answer was «the
+  question and what was found did not fit the model». After such a refusal the assistant
+  now cuts the tool results so the prompt leaves 250 tokens for the answer (characters
+  per token taken from the refused prompt, with a 20 % margin) and asks again, at most
+  twice; a question refused before any tool ran is still told plainly.
 - A long clip's person track had the wrong times past 150 frames (a clip over 150 s):
   `person_track` now spaces them as the frames were taken.
 - A test of the preferences memory failed at night (it used the wall clock).

@@ -386,15 +386,16 @@ class VlmClient:
             )
         if status == 429:
             raise VlmError("rate_limited", f"{endpoint.host} is rate limiting (HTTP 429)")
-        prompt, context = _context_refusal(response)
+        prompt, context = context_refusal(response)
         raise VlmError(
             "server", f"{endpoint.host} answered HTTP {status}: {detail}",
             prompt_tokens=prompt, context_tokens=context,
         )  # fmt: skip
 
 
-def _context_refusal(response: httpx.Response) -> tuple[int | None, int | None]:
-    """llama.cpp's refusal of a prompt larger than the slot: (its size, the slot's)."""
+def context_refusal(response: httpx.Response) -> tuple[int | None, int | None]:
+    """llama.cpp's refusal of a prompt larger than the slot: (its size, the slot's).
+    Also read by the assistant, which cuts its tool results to fit (ADR-0017)."""
     if response.status_code != 400 or "context" not in response.text:
         return None, None
     try:
