@@ -31,6 +31,13 @@ A judge that decides but has no opinion (it gave no answer, or could not tell) l
 clip to the other. `decides: local` makes a candidate wait for the local model, with the
 cloud asked at the same moment; with `either` and `cloud` nothing waits for it.
 
+**Two lanes.** With `mode: cloud` or `compare` (and `decides` other than `local`) the
+verdict worker judges candidates and other clips in two lanes of their own, so a person's
+clip never waits behind a car's that the local model is judging (40 to 60 s on a shared
+server). One event is never in both lanes at once, the face check takes one clip at a
+time (the cloud lane's first), and a long clip's windows go to the cloud side by side
+([ADR-0036](architecture/adr/0036-a-candidate-waits-for-nothing-it-does-not-need.md)).
+
 **A trial, then a choice.** `mode: compare` with `decides: either` sends every alert
 either judge believes in and keeps both opinions on every candidate. After a week,
 `vidette eval alerts --opinions` (below) scores what each way of deciding would have done

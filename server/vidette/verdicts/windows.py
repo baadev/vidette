@@ -36,9 +36,10 @@ from __future__ import annotations
 import itertools
 import logging
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
-from vidette.ffmpeg import MediaToolError, extract_frame
+from vidette.ffmpeg import MediaToolError, at_once, extract_frame
 from vidette.streamhealth import StreamHealth
 from vidette.triage.track import Sighting, appearances
 from vidette.verdicts.base import FrameSet
@@ -243,19 +244,22 @@ async def window_frames(
     """The window's frames on disk (enlarged where `crop` says, frame 1 whole), with a
     line for the judge saying which part of the recording they cover."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    paths: list[Path] = []
-    times: list[float | None] = []
+    jobs = []
     for number, at in enumerate(window.times, start=1):
         crop = window.crop if (window.crop is not None and number > 1) else None
         if window.zoom_last is not None and number == len(window.times):
             crop = window.zoom_last
         path = out_dir / f"w{index}-{number}.jpg"
-        try:
-            await extract_frame(video, at, path, crop=crop)
-        except MediaToolError as exc:
-            logger.info("window frame at %.1f s of %s not extracted: %s", at, video.name, exc)
+        jobs.append(partial(extract_frame, video, at, path, crop=crop))
+    paths: list[Path] = []
+    times: list[float | None] = []
+    for at, result in zip(window.times, await at_once(jobs), strict=True):  # side by side
+        if isinstance(result, MediaToolError):
+            logger.info("window frame at %.1f s of %s not extracted: %s", at, video.name, result)
             continue
-        paths.append(path)
+        if isinstance(result, BaseException):
+            raise result
+        paths.append(result)
         times.append(round(at, 2))
     span = f"{window.start:.0f} to {window.end:.0f} s"
     note = f"These frames cover {span} of the recording, around the person"

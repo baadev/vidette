@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from vidette.ffmpeg import MediaToolError, binary, probe, run, scale_filter
+from vidette.ffmpeg import MediaToolError, binary, probe, run_decode, scale_filter
 from vidette.people.decisions import Confirmation, confirm
 from vidette.people.engine import DetectedFace, FaceEngine, moment_score
 from vidette.people.identities import GroupFace, IdentityError, IdentityStore, SightingContext
@@ -403,9 +403,10 @@ async def _ffmpeg_frames(
     """Frames at `rate` per second (from `start` for `length` seconds), with their times."""
     out_dir.mkdir(parents=True, exist_ok=True)
     seek = [] if start is None else ["-ss", f"{start:.3f}", "-t", f"{length or 0:.3f}"]
-    rc, _, stderr = await run(
-        [
-            binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *seek,
+    ffmpeg = binary("ffmpeg")
+    rc, _, stderr = await run_decode(  # the machine's video decoder when there is one
+        lambda hw: [
+            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *hw, *seek,
             "-i", str(video), "-vf", f"fps={rate:.4f},{scale_filter(max_side)}",
             "-frames:v", str(count), "-q:v", "2", str(out_dir / f"{prefix}%03d.jpg"),
         ],

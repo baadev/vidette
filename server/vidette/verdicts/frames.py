@@ -23,7 +23,9 @@ import json
 import logging
 import statistics
 import tempfile
+from collections import OrderedDict
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -31,14 +33,17 @@ from pydantic import ValidationError
 from vidette.ffmpeg import (
     MediaToolError,
     Packets,
+    VideoInfo,
+    at_once,
     binary,
     extract_frame,
     extract_frames,
+    first_error,
     frame_times,
     jpeg,
     packets,
     probe,
-    run,
+    run_decode,
 )
 from vidette.streamhealth import StreamHealth, measure
 from vidette.verdicts.base import Case, FrameSet
@@ -221,10 +226,11 @@ async def _thumbs(video: Path, *, every: int | None, expected: int) -> list[byte
         args = ["-skip_frame", "nokey", "-i", str(video), "-vf", scale]
     else:
         args = ["-i", str(video), "-vf", f"select='not(mod(n\\,{every}))',{scale}"]
-    rc, stdout, stderr = await run(
-        [
-            binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error",
-            "-threads", "2", *args,
+    ffmpeg = binary("ffmpeg")
+    rc, stdout, stderr = await run_decode(
+        lambda hw: [
+            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error",
+            "-threads", "2", *hw, *args,
             "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
         ],
         timeout=120,
@@ -274,37 +280,86 @@ async def select_from_video(
     return frames
 
 
+@dataclass(frozen=True)
+class ClipRead:
+    """What one look at a clip found, kept for the next look at the same file."""
+
+    info: VideoInfo
+    packets: Packets
+    candidates: list[int] | None  # None: no activity map (too few frames, or undecodable)
+    activity: Activity | None
+    error: str | None  # why the activity map could not be made
+
+
+_READ_CACHE: OrderedDict[tuple[str, int, int], ClipRead] = OrderedDict()
+READ_CACHE_SIZE = 32  # clips: the pre-filter's look and the judge's are minutes apart at most
+
+
+def _cache_key(video: Path) -> tuple[str, int, int] | None:
+    try:
+        st = video.stat()
+    except OSError:
+        return None
+    return str(video.resolve()), st.st_size, st.st_mtime_ns
+
+
+async def read_clip(video: Path) -> ClipRead:
+    """Probe, packets and activity map of a clip: read once per file and kept
+    (`READ_CACHE_SIZE` clips), so the judge does not decode again what the pre-filter
+    decoded a moment before. A file that changed (size, modification time) is read again."""
+    key = _cache_key(video)
+    if key is not None and key in _READ_CACHE:
+        _READ_CACHE.move_to_end(key)
+        return _READ_CACHE[key]
+    info = await probe(video)
+    found = await packets(video)
+    candidates: list[int] | None = None
+    mapped: Activity | None = None
+    error: str | None = None
+    if len(found.times) >= 2:
+        try:
+            candidates, mapped = await candidate_activity(video, found)
+        except MediaToolError as exc:
+            error = str(exc)
+    read = ClipRead(info, found, candidates, mapped, error)
+    if key is not None:
+        _READ_CACHE[key] = read
+        while len(_READ_CACHE) > READ_CACHE_SIZE:
+            _READ_CACHE.popitem(last=False)
+    return read
+
+
 async def select_with_activity(
     video: Path, count: int, out_dir: Path, *, max_side: int = 1280
 ) -> tuple[FrameSet, Activity | None]:
     """`select_from_video`, and the activity map the frames were chosen from (None when
-    the clip has too few frames or its thumbnails could not be decoded)."""
-    info = await probe(video)
-    found = await packets(video)
+    the clip has too few frames or its thumbnails could not be decoded). The frames are
+    extracted side by side (`vidette.ffmpeg.at_once`)."""
+    read = await read_clip(video)
+    info, found = read.info, read.packets
     out_dir.mkdir(parents=True, exist_ok=True)
     if len(found.times) < 2:  # nothing to choose from: the old way, instants on the timeline
         instants = frame_times(info.duration_s, count)
         files = await extract_frames(video, instants, out_dir, max_side=max_side)
         return FrameSet(files, [*instants[: len(files)]], "spread", info.duration_s), None
     health = measure(found.times, info.fps)
-    mapped: Activity | None = None
-    try:
-        candidates, mapped = await candidate_activity(video, found)
-        chosen, method = choose(len(found.times), candidates, mapped.shares, count)
-    except MediaToolError as exc:
-        logger.info("no activity map for %s (%s); frames spread over the clip", video.name, exc)
+    mapped = read.activity
+    if read.candidates is not None and mapped is not None:
+        chosen, method = choose(len(found.times), read.candidates, mapped.shares, count)
+    else:
+        logger.info(
+            "no activity map for %s (%s); frames spread over the clip", video.name, read.error
+        )
         chosen, method = centred_indices(len(found.times), count), "spread"
     origin = found.times[0]
-    paths: list[Path] = []
-    times: list[float | None] = []
-    for number, index in enumerate(chosen, start=1):
-        at = found.times[index] - info.start_s
-        # an accurate seek gives the first frame at or after the instant: this one
-        path = await extract_frame(
-            video, max(0.0, at - 0.0005), out_dir / f"{number}.jpg", max_side=max_side
-        )
-        paths.append(path)
-        times.append(round(found.times[index] - origin, 2))
+    # an accurate seek gives the first frame at or after the instant: this one
+    jobs = [
+        partial(extract_frame, video, max(0.0, found.times[index] - info.start_s - 0.0005),
+                out_dir / f"{number}.jpg", max_side=max_side)
+        for number, index in enumerate(chosen, start=1)
+    ]  # fmt: skip
+    paths = first_error(await at_once(jobs))
+    times: list[float | None] = [round(found.times[index] - origin, 2) for index in chosen]
     return FrameSet(paths, times, method, info.duration_s, health), mapped
 
 

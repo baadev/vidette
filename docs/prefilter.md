@@ -237,7 +237,7 @@ its verdicts were slower (a longer prompt that day); the other days are within 7
 
 | | |
 |---|---|
-| Compute | per clip, choosing frames (ffmpeg, about 1 s) and the detector on 8 to 16 frames; measured on an Apple-silicon laptop that also runs three collectors: median 4.4 s, about 5 CPU-seconds. At 2,000 clips a day about 3 CPU-hours a day, on two threads |
+| Compute | per clip, choosing frames (ffmpeg, about 1 s) and the detector on 8 to 16 frames; measured on an Apple-silicon laptop that also runs three collectors: median 4.4 s, about 5 CPU-seconds. At 2,000 clips a day about 3 CPU-hours a day, on two threads. Since [ADR-0036](architecture/adr/0036-a-candidate-waits-for-nothing-it-does-not-need.md) clips are decoded by the machine's video decoder and frames extracted four at a time: on eight 4K H.265 and 1080p clips the look went from 6.1 s to 2.9 s (median), and the judge reuses what it read |
 | Storage | about 1 kB of JSON per event (`intent.triage`); the frames it looked at are deleted at once |
 | Latency | the look before a clip waits for the judge, about 2 to 5 s; a clip that the old queue would have judged at once now waits for the look first |
 | Memory | about 150 MB for the detector |
