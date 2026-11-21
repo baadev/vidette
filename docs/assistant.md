@@ -20,7 +20,7 @@ take one to three minutes.
 | `event_detail` | one event: what the judge saw, the level, faces, your answer |
 | `clips_at` | what every camera recorded around a moment ([other-cameras.md](other-cameras.md)) |
 | `identity_sightings` | where and when an anonymous identity was seen (by face) |
-| `send_clips` | the mosaic of every camera at that moment, sent to the chat |
+| `send_clips` | the mosaic of every camera at that moment, sent to the chat; with `before`/`after` (seconds, default `cross_camera.before`/`.after`) a longer or earlier window; with `quality: high` or `cameras`, each camera's own recording instead ([other-cameras.md](other-cameras.md#each-camera-as-it-recorded)) |
 | `mark_event` | the same as the alert's buttons: right, false (with a reason), not sure; `test`: right, staged by one of us |
 | `today` | today's digest |
 
@@ -30,7 +30,15 @@ and two clips are «the same person» only when a face says so.
 **Three questions skip the model** and answer in seconds: the other cameras at the
 moment of the alert you replied to (from its [incident links](incidents.md) when it has
 them, with the same person's clips), where else the person in it was seen, and today's
-digest. Everything else goes to the model with the tools, at most `max_steps` rounds.
+digest. Everything else goes to the model with the tools, at most `max_steps` rounds. A
+video asked for with details the quick answer cannot honour ("in high quality", "the
+original", "30 seconds before and after", "10 seconds more", "later") goes to the model
+too, which passes them to `send_clips`. Cameras can be named by their id or by the name
+the bot shows; an unknown one is answered with the list.
+
+A prompt over the model's slot (a question plus long tool results) is not given up on: the
+tool results are cut so the prompt leaves room for the answer, and the model is asked
+again, at most twice.
 
 "It was me, a test" (a test word with "it was me" or "right", in English or Russian) in a
 reply to an alert marks it right and as a test: never a false alarm for

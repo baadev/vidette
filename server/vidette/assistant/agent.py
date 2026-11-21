@@ -53,7 +53,8 @@ SYSTEM = (
     '"at the same time", not "the same person". Never describe how people look. If the '
     "request is not about the cameras and events, say briefly what you can do: find "
     "events, send video from every camera, say where else a person was seen by face, the "
-    "day's digest."
+    "day's digest. For more seconds, other cameras or a video in high quality, call "
+    "send_clips with before, after, cameras or quality."
 )
 # The commonest questions, answered without the model; English and Russian are both
 # understood whatever the bot's language.
@@ -84,6 +85,15 @@ _ITS_US = re.compile(
 # the other cameras, also "the second camera" (how it was asked on a test deployment)
 _OTHER_CAMERA = re.compile(
     r"втор\w*\s+камер|друг\w*\s+камер|соседн\w*\s+камер|other\s+camera|second\s+camera"
+)
+# A video asked for with details the quick answer cannot honour (21.11: "10 seconds more,
+# in high quality" got the same mosaic three times): the model, with send_clips'
+# before/after/cameras/quality, answers those.
+_DETAILED = re.compile(
+    r"качеств|оригинал|разрешени|полност|целиком|\d+\s*(с\b|сек|мин)|до\s+и\s+после"
+    r"|дальше|позже|раньше|подольше|длинн"
+    r"|quality|original|resolution|full\s+length|\bhd\b|\d+\s*(s\b|sec|min)"
+    r"|before\s+and\s+after|longer|later|earlier"
 )
 _ASKS = re.compile(r"\?|почему|что\s+|где\s+|когда|как\s+|не\s+вижу|why|what|where|when|how")
 TOOL_RESULT_CHARS = 700  # a shared server's slot holds about 2000 tokens in all
@@ -232,7 +242,8 @@ class Assistant:
         return reply
 
     async def _reply(self, text: str, lowered: str, event_id: str | None, *, marked: bool) -> Reply:
-        if event_id and _OTHER_CAMERA.search(lowered):
+        detailed = bool(_DETAILED.search(lowered))
+        if event_id and _OTHER_CAMERA.search(lowered) and not detailed:
             incident = await self._incident_reply()
             if incident is not None:
                 return incident
@@ -273,7 +284,7 @@ class Assistant:
         if _HELP.search(lowered):
             return Reply(can_do(), fast=True)
         try:
-            if event_id and _OTHER_CAMERAS.search(lowered):
+            if event_id and _OTHER_CAMERAS.search(lowered) and not _DETAILED.search(lowered):
                 result = await self.tools.call("send_clips", {"event_id": CURRENT})
                 if result.media:  # the caption under the video says it all
                     return Reply(t("assistant.all_cameras"), result.media, fast=True)

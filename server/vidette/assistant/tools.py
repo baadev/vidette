@@ -16,6 +16,7 @@ videos go to the chat, never to the model.
 from __future__ import annotations
 
 import asyncio
+import copy
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -27,7 +28,16 @@ from typing import Any
 from vidette.core.config import OTHER_SCENARIO, PolicyConfig, VidetteConfig
 from vidette.db import Database, EventRow
 from vidette.ffmpeg import MediaToolError
-from vidette.linked import Linked, describe, find_around, find_linked, moment_of, mosaic
+from vidette.linked import (
+    Linked,
+    clock_text,
+    describe,
+    find_around,
+    find_linked,
+    moment_of,
+    mosaic,
+    originals,
+)
 from vidette.people.identities import IdentityStore
 from vidette.telegram import text as say
 from vidette.telegram.i18n import t
@@ -111,12 +121,17 @@ SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "send_clips",
-        "description": "Send one video of all cameras at an event or a time.",
+        "description": "Send video of an event or a time: all cameras in one mosaic; "
+        "quality high or cameras: each camera's own video.",
         "parameters": {
             "type": "object",
             "properties": {
                 "event_id": {"type": "string", "description": "id or current"},
                 "time": {"type": "string", "description": "HH:MM[:SS], instead of an event"},
+                "before": {"type": "integer", "description": "seconds before, default {before}"},
+                "after": {"type": "integer", "description": "seconds after, default {after}"},
+                "cameras": {"type": "array", "items": {"type": "string"}},
+                "quality": {"type": "string", "enum": ["normal", "high"]},
             },
         },
     },
@@ -165,6 +180,17 @@ def parse_when(text: str, *, now: float) -> float:
     raise ToolError(t("tool.bad_time", text=text))
 
 
+def _seconds(value: object) -> float | None:
+    """A number of seconds the model passed (an int, a float or digits), else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str) and re.fullmatch(r"\s*\d+(\.\d+)?\s*", value):
+        return float(value)
+    return None
+
+
 def hms(ts: float, *, now: float | None = None) -> str:
     at = datetime.fromtimestamp(ts)
     if now is not None and datetime.fromtimestamp(now).date() != at.date():
@@ -199,7 +225,20 @@ class Tools:
         wanted = [s for s in SPECS if not read_only or s["name"] in READ_ONLY]
         if self._mark is None:
             wanted = [s for s in wanted if s["name"] != "mark_event"]
-        return wanted
+        return [self._with_defaults(s) for s in wanted]
+
+    def _with_defaults(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """send_clips says this server's window (cross_camera.before/after), so "10 more
+        seconds" can be counted from it."""
+        if spec["name"] != "send_clips":
+            return spec
+        spec = copy.deepcopy(spec)
+        cross = self.config.cross_camera
+        defaults = {"before": cross.seconds("before"), "after": cross.seconds("after")}
+        for key, seconds in defaults.items():
+            prop = spec["parameters"]["properties"][key]
+            prop["description"] = prop["description"].format(**{key: int(seconds)})
+        return spec
 
     async def call(self, name: str, args: Mapping[str, Any]) -> Result:
         handlers: dict[str, Callable[[Mapping[str, Any]], Awaitable[Result]]] = {
@@ -414,15 +453,39 @@ class Tools:
             "nothing_from": [self.camera_name(c) for c in linked.silent_cameras(configured)],
         }
 
+    def _camera_ids(self, raw: object) -> list[str] | None:
+        """Cameras asked for, by id or by the name the bot shows (any case); None for all.
+        An unknown one is a ToolError that lists the cameras, so the model can ask again."""
+        if not isinstance(raw, list) or not raw:
+            return None
+        known: dict[str, str] = {}
+        for folder in self.config.clip_folders:
+            known[folder.camera.lower()] = folder.camera
+            known[self.camera_name(folder.camera).lower()] = folder.camera
+        ids: list[str] = []
+        for item in raw:
+            asked = str(item).strip().lower()
+            camera = known.get(asked) or known.get(asked.replace(" ", "_"))
+            if camera is None:
+                names = ", ".join(self.camera_name(f.camera) for f in self.config.clip_folders)
+                raise ToolError(t("tool.unknown_camera", name=str(item)[:40], cameras=names))
+            if camera not in ids:
+                ids.append(camera)
+        return ids
+
     async def _linked(self, args: Mapping[str, Any]) -> Linked:
         when = args.get("time")
-        cameras = args.get("cameras")
-        wanted = [str(c) for c in cameras] if isinstance(cameras, list) and cameras else None
+        wanted = self._camera_ids(args.get("cameras"))
+        before, after = _seconds(args.get("before")), _seconds(args.get("after"))
         if when in (None, "", CURRENT) or args.get("event_id"):
             row = await self._event(args.get("event_id"))
-            return await find_linked(row, self.config, self.db, cameras=wanted)
+            return await find_linked(
+                row, self.config, self.db, cameras=wanted, before=before, after=after
+            )
         moment = parse_when(str(when), now=self._clock())
-        return await find_around(moment, self.config, self.db, cameras=wanted)
+        return await find_around(
+            moment, self.config, self.db, cameras=wanted, before=before, after=after
+        )
 
     async def clips_at(self, args: Mapping[str, Any]) -> Result:
         return Result(self._linked_data(await self._linked(args)))
@@ -470,6 +533,8 @@ class Tools:
     async def send_clips(self, args: Mapping[str, Any]) -> Result:
         linked = await self._linked(args)
         data = self._linked_data(linked)
+        if args.get("quality") == "high" or self._camera_ids(args.get("cameras")):
+            return await self._send_originals(linked, data)
         try:
             made = await mosaic(linked, self.config)
         except (MediaToolError, OSError, ValueError) as exc:
@@ -492,6 +557,32 @@ class Tools:
                   (made.width, made.height))
             for n, path in enumerate(made.files, start=1)
         ]  # fmt: skip
+        return Result(data, media)
+
+    async def _send_originals(self, linked: Linked, data: dict[str, Any]) -> Result:
+        """Each camera's own recording over the window, one video per clip (asked for in
+        high quality, or from named cameras)."""
+        try:
+            made = await originals(linked, self.config, now=self._clock())
+        except (MediaToolError, OSError, ValueError) as exc:
+            data["video"] = f"not cut: {exc}"[:200]
+            return Result(data)
+        if not made:
+            data["video"] = "nothing: no camera asked for recorded anything then"
+            return Result(data)
+        media, sent = [], []
+        for video in made:
+            name = self.camera_name(video.camera)
+            span = f"{clock_text(video.started_at)}–{clock_text(video.ended_at)}"
+            caption = (
+                t("original.fitted", camera=name, span=span, height=video.height or "?")
+                if video.fitted
+                else t("original.caption", camera=name, span=span)
+            )
+            size = (video.width, video.height) if video.width and video.height else None
+            media.append(Media(video.path, caption, size))
+            sent.append(f"{name} {span}" + (" (made smaller)" if video.fitted else ""))
+        data["video"] = "sent as recorded: " + "; ".join(sent)
         return Result(data, media)
 
     async def mark_event(self, args: Mapping[str, Any]) -> Result:

@@ -82,11 +82,28 @@ Porch: approximate time, this camera delivers its recording late and its picture
 When no other camera recorded anything, the bot says so instead ("the other cameras recorded
 nothing … the camera slept or nothing moved"): battery cameras record only while awake.
 
+### Each camera as it recorded
+
+The mosaic is small on purpose (640-pixel tiles, 15 frames a second). Asked [in plain
+words](assistant.md) for a video "in high quality", "the original", or from named cameras,
+the bot sends each camera's own recording instead: one video per clip in the window, the
+event's camera first, at most six, at most 180 s of a camera. Each is cut from the key
+frame at or before the window's start with a stream copy (the camera's own codec and
+resolution; H.265 tagged `hvc1` so Apple devices play it inline). A cut over 49 MB (the
+most Telegram takes from a bot; a 4K H.265 minute is about 70 MB) is encoded again: H.264
+at most 2560 pixels on the long side, at the bitrate that fits, and its caption says so.
+Named cameras mean only those cameras: the event's own clip is left out unless its camera
+is named.
+
+The window can be asked for too, in seconds before and after the moment (at most 300
+each): "30 seconds before and after", "10 seconds more" (counted from the default window,
+which the model is told).
+
 ## Budgets
 
 | | |
 |---|---|
-| Compute | finding the clips: a directory listing and a few sidecars (0.06 s for three folders of about a thousand clips); the mosaic: one ffmpeg run, about 2 to 3 s for a minute of three cameras on an Apple-silicon Mac |
-| Storage | a mosaic is about 1 MB a minute, under `media_dir/linked/`, removed a day later |
-| Network | the mosaic is uploaded to Telegram only when someone asks for it |
+| Compute | finding the clips: a directory listing and a few sidecars (0.06 s for three folders of about a thousand clips); the mosaic: one ffmpeg run, about 2 to 3 s for a minute of three cameras on an Apple-silicon Mac; a camera's own recording: a stream copy (0.1 s for a 4K H.265 minute, 50 MB), and only a cut over 49 MB is encoded again (11 s for that minute, to 43 MB at 2560×1440, on an Apple-silicon Mac; measured 21.11 on one clip) |
+| Storage | a mosaic is about 1 MB a minute, under `media_dir/linked/`, removed a day later; a camera's own recording, when asked for, is up to 49 MB a video in the same folder, removed a day later too |
+| Network | the mosaic is uploaded to Telegram only when someone asks for it; each camera's own recording, up to 49 MB a video, likewise |
 | Latency | seconds after the tap |

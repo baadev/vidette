@@ -39,7 +39,9 @@ from vidette.clipfolder import SOURCE, clip_incident, find_clips, stamp_from_nam
 from vidette.collect.clips import load_meta
 from vidette.core.config import ClipFolderConfig, VidetteConfig
 from vidette.db import EventRow
+from vidette.ffmpeg import MediaToolError, binary, probe, run
 from vidette.stitch import Piece, Stitched, Tile, stitch
+from vidette.telegram.excerpt import cut
 from vidette.telegram.i18n import t
 
 STAMP_SLACK_S = 600.0  # a clip's name is its start; clips can be long (a wake period)
@@ -107,9 +109,22 @@ def moment_of(row: EventRow) -> float:
     return row.started_at
 
 
-def window_around(moment: float, config: VidetteConfig) -> Window:
+MAX_ASKED_S = 300.0  # "N seconds before/after" asked in the chat: at most this many
+
+
+def window_around(
+    moment: float,
+    config: VidetteConfig,
+    *,
+    before: float | None = None,
+    after: float | None = None,
+) -> Window:
+    """`cross_camera.before` to `.after` around the moment, or the seconds asked for
+    (0 to MAX_ASKED_S each)."""
     cross = config.cross_camera
-    return Window(moment, moment - cross.seconds("before"), moment + cross.seconds("after"))
+    back = cross.seconds("before") if before is None else min(max(before, 0.0), MAX_ASKED_S)
+    ahead = cross.seconds("after") if after is None else min(max(after, 0.0), MAX_ASKED_S)
+    return Window(moment, moment - back, moment + ahead)
 
 
 def _named_start(path: Path) -> float | None:
@@ -199,11 +214,15 @@ async def find_linked(
     *,
     at: float | None = None,
     cameras: Iterable[str] | None = None,
+    before: float | None = None,
+    after: float | None = None,
 ) -> Linked:
     """Every clip-folder clip around the event's moment (or `at`), the event's own clip
-    first. `cameras` limits the search to those cameras. `db` answers
-    `get_event_by_source` (the event database)."""
-    window = window_around(at if at is not None else moment_of(row), config)
+    first. `cameras` limits the search to those cameras; `before`/`after` (seconds)
+    replace the configured window. `db` answers `get_event_by_source` (the event
+    database)."""
+    moment = at if at is not None else moment_of(row)
+    window = window_around(moment, config, before=before, after=after)
     wanted = None if cameras is None else set(cameras)
     folders = [f for f in config.clip_folders if wanted is None or f.camera in wanted]
     own_path = Path(row.clip_path).resolve() if row.clip_path else None
@@ -229,7 +248,8 @@ async def find_linked(
                     (my_ids & linked.identities) or (my_people & linked.people)
                 )
             clips.append(linked)
-    if own_path is not None and not any(c.own for c in clips) and own_path.is_file():
+    own_wanted = wanted is None or row.camera in wanted  # "only the yard" means only the yard
+    if own_path is not None and own_wanted and not any(c.own for c in clips) and own_path.is_file():
         clips.append(
             LinkedClip(row.camera, own_path, row.started_at, row.ended_at or row.started_at,
                        own=True, approximate=config.cross_camera.lag_s(row.camera) > 0)
@@ -244,6 +264,8 @@ async def find_around(
     db: EventSource,
     *,
     cameras: Iterable[str] | None = None,
+    before: float | None = None,
+    after: float | None = None,
 ) -> Linked:
     """Every clip-folder clip around a moment, with no event to start from (a question
     like "what did the cameras record at 12:01?"). Nothing is "the same person" here."""
@@ -252,7 +274,9 @@ async def find_around(
         zones=[], geometry={}, summary=None, intent=None, policy=None, feedback=None,
         snapshot_path=None, clip_path=None,
     )  # fmt: skip
-    return await find_linked(nobody, config, db, at=moment, cameras=cameras)
+    return await find_linked(
+        nobody, config, db, at=moment, cameras=cameras, before=before, after=after
+    )
 
 
 def clock_text(ts: float) -> str:
@@ -322,3 +346,93 @@ async def mosaic(
         tiles, linked.window.start, linked.window.end, out,
         max_mb=config.cross_camera.max_video_mb,
     )  # fmt: skip
+
+
+# --- each camera's own video, at its own resolution -----------------------------------------
+# What the bot sends when asked for a video "in high quality" or from named cameras: not
+# the mosaic (640-pixel tiles, 15 frames a second) but what each camera recorded, cut to
+# the window with a stream copy (vidette.telegram.excerpt.cut). A cut over Telegram's
+# limit for a bot's video is encoded again (H.264 at most FIT_LONG_SIDE wide, at the
+# bitrate that fits); a 4K H.265 minute is about 70 MB as recorded.
+ORIGINALS_MAX_S = 180.0  # never more than this of one camera in one answer
+ORIGINALS_MAX_FILES = 6  # videos in one answer, at most
+UPLOAD_MAX_MB = 49.0  # Telegram takes a bot's video up to 50 MB
+FIT_LONG_SIDE = 2560  # a cut too big for Telegram is encoded again at most this wide
+FIT_TIMEOUT_S = 300.0
+
+
+@dataclass(frozen=True)
+class Original:
+    camera: str
+    path: Path
+    started_at: float  # epoch seconds of its first frame (a key frame, maybe before the window)
+    ended_at: float
+    width: int | None
+    height: int | None
+    fitted: bool  # encoded again to fit Telegram, else the camera's own stream
+
+
+async def fit(video: Path, max_mb: float, duration: float) -> None:
+    """Encode `video` again, in place, to fit `max_mb`: H.264 at the bitrate that fits
+    (a 10 % margin, sound at 96 kbit/s), the long side at most FIT_LONG_SIDE. A second,
+    smaller try when the first still does not fit; MediaToolError when that fails too."""
+    tmp = video.with_name(video.stem + ".fit.mp4")
+    seconds = max(duration, 1.0)
+    for share in (0.9, 0.7):
+        rate = max(int(max_mb * 8_000_000 * share / seconds) - 96_000, 300_000)
+        scale = (
+            f"scale='if(gte(iw,ih),min({FIT_LONG_SIDE},iw),-2)'"
+            f":'if(gte(iw,ih),-2,min({FIT_LONG_SIDE},ih))'"
+        )
+        code, _out, err = await run(
+            [
+                binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(video), "-map", "0:v:0", "-map", "0:a?", "-vf", scale,
+                "-c:v", "libx264", "-preset", "veryfast", "-b:v", str(rate),
+                "-maxrate", str(int(rate * 1.3)), "-bufsize", str(rate * 2),
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
+                "-movflags", "+faststart", str(tmp),
+            ],
+            timeout=FIT_TIMEOUT_S,
+        )  # fmt: skip
+        if code != 0 or not tmp.is_file():
+            tmp.unlink(missing_ok=True)
+            raise MediaToolError(f"ffmpeg could not make the video smaller: {err.strip()[-200:]}")
+        if tmp.stat().st_size / 1_000_000 <= max_mb:
+            tmp.replace(video)
+            return
+    tmp.unlink(missing_ok=True)
+    raise MediaToolError(f"{video.name} does not fit {max_mb:.0f} MB even encoded again")
+
+
+async def originals(
+    linked: Linked, config: VidetteConfig, *, now: float | None = None
+) -> list[Original]:
+    """Each camera's own recording over the window (at most ORIGINALS_MAX_S), one video
+    per clip, the event's camera first, at most ORIGINALS_MAX_FILES; made under
+    `media_dir/linked/` and removed a day later like the mosaics. Raises MediaToolError
+    when ffmpeg is missing or fails."""
+    import time
+
+    folder = config.storage.media_dir / MOSAIC_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(_prune, folder, now if now is not None else time.time())
+    last = min(linked.window.end, linked.window.start + ORIGINALS_MAX_S)
+    made: list[Original] = []
+    for tile in tiles_for(linked):
+        for piece in tile.pieces:
+            start, end = max(linked.window.start, piece.started_at), min(last, piece.ended_at)
+            if end - start < 0.5:
+                continue
+            key = hashlib.sha256(f"{piece.path}:{start:.2f}:{end:.2f}".encode()).hexdigest()[:12]
+            out = folder / f"{linked.event_id or 'at'}-{tile.camera}-{key}.mp4"
+            began = await cut(piece.path, out, start - piece.started_at, end - piece.started_at)
+            first = piece.started_at + began
+            fitted = out.stat().st_size / 1_000_000 > UPLOAD_MAX_MB
+            if fitted:
+                await fit(out, UPLOAD_MAX_MB, end - first)
+            info = await probe(out)
+            made.append(Original(tile.camera, out, first, end, info.width, info.height, fitted))
+            if len(made) >= ORIGINALS_MAX_FILES:
+                return made
+    return made

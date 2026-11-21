@@ -11,16 +11,19 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from test_linked import T0, an_event, clip_at, config
 
+import vidette.assistant.tools as tools_module
 import vidette.auth.deps as auth_deps
 from vidette.api.routers.mcp import router as mcp_router
 from vidette.assistant.agent import Assistant, can_do, fit_tool_results
 from vidette.assistant.tools import ToolError, Tools, parse_when
 from vidette.auth.service import ANONYMOUS_ADMIN, Principal
 from vidette.db import Database
+from vidette.linked import Original
 from vidette.telegram.i18n import t
 from vidette.vlm.budget import MemoryLedger
 
@@ -333,3 +336,79 @@ async def test_the_bot_answers_a_reply_to_an_alert(tmp_path: Path) -> None:
     await b.service.handle_update(stranger)
     assert len(b.fake.calls) == before and not b.service._work, "strangers get nothing"
     await b.db.close()
+
+
+def _fake_originals(made: list[Original], asked: list[Any]) -> Any:
+    async def fake(linked: Any, config: Any, *, now: float | None = None) -> list[Original]:
+        asked.append(linked)
+        return made
+
+    return fake
+
+
+async def test_send_clips_says_the_window_and_knows_cameras_by_name(tmp_path: Path) -> None:
+    db, cfg, event_id = await setup(tmp_path)
+    tools = Tools(cfg, db, camera_name=str.upper, clock=lambda: NOW)
+    spec = next(s for s in tools.specs() if s["name"] == "send_clips")
+    props = spec["parameters"]["properties"]
+    assert props["before"]["description"] == "seconds before, default 15"
+    assert props["after"]["description"] == "seconds after, default 45"
+    tools.current = event_id
+    around = (await tools.call("clips_at", {"time": "current", "cameras": ["Yard"]})).data
+    assert [c["cam"] for c in around["clips"]] == ["YARD"], "by the shown name, not the event's"
+    with pytest.raises(ToolError) as refused:
+        await tools.call("clips_at", {"time": "current", "cameras": ["garage"]})
+    assert "garage" in str(refused.value) and "YARD" in str(refused.value)
+    await db.close()
+
+
+async def test_high_quality_sends_each_camera_as_it_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, cfg, event_id = await setup(tmp_path)
+    at = T0.timestamp()
+    made = [Original("street", tmp_path / "s.mp4", at + 100, at + 130, 3840, 2160, False),
+            Original("yard", tmp_path / "y.mp4", at + 110, at + 130, 2560, 1440, True)]  # fmt: skip
+    asked: list[Any] = []
+    monkeypatch.setattr(tools_module, "originals", _fake_originals(made, asked))
+    tools = Tools(cfg, db, camera_name=str.upper, clock=lambda: NOW)
+    tools.current = event_id
+    sent = await tools.call(
+        "send_clips", {"event_id": "current", "quality": "high", "before": 30, "after": "30"}
+    )
+    window = asked[0].window
+    assert (window.end - window.moment, window.moment - window.start) == (30, 30)
+    assert [m.size for m in sent.media] == [(3840, 2160), (2560, 1440)]
+    assert sent.media[0].caption == t("original.caption", camera="STREET", span="12:01:40–12:02:10")
+    assert "1440p" in sent.media[1].caption, "a video made smaller says so"
+    assert sent.data["video"].startswith("sent as recorded: STREET 12:01:40–12:02:10")
+    await db.close()
+
+
+async def test_a_video_asked_for_in_detail_goes_to_the_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, cfg, event_id = await setup(tmp_path)
+    at = T0.timestamp()
+    made = [Original("yard", tmp_path / "y.mp4", at + 110, at + 160, 1920, 1080, False)]
+    asked: list[Any] = []
+    monkeypatch.setattr(tools_module, "originals", _fake_originals(made, asked))
+    seen: list[dict[str, Any]] = []
+    args = json.dumps({"event_id": "current", "cameras": ["yard"], "quality": "high",
+                       "after": 60})  # fmt: skip
+    call = {"id": "c1", "type": "function", "function": {"name": "send_clips", "arguments": args}}
+    http = fake_model(
+        [{"role": "assistant", "content": "", "tool_calls": [call]},
+         {"role": "assistant", "content": "Двор, минута после, в полном качестве."}],
+        seen,
+    )  # fmt: skip
+    assistant = Assistant(cfg, Tools(cfg, db, clock=lambda: NOW), ledger=MemoryLedger(),
+                          http=http, clock=lambda: NOW)  # fmt: skip
+    reply = await assistant.answer(
+        "Пришли другие камеры в высоком качестве, ещё 15 секунд", event_id=event_id
+    )
+    assert len(seen) == 2, "not the quick mosaic: the model, with the details"
+    assert [m.path.name for m in reply.media] == ["y.mp4"]
+    assert [c.camera for c in asked[0].clips] == ["yard"], "only the camera asked for"
+    assert "send_clips with before, after, cameras or quality" in seen[0]["messages"][0]["content"]
+    await db.close()

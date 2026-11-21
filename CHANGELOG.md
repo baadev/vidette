@@ -11,6 +11,18 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **Videos asked for in plain words: a longer window, named cameras, high quality**
+  ([docs/other-cameras.md](docs/other-cameras.md#each-camera-as-it-recorded)): the
+  assistant's `send_clips` takes `before`/`after` (seconds around the moment, at most 300
+  each; the model is told the default window, so "10 seconds more" can be counted),
+  `cameras` (by id or by the name the bot shows; an unknown one is answered with the list)
+  and `quality: high`. With `quality: high` or named cameras the bot sends each camera's
+  own recording, one video per clip, cut with a stream copy at the camera's resolution; a
+  cut over Telegram's 49 MB is encoded again (H.264, at most 2560 pixels wide, the bitrate
+  that fits) and its caption says so. A request with such details ("in high quality",
+  "30 seconds before and after", "later") no longer gets the quick default mosaic: it goes
+  to the model. On 21.11 "10 seconds more, in high quality" got the same 640-pixel mosaic
+  three times, and "the whole video of that person" the event's own clip again.
 - **Test mode in the bot** ([docs/telegram.md](docs/telegram.md#test-mode)): `/test`
   (`/тест`, a button for 60 minutes) makes the household count as strangers on every
   camera for 15 minutes, so a staged test (one of us trying the door, the gate or a car)
@@ -677,6 +689,9 @@ released; no images published from it; the last release is v0.1.3.
   now cuts the tool results so the prompt leaves 250 tokens for the answer (characters
   per token taken from the refused prompt, with a 20 % margin) and asks again, at most
   twice; a question refused before any tool ran is still told plainly.
+- Named cameras now mean only those cameras: `clips_at`/`send_clips` with `cameras`
+  added the event's own clip whatever was named, so «the yard only» came back with the
+  clip already seen.
 - A long clip's person track had the wrong times past 150 frames (a clip over 150 s):
   `person_track` now spaces them as the frames were taken.
 - A test of the preferences memory failed at night (it used the wall clock).

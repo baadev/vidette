@@ -14,9 +14,23 @@ from typing import Any
 import pytest
 from test_clipfolder import collected_clip
 
+import vidette.linked as linked_module
 from vidette.core.config import ClipFolderConfig, VidetteConfig
 from vidette.db import Database
-from vidette.linked import describe, find_linked, is_portrait, tiles_for
+from vidette.ffmpeg import MediaToolError, probe
+from vidette.linked import (
+    MAX_ASKED_S,
+    Linked,
+    LinkedClip,
+    Window,
+    describe,
+    find_linked,
+    fit,
+    is_portrait,
+    originals,
+    tiles_for,
+    window_around,
+)
 from vidette.stitch import Piece, Tile, arrange, plan, stitch
 
 T0 = datetime(2026, 11, 14, 12, 0, 0).astimezone()
@@ -193,3 +207,76 @@ async def test_the_bot_sends_the_other_cameras_or_says_they_slept(tmp_path: Path
     assert "street: в это время ничего не записано" in said["text"]
     assert said["reply_parameters"]["message_id"] == row.message_id
     await b.db.close()
+
+
+# --- the window asked for, and each camera's own video ---------------------------------------
+
+
+def test_the_window_asked_for_replaces_the_configured_one(tmp_path: Path) -> None:
+    cfg = config(tmp_path)
+    assert window_around(1000.0, cfg) == Window(1000.0, 985.0, 1045.0), "15 s before, 45 after"
+    asked = window_around(1000.0, cfg, before=30, after=30)
+    assert (asked.start, asked.end) == (970.0, 1030.0)
+    wild = window_around(1000.0, cfg, before=-5, after=10_000)
+    assert (wild.start, wild.end) == (1000.0, 1000.0 + MAX_ASKED_S), "never negative, capped"
+
+
+async def test_a_longer_window_finds_a_later_clip(tmp_path: Path) -> None:
+    cfg = config(tmp_path)
+    db = Database(cfg.storage.database)
+    await db.connect()
+    own = clip_at(tmp_path / "b", "street", 100)
+    clip_at(tmp_path / "c", "yard", 160)  # starts 58 s after the moment: past the 45 s
+    row = await db.get_event(await an_event(db, own, "street", 100))
+    assert row is not None
+    assert [c.camera for c in (await find_linked(row, cfg, db)).clips] == ["street"]
+    longer = await find_linked(row, cfg, db, after=70)
+    assert [c.camera for c in longer.clips] == ["street", "yard"]
+    only = await find_linked(row, cfg, db, after=70, cameras=["yard"])
+    assert [c.camera for c in only.clips] == ["yard"]
+    await db.close()
+
+
+async def _video(path: Path, size: str, seconds: int, *, noise: bool = False) -> None:
+    source = f"testsrc2=size={size}:rate=15" + (",noise=alls=60:allf=t" if noise else "")
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", source,
+        "-t", str(seconds), "-g", "15", "-pix_fmt", "yuv420p", str(path),
+    )  # fmt: skip
+    assert await proc.wait() == 0
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+async def test_each_camera_is_sent_as_it_recorded_it(tmp_path: Path) -> None:
+    cfg = config(tmp_path)
+    door, yard = tmp_path / "door.mp4", tmp_path / "yard.mp4"
+    await _video(door, "320x180", 10)
+    await _video(yard, "180x320", 6)
+    linked = Linked(
+        "ev1", "door", Window(103.0, 102.0, 108.0),
+        [LinkedClip("door", door, 100.0, 110.0, own=True), LinkedClip("yard", yard, 105.0, 111.0)],
+    )  # fmt: skip
+    made = await originals(linked, cfg, now=0.0)
+    assert [m.camera for m in made] == ["door", "yard"], "the event's camera first"
+    first, second = made
+    assert (first.width, first.height, first.fitted) == (320, 180, False), "its own size"
+    assert (second.width, second.height) == (180, 320)
+    assert 101.0 <= first.started_at <= 102.0 and first.ended_at == 108.0, "from a key frame"
+    assert second.started_at == 105.0 and second.ended_at == 108.0, "only inside the window"
+    assert all(m.path.parent == cfg.storage.media_dir / "linked" for m in made)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+async def test_a_cut_over_the_limit_is_made_smaller_and_narrower(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = tmp_path / "big.mp4"
+    await _video(video, "640x360", 4, noise=True)
+    before = video.stat().st_size / 1_000_000
+    monkeypatch.setattr(linked_module, "FIT_LONG_SIDE", 320)
+    await fit(video, before / 2, 4.0)
+    info = await probe(video)
+    assert video.stat().st_size / 1_000_000 <= before / 2
+    assert (info.width, info.height) == (320, 180), "at most FIT_LONG_SIDE wide, same shape"
+    with pytest.raises(MediaToolError):
+        await fit(video, 0.001, 4.0)
