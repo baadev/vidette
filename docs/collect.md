@@ -179,7 +179,9 @@ sidecar carries its [stream health](#stream-health) either way.
   .early/20261114-210304.mp4      with --early: its first seconds, while it records
   ring/20261114T210304+0200.mkv   continuous mode only: the lookback ring, 60 s a file
                                   (with --ring-dir: <ring dir>/<camera>/ring/ instead)
-  .vidette/collect-state.json     watched hours, clip count
+  .vidette/collect-state.json     watched hours, clip count, clips not kept, and the
+                                  limits (--max-size, --min-free, --prune-min-age) the
+                                  archive's early run measures the folder against
 ```
 
 The clip id is the local time the video started. No file contains the camera's address

@@ -63,7 +63,8 @@ flowchart LR
    vidette archive --config ~/.config/vidette/vidette.yaml sync --now
    ```
 
-From then on `vidette serve` runs it in the window every night. `vidette archive` reads
+From then on `vidette serve` runs it in the window every night, and early, any time of
+day, when a clip folder fills up ([below](#before-a-folder-is-full)). `vidette archive` reads
 only the `storage`, `clip_folders`, `managed_cameras`, `people` and `archive` sections of
 the config: no bot token or model key is needed.
 
@@ -91,6 +92,47 @@ the config: no bot token or model key is needed.
    caps make room they delete copied clips first.
 5. **Stop** when the window ends, when the target would drop under `min_free`, or when
    serve stops. What is left goes the next night; `/status` says how many.
+
+## Before a folder is full
+
+A busy camera fills its folder in a day, and between two nights its collector's pruner
+deletes the clips nothing keeps an hour after they are recorded, before any copy. So
+`vidette serve` also runs the archive early, at any time of day
+([ADR-0039](architecture/adr/0039-archive-before-the-folder-is-full.md)), when a folder
+it copies:
+
+- holds `early.high_water` (80 %) of its collector's `--max-size`;
+- is on a disk with less than its collector's `--min-free` plus `early.disk_margin` (5 GB)
+  free;
+- lost a motion clip since the last run started (the collector's `not_kept_at`).
+
+The collector writes its `--max-size`, `--min-free` and `--prune-min-age` to its state file
+(`.vidette/collect-state.json`, `limits`); serve measures the folder and the disk itself. A
+collector started before this version does not write its cap: restart it once.
+
+An early run comes at most every `early.every` (30 min) after the last run started,
+never while another run holds the lock, and ignores the window. It first copies the
+clips nothing keeps from the folders that called it, since the pruner takes those next,
+then everything else, oldest first. After the copy, and after `keep_local`, it makes room
+**with copies only**: clips with a verified copy that nothing keeps go, oldest first, until
+each folder that called it is down to `early.low_water` (70 %) of its cap, and each disk that
+called it is back at its floor plus twice the margin. Never a clip without a copy, never one
+kept for a label, an alert or mark, the moment of an alert or faces within their share, and
+never one younger than the collector's `--prune-min-age`. On vacation, and with
+`keep_local: forever`, only a low disk is relieved.
+
+A folder full of clips that something keeps stays full: an early run copies them, but it
+does not delete them here. On a test deployment the street camera's 30 GB were 25 GB of
+clips near an alert.
+
+When a run fails (the target unreachable, three failures in a row), the bot says so once a
+day, without a sound, in the alerts topic. `/status` keeps the details, and an early run
+shows there as "(early: Street)".
+
+```bash
+vidette archive --config ~/.config/vidette/vidette.yaml check          # what calls a run now
+vidette archive --config ~/.config/vidette/vidette.yaml sync --early   # one early run by hand
+```
 
 The state of the last run is in `archive-state.json` next to serve's database, and in
 `/status`:
@@ -154,8 +196,8 @@ folder deleted here. Delete an import on the target by hand when it is no longer
 |---|---|
 | Compute | `age` encrypts at hundreds of MB/s on one core: a night of clips costs seconds of CPU. Tar and hashing are a read of each clip |
 | Storage | here: nothing extra (no encrypted copy on disk). There: about a day of clips per day kept, plus a few kB per clip |
-| Network | the night's clips once, at `bandwidth`; 34 GB at 3 MB/s is about three hours |
-| Latency | none for alerts: the archive runs in its own thread, at night |
+| Network | every clip once, at `bandwidth`: at night, and during the day for folders over their high water (about 2 GB an hour on a test deployment, a fifth of each hour at 3 MB/s, shared with the cloud judge) |
+| Latency | none for alerts: the archive runs in its own thread; day runs share the uplink |
 
 ## Security
 

@@ -212,6 +212,11 @@ archive:
   keep_local: forever       # e.g. 1d: copied clips older than a day go here
   window: 01:00-07:00
   bandwidth: 3MB            # per second
+  early:                    # also by day, before a folder is full (ADR-0039)
+    high_water: 0.8         # of the collector's --max-size
+    low_water: 0.7          # then copies nothing keeps go down to this
+    disk_margin: 5GB        # or when the disk has less than --min-free plus this
+    every: 30m
 
 # Questions in plain words to the Telegram bot, and the same tools over MCP
 # (docs/assistant.md). local: the judge's own server; cloud never gets names or faces.

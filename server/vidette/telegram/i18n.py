@@ -291,6 +291,11 @@ EN: dict[str, str] = {
     "storage.running": "🗄 Archive: copying since {since}",
     "storage.never": "🗄 Archive: the first copy comes in the night window {window}",
     "storage.problem": "⚠️ Archive: {what}",
+    "storage.early": " (early: {cameras})",
+    "storage.freed": ", {size} freed here",
+    "storage.failing": "⚠️ Archive: clips are not being copied ({what}). They wait here, but a "
+    "full camera folder still deletes its oldest clips nobody needs, without a copy. I say "
+    "this once a day; /status has the rest.",
     "vacation.on": "🏖 Vacation is on: nothing is deleted, here or in the archive, and the "
     "archive copies every hour. Turn it off when you are back.",
     "vacation.off": "Vacation is off: the usual retention applies again.",
@@ -808,6 +813,11 @@ RU: dict[str, str] = {
     "storage.running": "🗄 Архив: копирует с {since}",
     "storage.never": "🗄 Архив: первая копия будет ночью, {window}",
     "storage.problem": "⚠️ Архив: {what}",
+    "storage.early": " (досрочно: {cameras})",
+    "storage.freed": ", здесь освобождено {size}",
+    "storage.failing": "⚠️ Архив: ролики не копируются ({what}). Пока они ждут здесь, но "
+    "заполненная папка камеры всё равно удаляет старые ненужные ролики, уже без копии. "
+    "Пишу об этом раз в день, подробности в /status.",
     "vacation.on": "🏖 Отпуск включён: ничего не удаляется ни здесь, ни в архиве, архив "
     "копирует каждый час. Выключите, когда вернётесь.",
     "vacation.off": "Отпуск выключен: снова обычные сроки хранения.",

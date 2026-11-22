@@ -45,13 +45,17 @@ def status_lines(config: VidetteConfig, now: float) -> list[str]:
     copied = int(last.get("copied") or 0)
     left = int(last.get("left") or 0)
     if not state.get("running"):
+        early = [str(c) for c in last.get("early") or [] if isinstance(c, str)]
+        freed = int(last.get("local_freed") or 0) + int(last.get("made_room_bytes") or 0)
         lines.append(
             t(
                 "storage.archive",
-                when=clock(ended, now=now),
+                when=clock(ended, now=now)
+                + (t("storage.early", cameras=", ".join(_names(config, early))) if early else ""),
                 clips=plural(copied, "n.clips"),
                 size=format_size(int(last.get("copied_bytes") or 0)),
-                left=t("storage.left", n=left) if left else "",
+                left=(t("storage.left", n=left) if left else "")
+                + (t("storage.freed", size=format_size(freed)) if early and freed else ""),
             )
         )
     if last.get("target_bytes") is not None:
@@ -69,6 +73,13 @@ def status_lines(config: VidetteConfig, now: float) -> list[str]:
     if problem:
         lines.append(t("storage.problem", what=escape(str(problem))[:200]))
     return lines
+
+
+def _names(config: VidetteConfig, cameras: list[str]) -> list[str]:
+    """The bot's names for the cameras (ADR-0039's early runs say which called them)."""
+    telegram = config.notifications.telegram
+    names = telegram.camera_names if telegram is not None else {}
+    return [escape(names.get(camera, camera)) for camera in cameras]
 
 
 def _days(oldest: Any, at: float) -> int:

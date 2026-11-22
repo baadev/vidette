@@ -11,6 +11,23 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **The archive runs before a folder is full**
+  ([ADR-0039](docs/architecture/adr/0039-archive-before-the-folder-is-full.md),
+  [docs/archive.md](docs/archive.md#before-a-folder-is-full)): `vidette serve` runs it
+  early, any time of day, when a clip folder holds 80 % of its collector's `--max-size`,
+  its disk has less than `--min-free` plus 5 GB free, or its collector lost a clip
+  (`archive.early`). Runs are at most every 30 minutes, and never while another holds the
+  lock. A run that finds the lock taken no longer overwrites the running one's state.
+  Early runs copy first the clips the pruner takes next. After the copy they delete
+  copies that nothing keeps, oldest first, down to 70 % of the cap (and the disk back to
+  its floor plus twice the margin): never a clip without a verified copy, one something
+  keeps, or one younger than `--prune-min-age`. Collectors write their limits to their
+  state file for it. A failing archive is said once a day in Telegram, without a sound.
+  `/status` marks early runs, `vidette archive check` shows what calls one, and
+  `vidette archive sync --early` runs one by hand. On a test deployment the night run had
+  copied 6.1 GB of a day of about 46 GB: the pruner had taken the rest. A folder full of
+  clips something keeps (there: 25 of 30 GB near an alert) stays full: that is a decision
+  about what keeps a clip, left open.
 - **Fewer false alerts at the household's cars**
   ([ADR-0038](docs/architecture/adr/0038-our-car-needs-someone-at-it.md)): the
   household-vehicles rule no longer raises a verdict where the judge counted nobody (a cat
