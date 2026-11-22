@@ -653,9 +653,7 @@ class VlmJudge:
             **measured,
         )
         # someone at one of the household's vehicles: the policy's rule (ADR-0032)
-        return apply_rule(
-            policy, verdict, people, shown=subject is None or bool(subject), at=at
-        )
+        return apply_rule(policy, verdict, people, shown=subject is None or bool(subject), at=at)
 
 
 def vlm_judge(config: VidetteConfig, backend: VlmBackend, client: VisionClient) -> VlmJudge:
