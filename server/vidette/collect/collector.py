@@ -106,6 +106,52 @@ def collect_health(dataset: Path, now: float) -> CollectHealth | None:
 
 
 @dataclass(frozen=True)
+class CollectLimits:
+    """What a collector's state file says about its folder, for the archive's early run
+    (ADR-0039). None: not known (no collector there, or one from before the limits were
+    written)."""
+
+    max_size_bytes: int | None  # --max-size
+    min_free_bytes: int | None  # --min-free
+    prune_min_age_s: float | None  # --prune-min-age; None also when it does not prune
+    not_kept_at: tuple[float, ...]  # motion clips lost, the last 24 h
+
+
+def collect_limits(dataset: Path) -> CollectLimits:
+    """Read `dataset`'s collector state for its limits and lost clips. Blocking: a small
+    file. A state that cannot be read knows nothing."""
+    try:
+        data = json.loads((dataset / STATE_DIR / STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        return CollectLimits(None, None, None, ())
+    limits = data.get("limits") if isinstance(data.get("limits"), dict) else {}
+    assert isinstance(limits, dict)
+
+    def number(key: str, *, least: float = 1) -> float | None:
+        value = limits.get(key)
+        if isinstance(value, bool) or not isinstance(value, int | float) or value < least:
+            return None
+        return float(value)
+
+    cap, floor = number("max_size_bytes"), number("min_free_bytes")
+    lost = data.get("not_kept_at")
+    return CollectLimits(
+        max_size_bytes=None if cap is None else int(cap),
+        min_free_bytes=None if floor is None else int(floor),
+        prune_min_age_s=number("prune_min_age_s", least=0),
+        not_kept_at=tuple(
+            float(at) for at in (lost if isinstance(lost, list) else []) if _is_number(at)
+        ),
+    )
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+@dataclass(frozen=True)
 class CollectSettings:
     dataset: Path
     camera: str = "camera"
@@ -277,6 +323,14 @@ class Collector:
             "not_kept_at": [round(at, 1) for at in self._not_kept],
             "not_recording": self._disk_blocked,
             "not_recording_since": self._disk_blocked_since,
+            # what the archive's early run (ADR-0039) measures the folder against
+            "limits": {
+                "max_size_bytes": self.settings.limits.max_dataset_bytes,
+                "min_free_bytes": self.settings.limits.min_free_bytes,
+                "prune_min_age_s": (
+                    None if self.settings.prune is None else self.settings.prune.min_age_s
+                ),
+            },
         }
         path = self._state_path
         path.parent.mkdir(parents=True, exist_ok=True)
