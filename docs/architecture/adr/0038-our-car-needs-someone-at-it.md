@@ -89,11 +89,20 @@ read as before.
 
 ## Consequences
 
-- On the stored verdicts of 15.11 17:30 to 22.11 17:30, re-decided with these rules and no
-  model call (`scratchpad` script, numbers in the change's report): alerts 88 → 69, not
-  useful 69 → 52, useful kept 7 of 7. On 21.11 and 22.11 alone: 41 → 22 alerts, not useful
-  36 → 19, useful kept 2 of 2. Still far from one a day: what is left is mostly the
-  household itself (its own car, its own yard) with faces the face check cannot read.
+- Measured on the test deployment (not a named public dataset; the household's own
+  ratings):
+  - the stored verdicts of 15.11 17:30 to 22.11 17:30 re-decided with points 1 to 3 by
+    day only (`trust_hours: 07:00-17:00`) and no model call: alerts 88 → 69, not useful
+    69 → 52, useful kept 7 of 7; on 21.11 and 22.11 alone 41 → 22, not useful 36 → 19;
+  - the frames the live judge saw for each of the 92 alerts sent 15.11 17:30 to 22.11
+    19:00, judged again by the same cloud judge under the old and the new policy (the
+    owner's wording and `trust` at any hour), twice for the 50 alerts of 21.11 and 22.11
+    and the useful ones: not useful still firing 17.0 → 12.5 on average over the two days,
+    useful still firing 2.0 → 3.0 of 8; the 18:33 visit fires both times under the new
+    policy, with the light shone into the car as its description. Asked again, the judge
+    sends only about a third of the alerts it once sent: most were borderline;
+  - still far from one a day: what is left is mostly the household itself (its own car,
+    its own yard) with faces the face check cannot read.
 - A `passer_by` next to a household vehicle by day no longer wakes anyone. Someone who
   stops and handles the car is `car_use` or worse in the judge's words and still raised;
   someone the judge wrongly calls a passer-by by day is now missed until the evening
