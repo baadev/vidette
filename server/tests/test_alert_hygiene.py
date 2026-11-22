@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
 from test_telegram import alert, bot, callback, event
@@ -200,4 +201,43 @@ async def test_a_big_clip_is_linked_only_from_a_public_address(tmp_path: Path) -
     await alert(b, event_id)
     texts = [str(c.params.get("text")) for c in b.fake.all("editMessageText")]
     assert any("https://cams.example.org/api/v1/events/" in text for text in texts)
+    await b.db.close()
+
+
+async def test_a_clip_over_telegrams_limit_without_a_link_goes_encoded_again(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Owner TG 8371: «Весь ролик 56 МБ, больше лимита» and nothing to open. Without a
+    link a phone can open, a clip over Telegram's limit is encoded again to fit and sent;
+    with such a link it is still linked."""
+    from vidette.telegram import service as svc
+
+    calls: list[Path] = []
+
+    async def fake_fit(video: Path, max_mb: float, duration: float) -> None:
+        calls.append(video)
+        video.write_bytes(b"fitted")  # «encoded again»
+
+    async def fake_probe(path: Path) -> Any:
+        from types import SimpleNamespace
+
+        return SimpleNamespace(duration_s=48.0)
+
+    monkeypatch.setattr(svc, "UPLOAD_MAX_MB", 0.00001)
+    monkeypatch.setattr(svc, "fit", fake_fit)
+    monkeypatch.setattr(svc, "probe", fake_probe)
+    b = await bot(tmp_path, max_video_mb=0.000001)
+    b.config.server.base_url = "http://127.0.0.1:8642"  # no address a phone can open
+    event_id = await event(b, "20261118-221751")
+    row = await b.db.get_event(event_id)
+    assert row is not None and row.clip_path
+    clip = Path(row.clip_path)
+    recorded = clip.read_bytes()
+    fitted = await b.service._sendable(clip, event_id, None)
+    assert fitted is not None and fitted != clip and fitted.name.endswith("-fit.mp4")
+    assert calls == [fitted] and fitted.read_bytes() == b"fitted"
+    assert clip.read_bytes() == recorded, "the recording itself is untouched"
+    again = await b.service._sendable(clip, event_id, None)
+    assert again == fitted and len(calls) == 1, "encoded once per clip"
+    assert await b.service._sendable(clip, event_id, "https://cams.example.org/x") is None
     await b.db.close()

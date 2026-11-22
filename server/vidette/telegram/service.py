@@ -40,6 +40,7 @@ import asyncio
 import contextlib
 import logging
 import re
+import shutil
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -67,7 +68,7 @@ from vidette.core.config import (
 )
 from vidette.core.events import EventState, InProcessEventBus, Subscription
 from vidette.db import Database, EventRow, TelegramMessageRow
-from vidette.ffmpeg import MediaToolError
+from vidette.ffmpeg import MediaToolError, probe
 from vidette.label.feedback import (
     ClipNotReadyError,
     FeedbackError,
@@ -76,7 +77,7 @@ from vidette.label.feedback import (
     record,
     restore,
 )
-from vidette.linked import describe, find_linked, mosaic
+from vidette.linked import MOSAIC_DIR, describe, find_linked, fit, mosaic
 from vidette.people import decisions
 from vidette.people.decisions import FaceContext, IdentityChoice
 from vidette.people.engine import FaceEngine
@@ -297,6 +298,7 @@ class TelegramService:
         self._work: set[asyncio.Task[None]] = set()  # slow answers in flight
         self._media_tasks: dict[int, asyncio.Task[None]] = {}  # alert row → its media step
         self._excerpts: dict[str, asyncio.Future[Excerpt | None]] = {}  # event:clip → its cut
+        self._fits: dict[str, asyncio.Future[Path | None]] = {}  # event:clip → a copy that fits
         self._question_lock = asyncio.Lock()  # one question at a time, any chat
         self._asking_chat: int | None = None  # whose question is being answered
         self._assistant: Assistant | None = assistant
@@ -567,12 +569,14 @@ class TelegramService:
         sending = cut.path if cut is not None else clip
         size_mb = sending.stat().st_size / 1_000_000
         link = self._clip_link(row.id)
-        if size_mb > self._video_cap(link):
+        fitted = await self._sendable(sending, row.id, link)
+        if fitted is None:
             data["video_note"] = t("video.too_big_whole", mb=f"{size_mb:.0f}") + (
                 f'<a href="{link}">{t("video.watch_home")}</a>' if link else t("video.watch_app")
             )
             data["clip_attached"] = True
             return
+        sending = fitted
         upload = (sending.name, await asyncio.to_thread(sending.read_bytes), "video/mp4")
         album = [m for m in data.get("album") or [] if isinstance(m, int)]
         assert message.message_id is not None
@@ -627,7 +631,8 @@ class TelegramService:
         )
         size_mb = clip.stat().st_size / 1_000_000
         link = self._clip_link(event.id)
-        if size_mb > self._video_cap(link):
+        fitted = await self._sendable(clip, event.id, link)
+        if fitted is None:
             note = t("video.too_big_whole", mb=f"{size_mb:.0f}") + (
                 f'<a href="{link}">{t("video.watch_home")}</a>' if link else t("video.watch_app")
             )
@@ -635,7 +640,7 @@ class TelegramService:
                 message.chat_id, note, thread_id=message.thread_id, reply_to=message.message_id
             )
             return
-        upload = (clip.name, await asyncio.to_thread(clip.read_bytes), "video/mp4")
+        upload = (clip.name, await asyncio.to_thread(fitted.read_bytes), "video/mp4")
         await self.api.send_reply_file(
             message.chat_id, "video", upload, reply_to=message.message_id,
             thread_id=message.thread_id,
@@ -651,6 +656,42 @@ class TelegramService:
         """The biggest clip sent as a file: `max_video_mb` when a bigger one can be
         linked, else as big as Telegram takes (a link nobody can open is no help)."""
         return self.tg.max_video_mb if link else max(self.tg.max_video_mb, UPLOAD_MAX_MB)
+
+    async def _sendable(self, video: Path, event_id: str, link: str | None) -> Path | None:
+        """`video` itself when it is within the cap; a copy encoded again to fit Telegram
+        (vidette.linked.fit) when it is bigger and no link a phone can open exists (owner,
+        TG 8371: a 56 MB clip came as a note with nothing to open); None when it is
+        to be linked or the copy failed (logged), and the caller sends the note."""
+        size_mb = video.stat().st_size / 1_000_000
+        if size_mb <= self._video_cap(link):
+            return video
+        if link:
+            return None
+        key = f"{event_id}:{video}"
+        work = self._fits.get(key)
+        if work is None:
+            work = asyncio.ensure_future(self._fit_copy(video, event_id))
+            self._fits[key] = work
+            for old in list(self._fits)[:-16]:  # the last few clips only
+                if self._fits[old].done():
+                    del self._fits[old]
+        return await asyncio.shield(work)
+
+    async def _fit_copy(self, video: Path, event_id: str) -> Path | None:
+        folder = self.config.storage.media_dir / MOSAIC_DIR  # removed a day later, like mosaics
+        out = folder / f"{event_id}-{video.stem}-fit.mp4"
+        try:
+            if out.is_file() and out.stat().st_size / 1_000_000 <= UPLOAD_MAX_MB:
+                return out
+            folder.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(shutil.copyfile, video, out)
+            info = await probe(out)
+            await fit(out, UPLOAD_MAX_MB, info.duration_s)
+            return out
+        except (MediaToolError, OSError) as exc:
+            out.unlink(missing_ok=True)
+            logger.warning("could not fit %s for Telegram, the note goes: %s", video.name, exc)
+            return None
 
     async def notify_event(self, row: EventRow, *, test: bool = False) -> list[TelegramMessageRow]:
         """Alert every recipient the routing says to wake. With `test`, every recipient
@@ -792,7 +833,9 @@ class TelegramService:
                     (row.intent or {}).get("incident"),
                     camera_name=self.camera_name,
                     titles=lambda label: self._scenario_title(policy, label) if label else "",
-                    now=self._clock(), limit=2, brief=True,
+                    now=self._clock(),
+                    limit=2,
+                    brief=True,
                 )
             ),
             opinions=say.opinions_line(
@@ -1907,7 +1950,13 @@ class TelegramService:
             if intent.pop("review", None) is not None:
                 await self.db.update_event(event.id, intent=intent)
         for key in (
-            "answer", "reason", "reason_note", "label_prev", "problem", "label_pending", "mark",
+            "answer",
+            "reason",
+            "reason_note",
+            "label_prev",
+            "problem",
+            "label_pending",
+            "mark",
             "useful",
         ):
             data.pop(key, None)
