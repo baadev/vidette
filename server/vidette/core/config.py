@@ -901,10 +901,36 @@ class VehicleRuleConfig(StrictModel):
     unreadable face, a familiar neighbour and a judge that saw more people than were
     recognised included): a verdict below this scenario's level is raised to it.
     `household`: everyone the judge counted was recognised as enrolled: a verdict that
-    named `stranger` is lowered to this one. Both are scenarios of this policy."""
+    named `stranger` is lowered to this one. Both are scenarios of this policy.
+
+    `trust` (ADR-0038): scenarios whose own words say nobody touched a car (walked past,
+    drove past). When the judge named one of them, its reading stands within
+    `trust_hours` (local time; none: at any hour) and the rule raises nothing; outside
+    those hours anyone not recognised that close to a household vehicle is still the
+    `stranger` scenario. A judge that counted nobody (`persons: 0`) is never read as a
+    stranger, whatever `trust` says: a cat on the bonnet or the car driving off is not
+    someone at it."""
 
     stranger: str
     household: str | None = None
+    trust: list[str] = Field(default_factory=list)
+    trust_hours: str | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> VehicleRuleConfig:
+        if self.trust_hours is not None:
+            window_minutes(self.trust_hours, "household_vehicles.trust_hours")
+        if self.stranger in self.trust:
+            raise ValueError(
+                f"household_vehicles.trust cannot name the stranger scenario '{self.stranger}'"
+            )
+        return self
+
+    @property
+    def trust_window(self) -> tuple[int, int] | None:
+        if self.trust_hours is None:
+            return None
+        return window_minutes(self.trust_hours, "household_vehicles.trust_hours")
 
 
 class DigestRuleConfig(StrictModel):
@@ -992,7 +1018,9 @@ class PolicyConfig(StrictModel):
         if rule is None:
             return self
         scenarios = [s for level in self.levels.values() for s in level.scenarios]
-        for key, scenario in (("stranger", rule.stranger), ("household", rule.household)):
+        named = [("stranger", rule.stranger), ("household", rule.household)]
+        named += [("trust", scenario) for scenario in rule.trust]
+        for key, scenario in named:
             if scenario is not None and scenario not in scenarios:
                 found = ", ".join(scenarios) or "none: add levels first"
                 raise ValueError(

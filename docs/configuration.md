@@ -380,6 +380,8 @@ means when the judge names one of them
     household_vehicles:
       stranger: car_tampering     # anyone the face check did not recognise as enrolled
       household: car_use          # everyone recognised (optional)
+      trust: [passer_by, car_passing]   # the judge said they only walked or drove past...
+      trust_hours: "07:00-17:00"        # ...which stands in these hours (none: always)
 ```
 
 The person is the household only when the local face check recognised everyone the judge
@@ -393,6 +395,12 @@ left as the judge said. The alert says which vehicle and how the person was read
 vehicle: white hatchback · the person is not recognised as one of us"). Both are scenarios
 of this policy; `vidette validate` warns when the rule has no vehicles to work on, and when
 `household` is set while `people.enabled` is false (then nobody is recognised).
+
+Two limits ([ADR-0038](architecture/adr/0038-our-car-needs-someone-at-it.md)): a judge that
+counted nobody (a cat on the roof, the car itself driving off) raises nothing, and a
+scenario in `trust` stands as the judge said it within `trust_hours` (local clock time;
+follow the season's dusk), so someone the judge saw walk past the car by day is a
+passer-by, and after dark is still the `stranger` scenario. Nothing is trusted by default.
 
 ### Only in the digest
 

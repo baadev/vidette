@@ -11,6 +11,16 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **Fewer false alerts at the household's cars**
+  ([ADR-0038](docs/architecture/adr/0038-our-car-needs-someone-at-it.md)): the
+  household-vehicles rule no longer raises a verdict where the judge counted nobody (a cat
+  on the roof, the car itself driving off: `vehicle_rule: nobody`), and
+  `household_vehicles.trust` / `trust_hours` let the judge's own "walked past"
+  (`passer_by`, `car_passing`) stand by day (`vehicle_rule: trusted`); after dark anyone
+  not recognised at the car still wakes. An early window where the judge counted nobody
+  no longer wakes anyone at once: the whole clip decides, seconds later. On a test
+  deployment's 21.11 and 22.11, re-decided from the stored verdicts: 41 alerts → 22, not
+  useful 36 → 19, both useful ones kept.
 - **Videos asked for in plain words: a longer window, named cameras, high quality**
   ([docs/other-cameras.md](docs/other-cameras.md#each-camera-as-it-recorded)): the
   assistant's `send_clips` takes `before`/`after` (seconds around the moment, at most 300

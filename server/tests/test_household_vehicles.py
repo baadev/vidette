@@ -424,6 +424,73 @@ def test_the_rule_never_lowers_raises_without_a_frame_or_reads_an_abstention() -
     assert same.label == "car_tampering" and same.vehicle_rule == "household"
 
 
+def test_nobody_counted_is_no_stranger_at_our_vehicle() -> None:
+    """ADR-0038: a cat on the bonnet, our own car driving off with nobody in view."""
+    for said in ("animal", "car_passing", "car_use", "other"):
+        kept = apply_rule(POLICY, verdict(said, persons=0), None, shown=True)
+        assert (kept.label, kept.vehicle_rule, kept.named) == (said, "nobody", None)
+        assert not kept.alert
+    # someone the judge did not count (no answer) is still read as a stranger
+    unknown = verdict("car_use").model_copy(update={"persons": None})
+    assert apply_rule(POLICY, unknown, None, shown=True).label == "car_tampering"
+    # the judge's own critical scenario is never touched
+    hit = apply_rule(POLICY, verdict("car_damage", persons=0), None, shown=True)
+    assert hit.label == "car_damage" and hit.alert
+
+
+def local(hour: int, minute: int = 0) -> float:
+    return datetime(2026, 11, 21, hour, minute).timestamp()  # local time, as the rule reads
+
+
+def test_walking_past_our_vehicle_stands_by_day_and_wakes_at_night() -> None:
+    """ADR-0038: the judge's own "walked past" in the rule's trust hours."""
+    policy = dataclasses.replace(
+        POLICY, vehicle_trust=("passer_by", "car_passing"), vehicle_trust_hours=(7 * 60, 17 * 60)
+    )
+    day = apply_rule(policy, verdict("passer_by"), None, shown=True, at=local(11, 46))
+    assert (day.label, day.alert, day.vehicle_rule) == ("passer_by", False, "trusted")
+    night = apply_rule(policy, verdict("passer_by"), None, shown=True, at=local(20, 10))
+    assert (night.label, night.alert, night.named) == ("car_tampering", True, "passer_by")
+    edge = apply_rule(policy, verdict("passer_by"), None, shown=True, at=local(17, 0))
+    assert edge.label == "car_tampering", "the window's end is not in it"
+    # opening, loading, getting in: not trusted, raised at any hour
+    use = apply_rule(policy, verdict("car_use"), None, shown=True, at=local(11, 46))
+    assert (use.label, use.vehicle_rule) == ("car_tampering", "stranger")
+    # an unknown time is not trusted
+    assert apply_rule(policy, verdict("passer_by"), None, shown=True).label == "car_tampering"
+    # without hours the reading stands at any hour
+    always = dataclasses.replace(policy, vehicle_trust_hours=None)
+    late = apply_rule(always, verdict("passer_by"), None, shown=True, at=local(23))
+    assert late.label == "passer_by" and late.vehicle_rule == "trusted"
+    # recognised household: as before
+    ours = apply_rule(policy, verdict("passer_by"), recognised(), shown=True, at=local(23))
+    assert ours.vehicle_rule == "household"
+
+
+def test_trust_names_scenarios_of_the_policy_and_never_the_stranger_one(tmp_path: Path) -> None:
+    def with_rule(**rule: Any) -> VidetteConfig:
+        policy = {
+            "name": "home", "description": "a house",
+            "levels": {
+                "critical": {"wake": "always", "scenarios": {"car_tampering": "forces a car"}},
+                "none": {"wake": "never", "scenarios": {"passer_by": "walks past",
+                                                        "car_use": "uses a car"}},
+            },
+            "household_vehicles": {"stranger": "car_tampering", "household": "car_use", **rule},
+        }  # fmt: skip
+        return VidetteConfig.model_validate({"policies": [policy]})
+
+    cfg = with_rule(trust=["passer_by"], trust_hours="07:00-17:00")
+    text = policy_text(cfg.policies[0])
+    assert text.vehicle_trust == ("passer_by",) and text.vehicle_trust_hours == (420, 1020)
+    with pytest.raises(ValueError, match="not a scenario"):
+        with_rule(trust=["walks_by"])
+    with pytest.raises(ValueError, match="stranger scenario"):
+        with_rule(trust=["car_tampering"])
+    with pytest.raises(ValueError, match="22:00-07:00"):
+        with_rule(trust=["passer_by"], trust_hours="day")
+
+
 async def test_the_judge_applies_the_rule_to_its_answer(tmp_path: Path) -> None:
     cfg = config(tmp_path)
     # an unreadable face at our car: ordinary use is not assumed ours

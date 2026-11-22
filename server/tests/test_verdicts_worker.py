@@ -303,6 +303,34 @@ async def test_an_early_alert_comes_first_and_the_whole_clip_corrects_it(tmp_pat
     await db.close()
 
 
+async def test_an_early_window_with_nobody_in_it_waits_for_the_whole_clip(tmp_path: Path) -> None:
+    """ADR-0038: a car seeming to touch another in the first seconds, nobody in view."""
+    nobody = ALERT.model_copy(update={"persons": 0, "rationale": "A car seems to touch one."})
+    worker, judge, db, bus, intake = await setup(tmp_path, nobody)
+    events = bus.subscribe("event.*")
+    whole = incident()
+    early = whole.model_copy(update={"partial": True})
+    await intake.handle("incident.updated", early.model_dump(mode="json"))
+    row = await worker.handle(early)
+    assert row is not None and row.state == "observed", "no early wake-up with nobody counted"
+    assert row.intent is not None and row.intent["phase"] == "early"
+    assert row.intent["verdicts"][0]["alert"], "the judge's alert is kept, it only waits"
+    judge.verdict = nobody  # the whole clip still says so: the alert goes out then
+    await observed(intake, whole)
+    row = await worker.handle(whole)
+    assert row is not None and row.state == "confirmed"
+    assert await verdict_topic(events) == "event.confirmed"
+
+    someone = ALERT.model_copy(update={"persons": 1})
+    worker, judge, db2, bus, intake = await setup(tmp_path / "someone", someone)
+    early = incident().model_copy(update={"partial": True})
+    await intake.handle("incident.updated", early.model_dump(mode="json"))
+    row = await worker.handle(early)
+    assert row is not None and row.state == "confirmed", "someone counted: wakes now, as before"
+    await db.close()
+    await db2.close()
+
+
 async def test_an_early_nothing_never_hides_a_later_alert(tmp_path: Path) -> None:
     worker, judge, db, bus, intake = await setup(tmp_path, SILENT)
     confirmed = bus.subscribe("event.confirmed")

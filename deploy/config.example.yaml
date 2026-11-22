@@ -131,6 +131,8 @@ policies:
     # household_vehicles:  # with understanding.household.vehicles: someone at them is
     #   stranger: car_tampering  # this scenario unless the face check recognised them,
     #   household: car_use       # this one when it did (docs/configuration.md)
+    #   trust: [passer_by]       # the judge said they walked past: that stands...
+    #   trust_hours: "07:00-17:00"  # ...in these hours (ADR-0038)
     # digest_only:         # these go to the evening digest, not waking anyone (ADR-0033)
     #   - {scenario: lingering_at_door, cameras: [front_door], hours: "08:00-20:00"}
 

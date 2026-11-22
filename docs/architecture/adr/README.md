@@ -25,7 +25,7 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0014](0014-anonymous-identities.md) | Anonymous identities: unknown faces that come back, counted for the judge | accepted, amends 0012 and principle 4; amended by 0016 and 0034 |
 | [0015](0015-truthful-timing-and-early-verdicts.md) | The camera's clock for clips, frames by packet, an early verdict per recording | accepted, amends 0010 and 0013 |
 | [0016](0016-every-face-reversible-decisions.md) | Every face gets an identity, its sharpest moment, and decisions that can be taken back | accepted, amends 0014; amended by 0034 |
-| [0017](0017-subject-frames-other-cameras-and-questions.md) | Alerts that show their subject and can be argued with, the other cameras at that moment, and questions in plain words | accepted; amended by 0019 |
+| [0017](0017-subject-frames-other-cameras-and-questions.md) | Alerts that show their subject and can be argued with, the other cameras at that moment, and questions in plain words | accepted; amended by 0019 and 0038 |
 | [0018](0018-identity-merge-pass.md) | A merge pass joins identities that are certainly one person, audited and reversible | accepted, amends 0014 and 0016 |
 | [0019](0019-deep-analysis.md) | Deep analysis: a second look at the day's clips, on one shared slot, inside serve | accepted, amends 0013 and 0017; amended by 0021 |
 | [0020](0020-calibration-from-marks.md) | Calibration: 👍/👎 move a scenario on a camera a step quieter, never past a floor | accepted, amends 0013; amended by 0033 |
@@ -40,9 +40,10 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0029](0029-cloud-judge-may-know-the-household.md) | Opt-in: the cloud judge may know the household's names and faces | accepted, amends 0012 and 0026; amended by 0030 and 0032 |
 | [0030](0030-reference-photos-before-the-scene.md) | Reference photos come before the scene, each labelled; a late opinion never alerts with `decides: cloud` | accepted, amends 0029; amended by 0032 |
 | [0031](0031-a-new-clip-beats-an-old-one-nobody-needs.md) | Pruning: a new clip beats an old one nobody needs; faces keep their video within a quarter of the cap | accepted |
-| [0032](0032-the-household-s-own-vehicles.md) | The household's own vehicles: the judges know them, and a policy rule says who may touch them | accepted, amends 0029 and 0030 |
+| [0032](0032-the-household-s-own-vehicles.md) | The household's own vehicles: the judges know them, and a policy rule says who may touch them | accepted, amends 0029 and 0030; amended by 0038 |
 | [0033](0033-useful-or-not-and-what-it-teaches.md) | Useful or not, and what it teaches: examples for the judges, a digest at most, rules on a tap | accepted, amends 0013 and 0020 |
 | [0034](0034-one-person-one-identity-per-clip.md) | One person, one identity per clip: faces follow the person's track, and a face too small to recognise again starts no identity | accepted, amends 0012, 0013, 0014 and 0016 |
 | [0035](0035-rings-in-ram-an-encrypted-archive-and-vacation.md) | The rings live in RAM, the clips go to an encrypted archive, and vacation keeps everything | accepted, amends 0011 and 0031 |
 | [0036](0036-a-candidate-waits-for-nothing-it-does-not-need.md) | A candidate waits for nothing it does not need: two lanes, the video decoder, room in the local slot | accepted, amends 0021, 0022 and 0027 |
 | [0037](0037-only-the-household-in-view.md) | Only the household in view: `known_people: quiet` sends an alert of any level to the digest when the face check is sure | accepted, amends 0012 and 0013 |
+| [0038](0038-our-car-needs-someone-at-it.md) | Our car needs someone at it: nobody counted raises nothing, "walked past" stands by day, and an early window with nobody waits | accepted, amends 0017 and 0032 |

@@ -313,6 +313,14 @@ def early_may_alert(policy: PolicyConfig, verdict: Verdict) -> bool:
     return not policy.levels or policy.wake_for(verdict.label) is Wake.always
 
 
+def early_alert_now(policy: PolicyConfig, verdict: Verdict) -> bool:
+    """Whether an early window's alert wakes now (`early_may_alert`), and the judge
+    counted someone in it: with nobody in view the first seconds of a car manoeuvring
+    read as a touch more often than not, nobody is getting away on foot, and the whole
+    clip says whether it touched (ADR-0038)."""
+    return early_may_alert(policy, verdict) and verdict.persons != 0
+
+
 def _quiets(record: dict[str, Any] | None) -> bool:
     """The household's quiet rule sends this alert to the digest (ADR-0037)."""
     return record is not None and not record.get("kept")
@@ -1079,11 +1087,12 @@ class VerdictWorker:
         if incident.partial:
             # the first seconds alert only for levels that wake for anyone (ADR-0017): a
             # person who seems to stop in 8 s mostly walks on, and the whole clip says so;
-            # only the household, for sure, never (ADR-0037): the whole clip decides
+            # only the household, for sure, never (ADR-0037); nobody counted, never
+            # (ADR-0038): the whole clip decides
             alerting = [
                 (p, v)
                 for p, v in alerting
-                if early_may_alert(p, v) and not _quiets(self._household(intent, p, v))
+                if early_alert_now(p, v) and not _quiets(self._household(intent, p, v))
             ]
             if alerting and await self._calibrated(*alerting[0], incident.camera):
                 alerting = []  # a calibration step keeps it out of the alerts for now

@@ -510,8 +510,9 @@ class VlmJudge:
             measured["owner_wants"] = owner_wants(answer.data.get("owner_wants"))
         if policy.levels:
             return self._level_verdict(
-                answer.data, policy, measured, frames, vehicles=vehicles, people=case.people
-            )
+                answer.data, policy, measured, frames, vehicles=vehicles, people=case.people,
+                at=case.incident.started_at,
+            )  # fmt: skip
         decision = str(answer.data.get("decision", "")).lower()
         label = answer.data.get("label")
         description = answer.data.get("description")
@@ -607,6 +608,7 @@ class VlmJudge:
         *,
         vehicles: list[HouseholdVehicle] | None = None,
         people: PeopleReport | None = None,
+        at: float | None = None,
     ) -> Verdict:
         scenario = str(data.get("scenario", "")).strip().lower()
         description = data.get("description")
@@ -651,7 +653,9 @@ class VlmJudge:
             **measured,
         )
         # someone at one of the household's vehicles: the policy's rule (ADR-0032)
-        return apply_rule(policy, verdict, people, shown=subject is None or bool(subject))
+        return apply_rule(
+            policy, verdict, people, shown=subject is None or bool(subject), at=at
+        )
 
 
 def vlm_judge(config: VidetteConfig, backend: VlmBackend, client: VisionClient) -> VlmJudge:

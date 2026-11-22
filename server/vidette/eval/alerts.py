@@ -83,6 +83,7 @@ _DECIDING = (
     "verdicts/windows.py",
     "verdicts/frames.py",
     "verdicts/routed.py",
+    "verdicts/vehicles.py",
     "vlm/claude.py",
     "triage/rules.py",
     "triage/observe.py",

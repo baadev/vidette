@@ -50,6 +50,10 @@ class PolicyText:
     # the policy's household_vehicles rule (ADR-0032): (stranger, household) scenarios;
     # never told to a model, applied to its answer (vidette.verdicts.vehicles)
     vehicle_rule: tuple[str, str | None] | None = None
+    # its `trust` scenarios and `trust_hours` (ADR-0038): the judge's own "walked past"
+    # stands in those hours (minutes of the local day; None: at any hour)
+    vehicle_trust: tuple[str, ...] = ()
+    vehicle_trust_hours: tuple[int, int] | None = None
 
     def scenario_level(self, scenario: str | None) -> LevelText | None:
         return next(
@@ -80,6 +84,8 @@ def policy_text(policy: PolicyConfig, *, test_mode: bool = False) -> PolicyText:
         levels,
         min_confidence=policy.sensitivity.min_confidence,
         vehicle_rule=None if rule is None else (rule.stranger, rule.household),
+        vehicle_trust=() if rule is None else tuple(rule.trust),
+        vehicle_trust_hours=None if rule is None else rule.trust_window,
     )
 
 
@@ -207,10 +213,12 @@ class Verdict(BaseModel):
     # The household's own vehicles (ADR-0032): the id of the one the judge said a person
     # touched, opened, leaned into, looked inside, sat on or hit; how the policy's
     # household_vehicles rule read the person ("stranger": not recognised as enrolled,
-    # "household": everyone recognised); and the scenario the judge itself named when
-    # the rule replaced it (`label` is then the rule's)
+    # "household": everyone recognised; ADR-0038: "nobody", the judge counted no one, and
+    # "trusted", its own "walked past" stood in the rule's trust hours: nothing raised);
+    # and the scenario the judge itself named when the rule replaced it (`label` is then
+    # the rule's)
     household_vehicle: str | None = None
-    vehicle_rule: Literal["stranger", "household"] | None = None
+    vehicle_rule: Literal["stranger", "household", "nobody", "trusted"] | None = None
     named: str | None = None
     # With the household's examples (ADR-0033): whether this event looks like one it
     # wants to be woken for. Only ever lowers an alert to the digest, and never a

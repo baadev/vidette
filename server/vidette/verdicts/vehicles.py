@@ -25,6 +25,12 @@ shows its subject: an alert without one is an assumption, ADR-0017); the househo
 verdict that named `stranger` is lowered to `household`. An abstention and `other`
 without a vehicle stay as they were; the scenario the judge named is kept in
 `Verdict.named` when the rule replaced it.
+
+Two exceptions (ADR-0038), measured on the household's ratings: a judge that counted
+nobody (`persons: 0`: a cat on the bonnet, the car itself driving off) raises nothing
+(`vehicle_rule: nobody`), and a scenario in the rule's `trust` (its own words say nobody
+touched a car: walked past, drove past) stands within `trust_hours` (`vehicle_rule:
+trusted`); outside those hours it is raised as before.
 """
 
 from __future__ import annotations
@@ -33,10 +39,11 @@ import logging
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from vidette.core.config import HouseholdConfig, HouseholdVehicle
+from vidette.core.config import HouseholdConfig, HouseholdVehicle, in_window
 from vidette.ffmpeg import MediaToolError
 from vidette.people.report import PeopleReport
 from vidette.verdicts.base import PolicyText, Verdict
@@ -151,11 +158,32 @@ def _relabel(
     )
 
 
+def trusted(policy: PolicyText, scenario: str | None, at: float | None) -> bool:
+    """The judge named one of the rule's `trust` scenarios ("walked past") at an hour
+    when its reading stands (ADR-0038). An unknown time is not trusted: the rule raises,
+    as before."""
+    if scenario is None or scenario not in policy.vehicle_trust:
+        return False
+    window = policy.vehicle_trust_hours
+    if window is None:
+        return True
+    if at is None or at <= 0:
+        return False
+    moment = datetime.fromtimestamp(at)
+    return in_window(window, moment.hour * 60 + moment.minute)
+
+
 def apply_rule(
-    policy: PolicyText, verdict: Verdict, report: PeopleReport | None, *, shown: bool
+    policy: PolicyText,
+    verdict: Verdict,
+    report: PeopleReport | None,
+    *,
+    shown: bool,
+    at: float | None = None,
 ) -> Verdict:
     """The policy's household_vehicles rule on a verdict that names a household vehicle
-    (see the module docstring). `shown`: the judge pointed at a frame of its subject."""
+    (see the module docstring). `shown`: the judge pointed at a frame of its subject;
+    `at`: when the clip started (epoch seconds), for the rule's trust hours."""
     rule = policy.vehicle_rule
     if rule is None or verdict.household_vehicle is None or verdict.abstained:
         return verdict
@@ -164,6 +192,10 @@ def apply_rule(
         if household is not None and verdict.label == stranger:
             return _relabel(policy, verdict, household, "household")
         return verdict.model_copy(update={"vehicle_rule": "household"})
+    if verdict.persons == 0:  # no one to be a stranger: a cat, a car driving off (ADR-0038)
+        return verdict.model_copy(update={"vehicle_rule": "nobody"})
+    if trusted(policy, verdict.label, at):  # it said they walked past, by day (ADR-0038)
+        return verdict.model_copy(update={"vehicle_rule": "trusted"})
     target = policy.scenario_level(stranger)
     if target is None:
         return verdict
