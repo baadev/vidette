@@ -605,11 +605,20 @@ archive:
   vacation_bandwidth: 1MB         # ...at this rate outside the window
   settle: 30m                     # clips younger than this wait for the next run
   datasets: []                    # default: every clip folder and app-managed camera
+  early:                          # a run before a folder is full, any time (ADR-0039)
+    enabled: true
+    high_water: 0.8               # of the collector's --max-size: run now
+    low_water: 0.7                # ...then make room with copies down to this
+    disk_margin: 5GB              # run when the disk has less than --min-free plus this
+    every: 30m                    # at most one early run this often
 ```
 
 `keep_local` deletes only clips whose copy is verified and that nothing else keeps (the
 rules of `--prune-oldest`). On vacation (`vidette archive vacation on`, the bot's
-/vacation) nothing is deleted on either side.
+/vacation) nothing is deleted on either side. An early run
+([archive.md](archive.md#before-a-folder-is-full)) deletes past `keep_local` only copies
+that nothing keeps, only as much as the folder or the disk that called it needs; on
+vacation and with `keep_local: forever`, only for a low disk.
 
 ### `assistant`
 

@@ -43,7 +43,8 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0032](0032-the-household-s-own-vehicles.md) | The household's own vehicles: the judges know them, and a policy rule says who may touch them | accepted, amends 0029 and 0030; amended by 0038 |
 | [0033](0033-useful-or-not-and-what-it-teaches.md) | Useful or not, and what it teaches: examples for the judges, a digest at most, rules on a tap | accepted, amends 0013 and 0020 |
 | [0034](0034-one-person-one-identity-per-clip.md) | One person, one identity per clip: faces follow the person's track, and a face too small to recognise again starts no identity | accepted, amends 0012, 0013, 0014 and 0016 |
-| [0035](0035-rings-in-ram-an-encrypted-archive-and-vacation.md) | The rings live in RAM, the clips go to an encrypted archive, and vacation keeps everything | accepted, amends 0011 and 0031 |
+| [0035](0035-rings-in-ram-an-encrypted-archive-and-vacation.md) | The rings live in RAM, the clips go to an encrypted archive, and vacation keeps everything | accepted, amends 0011 and 0031; amended by 0039 |
 | [0036](0036-a-candidate-waits-for-nothing-it-does-not-need.md) | A candidate waits for nothing it does not need: two lanes, the video decoder, room in the local slot | accepted, amends 0021, 0022 and 0027 |
 | [0037](0037-only-the-household-in-view.md) | Only the household in view: `known_people: quiet` sends an alert of any level to the digest when the face check is sure | accepted, amends 0012 and 0013 |
 | [0038](0038-our-car-needs-someone-at-it.md) | Our car needs someone at it, and the act that matters gets judged and shown | accepted, amends 0017, 0022 and 0032 |
+| [0039](0039-archive-before-the-folder-is-full.md) | The archive runs before a folder is full, and makes room with what it copied | accepted, amends 0035 |
