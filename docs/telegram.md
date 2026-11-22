@@ -190,7 +190,9 @@ English and Russian whatever the setting. The examples below are in English; wit
   cameras ([incidents.md](incidents.md)); the same person's best frame and clip follow.
 - One camera's alerts within `collapse` (5 min) at the same or a lower level edit the
   first message ("More on this camera: 2" and their times) instead of buzzing again; a
-  higher level is a new alert.
+  higher level is a new alert. One at a level that wakes anyone also sends its own best
+  frame and clip as silent replies under the first message, at most two per alert
+  ([ADR-0038](architecture/adr/0038-our-car-needs-someone-at-it.md)).
 - One alert per event and chat, enforced by the database.
 
 The person line, one short phrase that counts people, not faces

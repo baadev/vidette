@@ -1,4 +1,4 @@
-# ADR-0038: Our car needs someone at it: nobody counted raises nothing, "walked past" stands by day, an early window with nobody waits, and an alert taken back ends its incident mode
+# ADR-0038: Our car needs someone at it, and the act that matters gets judged and shown
 
 - **Status:** accepted, amends 0032 (the household-vehicles rule), 0017 (what an early
   window may wake for) and 0022 (incident mode)
@@ -60,6 +60,27 @@ seconds later, said a car drove past or parked without touching anything.
    pre-filter skips nothing then. When the whole clip dismisses an early alert, the mode
    that alert alone started ends at once: there is no incident to keep evidence of. A mode
    another alert started or extended runs on.
+
+5. **A stretch kept only for incident mode is evidence, not a clip to judge.** In incident
+   mode a collector also keeps the stretches no motion clip covers, in 30 s pieces
+   (`stop_reason: incident mode: everything is kept`; nothing moved enough to start a
+   clip). They stay on disk and in the events list, marked `incident_stretch`, and are
+   neither pre-filtered nor judged; the pre-filter takes any clip that moved before them.
+   On 22.11 (to 19:00) such stretches were 1 447 of 3 122 clips with a sidecar, took 1 206
+   pre-filter runs and 234 verdicts, while 67 clips that moved were never looked at in
+   time: among them, the minutes after the 18:33 alert on the front door.
+6. **A later act joins the alert with its own frame and clip.** A second alert on the same
+   camera within `collapse` used to add only a line to the first alert. When the later one
+   is at a level that wakes anyone, its best frame (with the line) and its clip now go as
+   silent replies under the alert, at most two per alert: the first clip of a visit may
+   not show what it was about.
+
+On the test deployment the household also said what counts at its cars (22.11): passing by
+or standing near a car is not an alert; looking into it (a light shone in), photographing
+it or the house, touching its handles or doors is. That is policy wording, in its own
+config: `car_tampering` and `passer_by` say so, a `casing` scenario covers photographing
+the house, and `trust` there has no `trust_hours` (the judge's "walked past" stands at any
+hour).
 
 What is not changed: `car_use` by someone not recognised is still raised at any hour (the
 household's stated priority: anyone using its cars), the critical levels and the

@@ -611,6 +611,34 @@ async def test_a_series_on_one_camera_edits_the_first_alert(tmp_path: Path) -> N
     await b.db.close()
 
 
+async def test_a_later_act_that_wakes_anyone_joins_with_its_own_frame_and_clip(
+    tmp_path: Path,
+) -> None:
+    """ADR-0038: the first clip of a visit may not show what it was about."""
+    b = await bot(tmp_path)
+    first = await event(b, "20260115-101500")
+    [sent] = await alert(b, first)
+    replies_before = len(b.fake.all("sendPhoto")) + len(b.fake.all("sendVideo"))
+    second = await event(b, "20261114-170301")  # critical too, within the window
+    await alert(b, second)
+    await asyncio.gather(*list(b.service._work))
+    assert len(b.fake.all("sendMessage")) == 1, "the same level: no new push"
+    replies = [
+        c for c in b.fake.all("sendPhoto") + b.fake.all("sendVideo")
+        if json.loads(c.params.get("reply_parameters") or "{}").get("message_id")
+        == sent.message_id
+    ][replies_before:]  # fmt: skip
+    assert replies and replies[0].params["disable_notification"] == "true"
+    row = await b.db.get_telegram_message(sent.id)
+    assert row is not None and row.data["collapsed_media"] == 1
+    third = await event(b, "20261114-170402", level="elevated", scenario="person_at_house")
+    await alert(b, third)
+    await asyncio.gather(*list(b.service._work))
+    row = await b.db.get_telegram_message(sent.id)
+    assert row is not None and row.data["collapsed_media"] == 1, "a lower level: a line only"
+    await b.db.close()
+
+
 async def test_known_people_and_quiet_hours_go_to_the_digest(tmp_path: Path) -> None:
     b = await bot(tmp_path)
     sam = await event(b, "20260115-101500", level="elevated", scenario="person_at_house",

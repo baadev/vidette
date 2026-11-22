@@ -129,7 +129,7 @@ from vidette.people.quiet import household_quiet
 from vidette.people.report import PeopleReport
 from vidette.preferences.guard import lowering
 from vidette.preferences.memory import PreferenceMemory
-from vidette.triage.rules import RANK_LATER, TriageClass, rank, weak_boxes
+from vidette.triage.rules import RANK_LATER, RANK_SKIP, TriageClass, rank, weak_boxes
 from vidette.triage.service import Triager
 from vidette.triage.track import Sighting, pack, person_track, stored_sightings
 from vidette.verdicts.base import Case, FrameSet, Judge, PolicyText, Verdict, policy_text
@@ -499,7 +499,14 @@ class VerdictWorker:
                 except asyncio.QueueEmpty:
                     break
             self._count()
-            key = max(self._raw, key=lambda k: self._raw[k].ended_at or self._raw[k].started_at)
+            # newest first, and a clip that moved before any incident-mode stretch (ADR-0038)
+            key = max(
+                self._raw,
+                key=lambda k: (
+                    not self._raw[k].stretch,
+                    self._raw[k].ended_at or self._raw[k].started_at,
+                ),
+            )
             incident = self._raw.pop(key)
             waiting = self._pending.get(incident.key)
             if incident.partial and waiting is not None and not waiting.partial:
@@ -695,6 +702,19 @@ class VerdictWorker:
         row = await self._row(incident)
         if row is None or not self._judgeable(incident, row):
             return None
+        if incident.stretch and not incident.partial:
+            # kept only because incident mode was on, nothing moved (ADR-0038): evidence for
+            # the incident, never judged, and it takes no turn from a clip that moved
+            intent = dict(row.intent or {})
+            intent["triage"] = {
+                "v": 1, "class": TriageClass.skip.value, "reason": "incident_stretch",
+                "why": "kept for incident mode; nothing moved", "phase": "final",
+            }  # fmt: skip
+            await self._db.update_event(
+                row.id, intent=intent, summary="not judged: kept for incident mode, nothing moved"
+            )
+            self._decided[incident.key] = RANK_SKIP
+            return TriageClass.skip
         case = Case(incident=incident, media=tuple(Path(m) for m in incident.media))
         looked = self._clock()
         decision, observation = await self._triage.decide(

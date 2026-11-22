@@ -22,7 +22,11 @@ released; no images published from it; the last release is v0.1.3.
   deployment's 21.11 and 22.11, re-decided from the stored verdicts: 41 alerts → 22, not
   useful 36 → 19, both useful ones kept. An early alert the whole clip dismissed now ends
   the incident mode it alone started (ADR-0022's "keep everything" for 10 minutes), which
-  ran about 3 hours a day there, driven by these same false alerts.
+  ran about 3 hours a day there, driven by these same false alerts. The stretches a
+  collector keeps only for incident mode (nothing moved) are no longer pre-filtered or
+  judged, and a clip that moved goes first: on 22.11 they took 1 206 pre-filter runs while
+  67 clips that moved were never looked at in time. A later alert that wakes anyone and
+  joins an earlier one on the same camera now sends its own frame and clip under it.
 - **Videos asked for in plain words: a longer window, named cameras, high quality**
   ([docs/other-cameras.md](docs/other-cameras.md#each-camera-as-it-recorded)): the
   assistant's `send_clips` takes `before`/`after` (seconds around the moment, at most 300

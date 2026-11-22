@@ -49,6 +49,8 @@ CLIPS_DIR = "clips"
 FRAMES_DIR = "frames"
 PARTIAL_DIR = ".partial"
 EARLY_DIR = ".early"
+# The stop reason of a stretch kept only because incident mode was on (nothing moved)
+INCIDENT_STRETCH = "incident mode: everything is kept"
 EARLY_KEEP_S = 3600.0  # early windows are pruned after an hour: the clip supersedes them
 PART_SUFFIX = ".mkv.part"
 MIN_FRAMES, MAX_FRAMES = 4, 8

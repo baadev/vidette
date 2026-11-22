@@ -134,6 +134,7 @@ ALERT_TOPIC = "event.confirmed"
 UPLOAD_MAX_MB = 49.0  # Telegram takes a bot's video up to 50 MB: the cap without a link
 INCIDENT_WAIT_S = 8.0  # the alert waits this long for its links to other cameras, no more
 LINKED_MEDIA = 2  # the same person's other clips sent under an alert, at most
+COLLAPSED_MEDIA = 2  # later acts of a visit sent with their clip under its alert, at most
 REFRESH_TOPICS = frozenset({"event.updated", "event.dismissed"})  # the whole clip, judged
 EARLY_MARK = ".early"  # a clip path inside a dataset's early windows
 MAX_DIGEST_EVENTS = 5000
@@ -1180,10 +1181,43 @@ class TelegramService:
         data = dict(last.data)
         line = say.extra_line(row.started_at, said(verdict), now=self._clock())
         data["extra"] = [*(data.get("extra") or []), line]
+        # a later act that wakes anyone (ADR-0038): its own frame and clip under the alert,
+        # not only a line; the first clip of the visit may not show what it was about
+        policy = self._policy(row.policy or verdict.get("policy"))
+        media = policy is not None and policy.wake_for(verdict.get("label")) is Wake.always
+        media = media and int(data.get("collapsed_media", 0)) < COLLAPSED_MEDIA
+        if media:
+            data["collapsed_media"] = int(data.get("collapsed_media", 0)) + 1
         await self.db.update_telegram_message(last.id, data=data)
         self.status.collapsed += 1
         await self._edit(last.id)
+        if media and last.message_id is not None:
+            self._spawn(self._send_collapsed(last, row, line), "collapsed media")
         return await self.db.get_telegram_message(last.id)
+
+    async def _send_collapsed(
+        self, message: TelegramMessageRow, event: EventRow, line: str
+    ) -> None:
+        """A collapsed alert's best frame, with its line, then its clip, as replies to the
+        alert it joined (ADR-0038)."""
+        assert message.message_id is not None
+        frames, clip = self._media_for(event)
+        caption: str | None = escape(line)
+        if frames:
+            upload = (frames[0].name, await asyncio.to_thread(frames[0].read_bytes), "image/jpeg")
+            await self.api.send_reply_file(
+                message.chat_id, "photo", upload, reply_to=message.message_id,
+                thread_id=message.thread_id, caption=caption,
+            )  # fmt: skip
+            caption = None
+        cut = await self._excerpt(event, clip) if clip is not None else None
+        sending = cut.path if cut is not None else clip
+        if sending is not None and sending.stat().st_size / 1_000_000 <= self.tg.max_video_mb:
+            upload = (sending.name, await asyncio.to_thread(sending.read_bytes), "video/mp4")
+            await self.api.send_reply_file(
+                message.chat_id, "video", upload, reply_to=message.message_id,
+                thread_id=message.thread_id, caption=caption,
+            )  # fmt: skip
 
     async def _edit(self, row_id: int) -> None:
         """Render an alert again; when Telegram cannot be reached, it waits in the queue."""

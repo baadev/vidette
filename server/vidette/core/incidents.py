@@ -62,6 +62,9 @@ class Incident(BaseModel):
     # The early window of a recording still in progress (a clip folder's `.early/`): judged
     # at once so an alert need not wait; the whole clip follows under the same id.
     partial: bool = False
+    # A stretch a clip folder's collector kept only because incident mode was on (ADR-0022):
+    # nothing moved enough to start a clip. Kept as evidence, never judged (ADR-0038)
+    stretch: bool = False
     # When each stage happened upstream (epoch seconds): the camera woke or the motion gate
     # opened, the first frame, the early window, the clip closed, the source picked it up.
     timeline: dict[str, float] = Field(default_factory=dict)

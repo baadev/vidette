@@ -46,4 +46,4 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0035](0035-rings-in-ram-an-encrypted-archive-and-vacation.md) | The rings live in RAM, the clips go to an encrypted archive, and vacation keeps everything | accepted, amends 0011 and 0031 |
 | [0036](0036-a-candidate-waits-for-nothing-it-does-not-need.md) | A candidate waits for nothing it does not need: two lanes, the video decoder, room in the local slot | accepted, amends 0021, 0022 and 0027 |
 | [0037](0037-only-the-household-in-view.md) | Only the household in view: `known_people: quiet` sends an alert of any level to the digest when the face check is sure | accepted, amends 0012 and 0013 |
-| [0038](0038-our-car-needs-someone-at-it.md) | Our car needs someone at it: nobody counted raises nothing, "walked past" stands by day, an early window with nobody waits, and an alert taken back ends its incident mode | accepted, amends 0017, 0022 and 0032 |
+| [0038](0038-our-car-needs-someone-at-it.md) | Our car needs someone at it, and the act that matters gets judged and shown | accepted, amends 0017, 0022 and 0032 |

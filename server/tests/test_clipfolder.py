@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from vidette.api.app import create_app
 from vidette.clipfolder import SOURCE, ClipFolderSource, clip_incident, stamp_from_name
+from vidette.collect.clips import INCIDENT_STRETCH
 from vidette.core.config import ClipFolderConfig, VidetteConfig, validate_config_text
 from vidette.core.events import InProcessEventBus
 from vidette.runtime import AppRuntime
@@ -274,3 +275,15 @@ def test_wiring_a_collected_clip_becomes_an_event_with_snapshot_and_clip(
         assert clip.status_code == 200 and clip.headers["content-type"] == "video/mp4"
         folders = client.get("/api/v1/system").json()["clip_folders"]
         assert folders[0]["clips_total"] == 1 and folders[0]["exists"] is True
+
+
+def test_a_stretch_kept_for_incident_mode_is_marked(tmp_path: Path) -> None:
+    """ADR-0038: the collector's incident-mode stretch (nothing moved) is never judged."""
+    root = tmp_path / "door"
+    moved = collected_clip(root, "20261122-183322")
+    stretch = collected_clip(root, "20261122-183626")
+    data = json.loads(stretch.with_suffix(".json").read_text())
+    stretch.with_suffix(".json").write_text(json.dumps({**data, "stop_reason": INCIDENT_STRETCH}))
+    folder = ClipFolderConfig(path=root, camera="front_door")
+    assert not clip_incident(folder, moved).stretch
+    assert clip_incident(folder, stretch).stretch

@@ -365,6 +365,38 @@ async def test_a_skipped_clip_is_never_judged_and_says_why(tmp_path: Path) -> No
     await db.close()
 
 
+async def test_an_incident_mode_stretch_is_kept_and_never_looked_at(tmp_path: Path) -> None:
+    """ADR-0038: a stretch kept only because incident mode was on (nothing moved) takes no
+    turn from the pre-filter or the judge, and a clip that moved goes before it."""
+    worker, judge, triager, db, intake = await triage_setup(tmp_path)
+    stretch = item("cam-now", name="stretch").model_copy(update={"stretch": True})
+    await intake.handle("incident.closed", stretch.model_dump(mode="json"))
+    assert await worker.triage(stretch) is TriageClass.skip
+    row = await db.get_event_by_source(stretch.source, stretch.source_id)
+    assert row is not None and row.state == "observed" and row.intent is not None
+    assert row.intent["triage"]["reason"] == "incident_stretch"
+    assert row.summary == "not judged: kept for incident mode, nothing moved"
+    assert triager.looked == [] and judge.seen == []
+
+    worker.start()
+    try:
+        moved = item("cam-now", ended_ago=30, name="moved")  # older, but it moved
+        later_stretch = item("cam-now", name="stretch2").model_copy(update={"stretch": True})
+        for clip in (moved, later_stretch):
+            await intake.handle("incident.closed", clip.model_dump(mode="json"))
+        worker._raw[moved.key] = moved  # both waiting for the pre-filter at once
+        worker._raw[later_stretch.key] = later_stretch
+        await worker._bus.publish("incident.closed", moved.model_dump(mode="json"))
+        for _ in range(200):
+            if worker.status.judged == 1 and not worker.working:
+                break
+            await asyncio.sleep(0.02)
+        assert judge.seen == [moved.source_id] and triager.looked == [(moved.source_id, False)]
+    finally:
+        await worker.stop()
+        await db.close()
+
+
 async def test_now_before_later_newest_first_and_later_only_when_idle(tmp_path: Path) -> None:
     worker, _judge, _triager, db, _intake = await triage_setup(tmp_path)
     pending: dict[str, Incident] = {}

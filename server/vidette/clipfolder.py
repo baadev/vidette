@@ -38,7 +38,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from vidette.collect.clips import CLIPS_DIR, EARLY_DIR, ClipMeta, load_early, load_meta
+from vidette.collect.clips import (
+    CLIPS_DIR,
+    EARLY_DIR,
+    INCIDENT_STRETCH,
+    ClipMeta,
+    load_early,
+    load_meta,
+)
 from vidette.core.config import ClipFolderConfig
 from vidette.core.events import InProcessEventBus
 from vidette.core.incidents import Incident, Phase, as_payload, incident_topic
@@ -122,6 +129,7 @@ def clip_incident(folder: ClipFolderConfig, clip: Path) -> Incident:
         ended_at=max(started, ended),
         media=[str(clip), *(str(frame) for frame in frames if frame.is_file())],
         timeline=clip_timeline(meta, clip),
+        stretch=meta is not None and meta.stop_reason.startswith(INCIDENT_STRETCH),
     )
 
 
