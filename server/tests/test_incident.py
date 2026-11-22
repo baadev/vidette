@@ -351,6 +351,48 @@ async def test_an_alert_starts_incident_mode_and_stores_its_links(tmp_path: Path
     await db.close()
 
 
+async def test_an_early_alert_the_whole_clip_dismissed_ends_its_incident_mode(
+    tmp_path: Path,
+) -> None:
+    """ADR-0038: no incident to keep evidence of; one another alert shares is kept."""
+    cfg = config(tmp_path, look=False)
+    db = Database(cfg.storage.database)
+    await db.connect()
+    now = time.time()
+    clock = [now]
+    bus = InProcessEventBus()
+    service = IncidentService(cfg, db, bus, clock=lambda: clock[0])
+    service.start()
+    early = await an_event(db, "street", "street", now - 10, state="confirmed",
+                           label="car_damage", level="critical")  # fmt: skip
+    await service.for_alert(early)
+    assert service.active(now) is not None
+    clock[0] = now + 20
+    await db.update_event("street", state="dismissed")
+    await bus.publish("event.dismissed", {"id": "street"})
+    for _ in range(50):
+        await asyncio.sleep(0.01)
+        if service.active(clock[0]) is None:
+            break
+    mode = read_incident(service.mode_path)
+    assert mode is not None and mode.until == now + 20, "ended when it was taken back"
+    assert service.active(now + 21) is None
+
+    # two alerts in one incident: taking one back keeps the other's
+    clock[0] = now + 100
+    first = await an_event(db, "yard", "yard", now + 90, state="confirmed",
+                           label="person_at_house", level="elevated")  # fmt: skip
+    await service.for_alert(first)
+    second = await an_event(db, "door", "door", now + 110, state="confirmed",
+                            label="car_damage", level="critical")  # fmt: skip
+    clock[0] = now + 115
+    await service.for_alert(second)
+    assert not service.taken_back(second), "the incident began with another alert"
+    assert service.active(now + 300) is not None
+    await service.stop()
+    await db.close()
+
+
 async def test_an_alert_a_calibration_step_quietened_starts_no_incident_mode(
     tmp_path: Path,
 ) -> None:

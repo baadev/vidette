@@ -6,6 +6,8 @@
         the stretches its motion gate did not cut
     vidette serve: the pre-filter never skips a clip from those minutes, and the judge is
         told what the alert was
+    vidette serve: an early alert the whole clip dismissed ─▶ the mode it alone started
+        ends now (ADR-0038: there is no incident to keep evidence of)
 
 A plain file next to serve's database, written atomically: the collectors are separate
 processes (one per camera) that already read serve's config for `--prune-oldest`; a file
@@ -86,6 +88,31 @@ def write_incident(path: Path, mode: IncidentMode, *, now: float | None = None) 
         os.chmod(tmp, 0o600)
     tmp.replace(path)
     return mode
+
+
+def end_incident(path: Path, event_id: str, started_at: float, *, now: float) -> bool:
+    """End the incident mode `event_id` started on its own, now: its alert was taken back
+    (an early alert the whole clip dismissed, ADR-0038). Nothing changes when another
+    alert started or extended it (it names another event, or began before this one), or
+    when it is over. Returns whether it ended."""
+    current = read_incident(path)
+    if (
+        current is None
+        or not current.active(now)
+        or current.event_id != event_id
+        or current.since < started_at - 1.0
+    ):
+        return False
+    ended = IncidentMode(
+        since=current.since, until=now, event_id=current.event_id, camera=current.camera,
+        level=current.level, label=current.label,
+    )  # fmt: skip
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(asdict(ended)) + "\n", encoding="utf-8")
+    with contextlib.suppress(OSError):
+        os.chmod(tmp, 0o600)
+    tmp.replace(path)
+    return True
 
 
 class IncidentWatch:

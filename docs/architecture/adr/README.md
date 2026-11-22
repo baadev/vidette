@@ -30,7 +30,7 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0019](0019-deep-analysis.md) | Deep analysis: a second look at the day's clips, on one shared slot, inside serve | accepted, amends 0013 and 0017; amended by 0021 |
 | [0020](0020-calibration-from-marks.md) | Calibration: 👍/👎 move a scenario on a camera a step quieter, never past a floor | accepted, amends 0013; amended by 0033 |
 | [0021](0021-pre-filter-before-the-judge.md) | A pre-filter before the live judge: a local detector decides what waits for the model | accepted, amends 0019; amended by 0022 and 0026 |
-| [0022](0022-incidents-across-cameras.md) | Incidents across cameras: nothing woken is dropped, long clips are judged around the person, an alert names the other cameras | accepted, amends 0011, 0013, 0014, 0017 and 0021; amended by 0023 |
+| [0022](0022-incidents-across-cameras.md) | Incidents across cameras: nothing woken is dropped, long clips are judged around the person, an alert names the other cameras | accepted, amends 0011, 0013, 0014, 0017 and 0021; amended by 0023 and 0038 |
 | [0023](0023-same-person-by-look-needs-a-person-and-a-second-opinion.md) | "Probably the same person" by clothes needs two sure people, a plausible gap and the model's yes | accepted, amends 0022 |
 | [0024](0024-camera-onboard-ai-as-evidence.md) | A camera's own detector is evidence for the pre-filter, never a verdict | accepted, amends 0021 |
 | [0025](0025-cameras-managed-from-the-web-app.md) | Cameras added from the web app; the server supervises their recorders | proposed |
@@ -46,4 +46,4 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0035](0035-rings-in-ram-an-encrypted-archive-and-vacation.md) | The rings live in RAM, the clips go to an encrypted archive, and vacation keeps everything | accepted, amends 0011 and 0031 |
 | [0036](0036-a-candidate-waits-for-nothing-it-does-not-need.md) | A candidate waits for nothing it does not need: two lanes, the video decoder, room in the local slot | accepted, amends 0021, 0022 and 0027 |
 | [0037](0037-only-the-household-in-view.md) | Only the household in view: `known_people: quiet` sends an alert of any level to the digest when the face check is sure | accepted, amends 0012 and 0013 |
-| [0038](0038-our-car-needs-someone-at-it.md) | Our car needs someone at it: nobody counted raises nothing, "walked past" stands by day, and an early window with nobody waits | accepted, amends 0017 and 0032 |
+| [0038](0038-our-car-needs-someone-at-it.md) | Our car needs someone at it: nobody counted raises nothing, "walked past" stands by day, an early window with nobody waits, and an alert taken back ends its incident mode | accepted, amends 0017, 0022 and 0032 |

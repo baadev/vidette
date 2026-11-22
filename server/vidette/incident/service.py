@@ -4,7 +4,8 @@ links to the other cameras, stored on the events.
     event.confirmed ─▶ for_alert(event)  (also called by the bot, before its text: the
         │                                 same work, done once per alert)
         ├─ incident mode: incident-mode.json until now + keep_for (an alert a calibration
-        │  step sends to the digest does not start one)
+        │  step sends to the digest does not start one; an early alert the whole clip
+        │  dismissed ends the one it alone started, ADR-0038)
         ├─ links (vidette.incident.link): faces, clothes on neighbouring cameras (with
         │  the judge's model asked whether the two people are the same, ADR-0023), time
         └─ stored: the alert's `intent.incident` {id, role: alert, links}; each linked
@@ -37,7 +38,13 @@ from vidette.ffmpeg import MediaToolError
 from vidette.incident.confirm import best, person_crop, same_person
 from vidette.incident.link import ConfirmFor, Link, find_links, moment
 from vidette.incident.look import Look, look_of
-from vidette.incident.mode import IncidentMode, incident_path, read_incident, write_incident
+from vidette.incident.mode import (
+    IncidentMode,
+    end_incident,
+    incident_path,
+    read_incident,
+    write_incident,
+)
 from vidette.telegram.routing import alerting_verdict
 from vidette.triage.detector import ObjectDetector
 from vidette.triage.track import Sighting, person_track, stored_sightings
@@ -90,6 +97,8 @@ class IncidentService:
         self._work: dict[str, asyncio.Future[IncidentRecord | None]] = {}
         self._subscription: Subscription | None = None
         self._task: asyncio.Task[None] | None = None
+        self._dismissed: Subscription | None = None
+        self._taken_task: asyncio.Task[None] | None = None
         self._looks: dict[str, Look | None] = {}
 
     # --- lifecycle ---------------------------------------------------------------------
@@ -98,17 +107,24 @@ class IncidentService:
         if self._task is not None or not self.config.incident.enabled:
             return
         self._subscription = self.bus.subscribe("event.confirmed")
+        self._dismissed = self.bus.subscribe("event.dismissed")
+        self._taken_task = asyncio.create_task(
+            self._run_taken(self._dismissed), name="incident-end"
+        )
         self._task = asyncio.create_task(self._run(self._subscription), name="incidents")
 
     async def stop(self) -> None:
         task, self._task = self._task, None
-        if self._subscription is not None:
-            self._subscription.close()
-            self._subscription = None
-        if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        taken, self._taken_task = self._taken_task, None
+        for subscription in (self._subscription, self._dismissed):
+            if subscription is not None:
+                subscription.close()
+        self._subscription = self._dismissed = None
+        for running in (task, taken):
+            if running is not None:
+                running.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await running
 
     async def _run(self, subscription: Subscription) -> None:
         while True:
@@ -122,6 +138,34 @@ class IncidentService:
                     await self.for_alert(row)
             except Exception:  # the loop survives anything
                 logger.exception("incident for %s failed", event_id)
+
+    async def _run_taken(self, subscription: Subscription) -> None:
+        """Dismissed events: only one the incident file names is looked up."""
+        while True:
+            _topic, payload = await subscription.get()
+            event_id = payload.get("id")
+            mode = read_incident(self.mode_path)
+            if not isinstance(event_id, str) or mode is None or mode.event_id != event_id:
+                continue
+            try:
+                row = await self.db.get_event(event_id)
+                if row is not None:
+                    self.taken_back(row)
+            except Exception:  # the loop survives anything
+                logger.exception("incident end for %s failed", event_id)
+
+    def taken_back(self, row: EventRow) -> bool:
+        """An alert the whole clip dismissed (an early alert, ADR-0038): the incident mode
+        it alone started ends now, so the cameras stop keeping everything for nothing."""
+        try:
+            ended = end_incident(self.mode_path, row.id, row.started_at, now=self._clock())
+        except OSError as exc:
+            logger.warning("incident mode of %s not ended: %s", row.id, exc)
+            return False
+        if ended:
+            logger.info("incident mode ended: the alert %s on %s was taken back", row.id,
+                        row.camera)  # fmt: skip
+        return ended
 
     # --- incident mode -------------------------------------------------------------------
 

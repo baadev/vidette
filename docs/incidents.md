@@ -89,6 +89,10 @@ An alert (not one a [calibration](calibration.md) step sent to the digest) makes
 - the judge is told, in one line, that a camera alerted minutes before, and to judge only
   what its frames show.
 
+When the whole clip dismisses an early alert, the incident mode that alert alone started
+ends at once ([ADR-0038](architecture/adr/0038-our-car-needs-someone-at-it.md)); one that
+another alert started or extended runs on.
+
 A missing or unreadable file means no incident: incident mode can only keep more.
 
 ## Long clips are judged around the person

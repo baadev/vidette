@@ -20,7 +20,9 @@ released; no images published from it; the last release is v0.1.3.
   not recognised at the car still wakes. An early window where the judge counted nobody
   no longer wakes anyone at once: the whole clip decides, seconds later. On a test
   deployment's 21.11 and 22.11, re-decided from the stored verdicts: 41 alerts → 22, not
-  useful 36 → 19, both useful ones kept.
+  useful 36 → 19, both useful ones kept. An early alert the whole clip dismissed now ends
+  the incident mode it alone started (ADR-0022's "keep everything" for 10 minutes), which
+  ran about 3 hours a day there, driven by these same false alerts.
 - **Videos asked for in plain words: a longer window, named cameras, high quality**
   ([docs/other-cameras.md](docs/other-cameras.md#each-camera-as-it-recorded)): the
   assistant's `send_clips` takes `before`/`after` (seconds around the moment, at most 300

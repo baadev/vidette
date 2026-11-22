@@ -1,7 +1,7 @@
-# ADR-0038: Our car needs someone at it: nobody counted raises nothing, "walked past" stands by day, and an early window with nobody waits
+# ADR-0038: Our car needs someone at it: nobody counted raises nothing, "walked past" stands by day, an early window with nobody waits, and an alert taken back ends its incident mode
 
-- **Status:** accepted, amends 0032 (the household-vehicles rule) and 0017 (what an early
-  window may wake for)
+- **Status:** accepted, amends 0032 (the household-vehicles rule), 0017 (what an early
+  window may wake for) and 0022 (incident mode)
 - **Date:** 2026-11-22
 
 ## Context
@@ -55,6 +55,12 @@ seconds later, said a car drove past or parked without touching anything.
    nobody in view nobody is getting away on foot, and the whole clip shows whether the car
    touched.
 
+4. **An alert taken back ends the incident mode it alone started.** Incident mode
+   (ADR-0022) keeps everything on every camera for `keep_for` after an alert, and the
+   pre-filter skips nothing then. When the whole clip dismisses an early alert, the mode
+   that alert alone started ends at once: there is no incident to keep evidence of. A mode
+   another alert started or extended runs on.
+
 What is not changed: `car_use` by someone not recognised is still raised at any hour (the
 household's stated priority: anyone using its cars), the critical levels and the
 protections of ADR-0033 are untouched, and a household recognised by the face check is
@@ -75,7 +81,16 @@ read as before.
   November; it should follow the season.
 - An early `car_damage` with nobody in view alerts about 10 to 30 s later (the whole clip's
   verdict), never not at all: the whole clip is judged as every clip is.
-- Compute, storage: none. Latency: as above, only for early windows with nobody counted.
+- Incident mode, which every alert starts for 10 minutes on every camera, ran about 3
+  hours a day on 21.11 and 22.11 (30 and 34 starts), and its clips were 35 to 39 % of all
+  clips: 3 359 clips since 21.11, none of them an alert, 2 916 never judged at all (they
+  aged out of the queue). It is a consequence of the false alerts, not a source of them:
+  re-decided with points 1 to 3, the starts on those days fall from 30 and 34 to 18 and
+  22 and the time from 3.0 and 3.3 hours to 1.6 and 2.0; point 4 takes off the rest of
+  what an alert the whole clip took back would have kept.
+- Compute: less, through less incident mode (the Mac decodes and pre-filters every clip
+  kept then). Storage: less, the same way. Latency: as above, only for early windows with
+  nobody counted.
 
 ## Alternatives considered
 
