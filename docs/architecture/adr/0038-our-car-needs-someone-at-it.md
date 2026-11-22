@@ -10,16 +10,19 @@ The household asked for fewer false alerts: its goal is at most one a day. Its o
 of the alerts sent from 15.11 17:30 to 22.11 17:30 (88 alerts, 76 rated): 69 not useful, 7
 useful, 12 not rated. Since the household-vehicles rule went live (ADR-0032, 20.11 19:10)
 the front door camera made most of them: on 21.11 and 22.11 (to 17:30), 41 alerts, 36 not
-useful, 2 useful. Of those 36, the rule had raised 25 to `car_tampering` (critical, `wake:
-always`, so no learned preference could lower them; the judges' own `owner_wants` said "no"
-on most), and 5 more were `car_damage` from the first seconds of a clip with nobody in it.
+useful, 2 useful, 3 not rated. Of those 36, the rule had raised 22 to `car_tampering`
+(critical, `wake: always`, so no learned preference could lower them; the cloud judge's own
+`owner_wants` said "no" on most), 4 more were `car_damage` from the first seconds of a clip
+with nobody in it, and the household in its own yard (faces unreadable) made 5.
 
-What the judge itself had said under those raised alerts (`Verdict.named`):
+What the judge itself had said under all the alerts the rule raised since it went live
+(`Verdict.named`, 20.11 19:10 to 22.11 17:30):
 
 | The judge said | raised alerts | useful | what the frames show |
 |---|---|---|---|
 | nobody in view (`persons: 0`): an animal, the car moving | 7 | 0 | a cat on the car's roof, our own car parking or driving off |
-| `passer_by` (walks past, "not touching") with a household vehicle | 12 | 1 | people walking along the parked car by day; the useful one after dark, someone crouching by it |
+| `passer_by` (walks past, "not touching") with a household vehicle | 11 | 1 | people walking along the parked car by day; the useful one after dark, someone crouching by it |
+| `household_member` (the cloud judge's own guess from the reference photos) | 1 | 0 | someone walking past with a bag |
 | `car_use` (opens, loads, gets in) | 8 | 1 | the household loading its own car, faces unreadable from the high camera |
 
 The answer field asks for the vehicle "a person touches, opens, leans into, looks inside,
