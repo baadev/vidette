@@ -253,7 +253,10 @@ class AppRuntime:
         # the encrypted off-site copy of the clips, at night (ADR-0035)
         self.archive: ArchiveWorker | None = None
         if config.archive.enabled:
-            self.archive = ArchiveWorker(config, emit=self.emit)
+            self.archive = ArchiveWorker(
+                config, emit=self.emit,
+                tell=self.telegram.archive_failing if self.telegram is not None else None,
+            )  # fmt: skip
         self._merge_task: asyncio.Task[None] | None = None
         self._workers_started = False
 

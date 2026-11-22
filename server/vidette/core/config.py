@@ -1640,6 +1640,36 @@ class ManagedCamerasConfig(StrictModel):
         return self
 
 
+class ArchiveEarlyConfig(StrictModel):
+    """An archive run before a clip folder is full (ADR-0039): `vidette serve` looks at the
+    clip folders every minute and runs the archive at once, any time of day, when one of
+    them holds `high_water` of its collector's `--max-size`, when its disk has less than
+    the collector's `--min-free` plus `disk_margin` free, or when its collector lost a clip
+    since the last run. After the copy, clips with a verified copy that nothing else keeps
+    go, oldest first, until the folder is down to `low_water` (and the disk back above the
+    floor plus twice the margin): those older than `keep_local` first, younger ones only
+    while room is still needed."""
+
+    enabled: bool = True
+    high_water: float = Field(default=0.80, gt=0, lt=1)  # share of the collector's --max-size
+    low_water: float = Field(default=0.70, gt=0, lt=1)  # making room goes down to this share
+    disk_margin: str = "5GB"  # above the collectors' --min-free floor
+    every: str = "30m"  # at most one early run this often, counted from the last run's start
+
+    @model_validator(mode="after")
+    def _check(self) -> ArchiveEarlyConfig:
+        from vidette.units import parse_size
+
+        if self.low_water >= self.high_water:
+            raise ValueError("archive.early.low_water must be below archive.early.high_water")
+        try:
+            parse_size(self.disk_margin)
+        except ValueError as exc:
+            raise ValueError(f"archive.early.disk_margin: {exc}") from None
+        _duration(self.every, "archive.early.every")
+        return self
+
+
 class ArchiveConfig(StrictModel):
     """Off-site copies of the collected clips (ADR-0035, docs/archive.md): each clip,
     encrypted on this machine with `age`, goes to an SSH host or a folder (a NAS, a USB
@@ -1674,6 +1704,8 @@ class ArchiveConfig(StrictModel):
     # The folders to copy; default: every clip folder (`clip_folders`) and every camera
     # added from the web app.
     datasets: list[Path] = Field(default_factory=list)
+    # A run before a folder is full, any time of day (ADR-0039).
+    early: ArchiveEarlyConfig = Field(default_factory=ArchiveEarlyConfig)
 
     @model_validator(mode="after")
     def _check(self) -> ArchiveConfig:

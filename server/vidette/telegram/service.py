@@ -2317,6 +2317,18 @@ class TelegramService:
             return not exc.transient
         return True
 
+    # --- the archive failing (ADR-0039) ------------------------------------------------------
+
+    async def archive_failing(self, error: str) -> None:
+        """The archive cannot copy (its target is unreachable, most often): one line to the
+        owner (the first allowed chat), in the alerts topic, without a sound. The worker
+        calls it once a day; raises when Telegram did not take it, so it is tried again."""
+        for chat in self.tg.allowed_chats[:1]:
+            await self.api.send_message(
+                chat, t("storage.failing", what=escape(error)[:200]),
+                thread_id=self._thread(chat, "alerts"), silent=True, once=True,
+            )  # fmt: skip
+
     # --- the paid model's daily cap (ADR-0028) ---------------------------------------------
 
     async def ask_over_cap(self, question: OverCap) -> None:

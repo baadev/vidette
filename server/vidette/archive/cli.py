@@ -3,6 +3,8 @@
     vidette archive keygen                     a key pair; the private key stays here (0600)
     vidette archive check                      config, age, key, target: room, days, imports
     vidette archive sync [--now] [--dry-run]   one run now (--now: also outside the window)
+    vidette archive sync --early               an early run if a folder calls for one now
+                                               (ADR-0039): copy, then make room there
     vidette archive list                       what the target holds, by camera and day
     vidette archive put PATH --name NAME [--delete]
                                                a folder into kept/NAME, read back, then
@@ -30,6 +32,7 @@ from pydantic import ValidationError
 
 from vidette.archive.engine import Archiver, datasets, read_state, recipient_of
 from vidette.archive.pack import find_age, find_keygen
+from vidette.archive.pressure import pressures
 from vidette.archive.target import ArchiveError, parse_target
 from vidette.collect.prune import default_serve_config
 from vidette.core.config import VidetteConfig, _interpolate_node
@@ -52,6 +55,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     sync = actions.add_parser("sync", help="one archive run now")
     sync.add_argument("--now", action="store_true", help="also outside archive.window")
     sync.add_argument("--dry-run", action="store_true", help="count, copy and delete nothing")
+    sync.add_argument("--early", action="store_true",
+                      help="run only if a folder is near its cap or its disk near the floor, "
+                      "then make room there (as vidette serve does by itself)")  # fmt: skip
     actions.add_parser("list", help="what the target holds")
     put = actions.add_parser("put", help="a folder into kept/NAME, verified, kept until "
                              "deleted by hand")  # fmt: skip
@@ -114,7 +120,18 @@ def run(args: argparse.Namespace) -> int:
         if args.archive_command == "check":
             return _check(config, archiver)
         if args.archive_command == "sync":
-            report = archiver.run(ignore_window=args.now, dry_run=args.dry_run)
+            pressure = None
+            if args.early:
+                started = read_state(config).get("started")
+                since = float(started) if isinstance(started, int | float) else 0.0
+                pressure = pressures(config, time.time(), since=since)
+                if not pressure:
+                    print("no folder is near its cap or its disk near the floor: nothing to do")
+                    return 0
+                for one in pressure:
+                    print(f"early: {one.line()}")
+            report = archiver.run(ignore_window=args.now, dry_run=args.dry_run,
+                                  pressure=pressure)  # fmt: skip
             print(("dry run · " if args.dry_run else "") + report.line())
             for note in report.notes:
                 print(f"  note: {note}")
@@ -219,10 +236,21 @@ def _check(config: VidetteConfig, archiver: Archiver) -> int:
         print(f"dataset   {ds.camera}: {ds.path}")
     print(f"window    {archive.window} at {archive.bandwidth}/s; keep {archive.keep_days} "
           f"day(s) there, {archive.keep_local} here")  # fmt: skip
+    early = archive.early
+    if early.enabled:
+        print(f"early     past {early.high_water:.0%} of a collector's --max-size (room down "
+              f"to {early.low_water:.0%}), under its --min-free + {early.disk_margin} free, "
+              f"or a lost clip; at most every {early.every}")  # fmt: skip
+    else:
+        print("early     off: only the night window")
+    state = read_state(config)
+    started = state.get("started")
+    since = float(started) if isinstance(started, int | float) else 0.0
+    for one in pressures(config, time.time(), since=since) if early.enabled else []:
+        print(f"pressure  {one.line()}")
     vacation = read_vacation(vacation_path(config.storage.database))
     if vacation is not None:
         print("vacation  on: nothing is deleted")
-    state = read_state(config)
     last = state.get("last")
     if isinstance(last, dict):
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(last.get("started") or 0)))

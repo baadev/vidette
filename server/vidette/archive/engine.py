@@ -8,6 +8,10 @@
             on vacation) and the target keeps `min_free`
     local:  clips older than `keep_local` that have a verified copy and that nothing else
             keeps (the rules of --prune-oldest) are deleted (not on vacation)
+    room:   an early run (ADR-0039) then deletes more clips with a verified copy that
+            nothing keeps, oldest first, until each folder that called it is back under
+            `early.low_water` of its cap and its disk above the floor plus twice the
+            margin (the disk's part also on vacation: a full disk stops every camera)
     state:  archive-state.json next to the database, for /status and the next run
 
 Never raises for a clip: a failed copy is counted and the run goes on; three failures in
@@ -27,7 +31,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vidette.archive import manifest
 from vidette.archive.pack import Member, find_age, packed_stream, unpack
@@ -41,21 +45,30 @@ from vidette.archive.target import (
     parse_target,
 )
 from vidette.collect.clips import CLIPS_DIR, FRAMES_DIR
+from vidette.collect.disk import dir_size, free_bytes
 from vidette.collect.prune import (
+    FACE_SHARE,
     FACES_DIR,
+    Protection,
     ProtectionError,
     ServeStores,
     StoredClip,
+    Victim,
     clip_bytes,
     delete_clip,
     has_video,
     load_protection,
+    plan,
     stored_clips,
 )
+from vidette.collect.ring import RING_DIR
 from vidette.core.config import ArchiveConfig, VidetteConfig, in_window, window_minutes
 from vidette.paths import write_private
 from vidette.units import format_size, parse_duration, parse_size
 from vidette.vacation import Vacation, read_vacation, vacation_path
+
+if TYPE_CHECKING:
+    from vidette.archive.pressure import Pressure
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +78,10 @@ KEPT_LOG = "archive-kept.json"
 MAX_FAILURES_IN_A_ROW = 3
 RECHECK_SPACE_EVERY = 2_000_000_000  # bytes sent between two looks at the target's room
 NEAR_SPAN_S = 120.0  # the longest clip, for "near an alert" (as --prune-oldest)
+
+
+class ArchiveBusyError(ArchiveError):
+    """Another run holds the lock: not a failure, the other run does the work."""
 
 
 @dataclass(frozen=True)
@@ -148,6 +165,11 @@ class RunReport:
     removed_days: list[str] = field(default_factory=list)
     local_deleted: int = 0
     local_freed: int = 0
+    early: list[str] = field(default_factory=list)  # the cameras that called it (ADR-0039)
+    trigger: str | None = None  # why, for the log
+    made_room: int = 0  # clips deleted past keep_local for the folders that called it
+    made_room_bytes: int = 0
+    busy: bool = False  # another run held the lock: nothing was done, nothing recorded
     target_free: int | None = None
     target_bytes: int | None = None
     target_days: int = 0
@@ -159,6 +181,7 @@ class RunReport:
 
     def line(self) -> str:
         parts = [
+            f"early ({self.trigger})" if self.trigger else "",
             f"copied {self.copied} clip(s), {format_size(self.copied_bytes)}",
             f"{self.failed} failed" if self.failed else "",
             f"{self.left} left for the next run" if self.left else "",
@@ -168,7 +191,10 @@ class RunReport:
             f"deleted here: {self.local_deleted} clip(s), {format_size(self.local_freed)}"
             if self.local_deleted
             else "",
-            "on vacation: nothing deleted" if self.vacation else "",
+            f"room made: {self.made_room} more clip(s), {format_size(self.made_room_bytes)}"
+            if self.made_room
+            else "",
+            "on vacation: nothing deleted" if self.vacation and not self.made_room else "",
             f"stopped: {self.stopped}" if self.stopped else "",
             f"error: {self.error}" if self.error else "",
         ]
@@ -221,7 +247,7 @@ class Archiver:
             try:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
-                raise ArchiveError("another archive run is in progress") from None
+                raise ArchiveBusyError("another archive run is in progress") from None
             try:
                 yield
             finally:
@@ -229,31 +255,65 @@ class Archiver:
 
     # --- one run ------------------------------------------------------------------------
 
-    def run(self, *, ignore_window: bool = False, dry_run: bool = False) -> RunReport:
+    def busy(self) -> bool:
+        """Is a run in progress (in this process or another)? Takes the lock for a moment."""
+        try:
+            with self._locked():
+                return False
+        except ArchiveBusyError:
+            return True
+
+    def run(
+        self,
+        *,
+        ignore_window: bool = False,
+        dry_run: bool = False,
+        pressure: list[Pressure] | None = None,
+    ) -> RunReport:
+        """One run. `pressure` (ADR-0039): the folders that called it early; it then runs
+        outside the window too, copies their clips nothing keeps first, and makes room in
+        them after the copy. A run that finds another one in progress does nothing and
+        leaves the state file to that one (`busy`)."""
         now = self._clock()
         vacation = self.vacation()
         report = RunReport(started=now, vacation=vacation is not None)
-        state = read_state(self.config)
-        state.update({"running": True, "started": now, "target": self.target.label})
-        if not dry_run:
-            _write_state(self.config, state)
+        if pressure:
+            report.early = sorted({p.dataset.camera for p in pressure})
+            report.trigger = "; ".join(p.line() for p in pressure)
         try:
             with self._locked():
-                self._run(report, ignore_window=ignore_window, dry_run=dry_run)
-        except ArchiveError as exc:
+                state = read_state(self.config)
+                state.update({"running": True, "started": now, "target": self.target.label})
+                if not dry_run:
+                    _write_state(self.config, state)
+                try:
+                    self._run(report, ignore_window=ignore_window or bool(pressure),
+                              dry_run=dry_run, pressure=pressure or [])  # fmt: skip
+                except ArchiveError as exc:
+                    report.error = str(exc)
+                except Exception as exc:  # crash containment: the next run tries again
+                    logger.exception("archive run failed")
+                    report.error = f"{type(exc).__name__}: {exc}"
+                report.ended = self._clock()
+                if not dry_run:
+                    state.update({"running": False, "last": asdict(report)})
+                    if report.error is None and report.stopped is None:
+                        state["last_complete"] = report.ended
+                    _write_state(self.config, state)
+        except ArchiveBusyError as exc:
+            report.busy = True
             report.error = str(exc)
-        except Exception as exc:  # crash containment: the next run tries again
-            logger.exception("archive run failed")
-            report.error = f"{type(exc).__name__}: {exc}"
-        report.ended = self._clock()
-        if not dry_run:
-            state.update({"running": False, "last": asdict(report)})
-            if report.error is None and report.stopped is None:
-                state["last_complete"] = report.ended
-            _write_state(self.config, state)
+            report.ended = self._clock()
         return report
 
-    def _run(self, report: RunReport, *, ignore_window: bool, dry_run: bool) -> None:
+    def _run(
+        self,
+        report: RunReport,
+        *,
+        ignore_window: bool,
+        dry_run: bool,
+        pressure: list[Pressure] | None = None,
+    ) -> None:
         archive = self.archive
         now = report.started
         cutoff_day = _day(now - (archive.keep_days - 1) * 86400)
@@ -261,7 +321,7 @@ class Archiver:
         if not dry_run:
             with contextlib.suppress(ArchiveError):
                 self.target.clean_parts()
-        candidates = self._candidates(now, cutoff_day, report)
+        candidates = self._candidates(now, cutoff_day, report, pressure=pressure or [])
         # 1. the target keeps keep_days, and max_size with tonight's copies counted in:
         #    not on vacation
         stored = self.target.days()
@@ -322,7 +382,10 @@ class Archiver:
         # 3. this machine keeps keep_local: not on vacation
         if not report.vacation and archive.keep_local != "forever" and not dry_run:
             self._local_retention(now, report)
-        # 4. what is there now; the manifest forgets copies whose day folder is gone
+        # 4. an early run makes room in the folders that called it (ADR-0039)
+        if pressure and not dry_run:
+            self.make_room(pressure, now, report)
+        # 5. what is there now; the manifest forgets copies whose day folder is gone
         stored = self.target.days()
         report.target_days = len(stored)
         report.target_bytes = sum(day.bytes for day in stored)
@@ -368,22 +431,50 @@ class Archiver:
         return keep
 
     def _candidates(
-        self, now: float, cutoff_day: str, report: RunReport
+        self,
+        now: float,
+        cutoff_day: str,
+        report: RunReport,
+        *,
+        pressure: list[Pressure] | None = None,
     ) -> list[tuple[Dataset, StoredClip]]:
+        """Oldest first across cameras; on an early run, the clips of the folders that
+        called it that nothing keeps come first: the collector's pruner takes those next."""
         settle = parse_duration(self.archive.settle)
         cutoff = _midnight(cutoff_day)
-        found: list[tuple[float, Dataset, StoredClip]] = []
+        pressed = {p.dataset.path for p in pressure or []}
+        found: list[tuple[bool, float, Dataset, StoredClip]] = []
         for ds in datasets(self.config):
             copied = manifest.load(ds.path, target=self.target.fingerprint)
+            keep = self._protection(ds, report) if ds.path in pressed else None
             for clip in stored_clips(ds.path):
                 if clip.id in copied or not has_video(clip) or now - clip.started_at < settle:
                     continue
                 if not report.vacation and clip.started_at < cutoff:
                     report.too_old += 1
                     continue
-                found.append((clip.started_at, ds, clip))
-        found.sort(key=lambda item: (item[0], item[1].camera, item[2].id))
-        return [(ds, clip) for _at, ds, clip in found]
+                kept = keep is None or keep.reason(clip, NEAR_SPAN_S) is not None
+                found.append((kept, clip.started_at, ds, clip))
+        found.sort(key=lambda item: (item[0], item[1], item[2].camera, item[3].id))
+        return [(ds, clip) for _kept, _at, ds, clip in found]
+
+    def _stores(self) -> ServeStores:
+        people = self.config.people
+        return ServeStores(
+            None, self.config.storage.database.expanduser(), people.dir.expanduser(),
+            people.identities.dir.expanduser(),
+        )  # fmt: skip
+
+    def _protection(self, ds: Dataset, report: RunReport) -> Protection | None:
+        """What keeps the folder's clips (the rules of --prune-oldest); None, with a note,
+        when that cannot be read: then nothing there is deleted."""
+        try:
+            return load_protection(ds.path, self._stores())
+        except ProtectionError as exc:
+            note = f"{ds.camera}: nothing deleted here: {exc}"
+            if note not in report.notes:
+                report.notes.append(note)
+            return None
 
     def copy_clip(self, ds: Dataset, clip: StoredClip, throttle: Throttle | None) -> int:
         """One clip with its sidecar, key frames and face crops, as one object; recorded in
@@ -408,16 +499,9 @@ class Archiver:
 
     def _local_retention(self, now: float, report: RunReport) -> None:
         keep_s = parse_duration(self.archive.keep_local)
-        people = self.config.people
-        stores = ServeStores(
-            None, self.config.storage.database.expanduser(), people.dir.expanduser(),
-            people.identities.dir.expanduser(),
-        )  # fmt: skip
         for ds in datasets(self.config):
-            try:
-                keep = load_protection(ds.path, stores)
-            except ProtectionError as exc:
-                report.notes.append(f"{ds.camera}: nothing deleted here: {exc}")
+            keep = self._protection(ds, report)
+            if keep is None:
                 continue
             copied = manifest.load(ds.path, target=self.target.fingerprint)
             for clip in stored_clips(ds.path):
@@ -433,6 +517,70 @@ class Archiver:
                     continue
                 report.local_deleted += 1
                 report.local_freed += size
+
+    def make_room(
+        self,
+        pressure: list[Pressure],
+        now: float,
+        report: RunReport,
+        *,
+        measure: Callable[[Path], int] | None = None,
+        free: Callable[[Path], int] = free_bytes,
+    ) -> None:
+        """After an early run's copy (ADR-0039): delete clips with a verified copy that
+        nothing keeps, oldest first, until each folder that called the run for its size is
+        down to its low water and each disk that called it is back at its target, both
+        measured again now. keep_local has already taken the old ones, so what goes here
+        is younger than keep_local: only as much as is needed. Never a clip without a
+        verified copy on this target, never one something keeps (a clip kept only for its
+        faces past the faces' share of the cap gives up its video, as with
+        --prune-oldest), never one younger than the collector's --prune-min-age. On
+        vacation, and with `keep_local: forever`, only the disk is relieved: a full disk
+        stops every camera, a full folder has its own pruner."""
+        size_of = measure or (lambda path: dir_size(path, skip=(RING_DIR,)))
+        queues: dict[Path, list[Victim]] = {}
+        for p in pressure:
+            keep = self._protection(p.dataset, report)
+            if keep is None:
+                queues[p.dataset.path] = []
+                continue
+            copied = manifest.load(p.dataset.path, target=self.target.fingerprint)
+            share = p.cap_bytes * FACE_SHARE if p.cap_bytes is not None else float("inf")
+            found = plan(p.dataset.path, keep, free_bytes=float("inf"), now=now,
+                         min_age_s=p.min_age_s, span_s=NEAR_SPAN_S, face_bytes=share)  # fmt: skip
+            queues[p.dataset.path] = [v for v in found.victims if v.clip.id in copied]
+
+        def take(p: Pressure, victim: Victim) -> int:
+            try:
+                delete_clip(p.dataset.path, victim.clip, whole=victim.whole)
+            except OSError as exc:  # e.g. the collector's pruner took it a moment ago
+                report.notes.append(f"{p.dataset.camera}/{victim.clip.id} not deleted: {exc}")
+                return 0
+            report.made_room += 1
+            report.made_room_bytes += victim.size
+            return victim.size
+
+        for p in pressure:  # each folder down to its low water (keep_local forever: no)
+            forever = self.archive.keep_local == "forever"
+            if report.vacation or forever or p.low_bytes is None or not queues[p.dataset.path]:
+                continue
+            queue, need = queues[p.dataset.path], size_of(p.dataset.path) - p.low_bytes
+            while queue and need > 0:
+                need -= take(p, queue.pop(0))
+        needs: dict[int, int] = {}
+        for p in pressure:  # each disk back to its floor plus twice the margin
+            if p.disk_target_bytes is not None:
+                short = p.disk_target_bytes - free(p.dataset.path)
+                needs[p.device] = max(needs.get(p.device, 0), short)
+        for device, need in needs.items():
+            on_it = [p for p in pressure if p.device == device]
+            freed = 0
+            while freed < need:
+                ready = [p for p in on_it if queues[p.dataset.path]]
+                if not ready:
+                    break
+                oldest = min(ready, key=lambda p: queues[p.dataset.path][0].clip.started_at)
+                freed += take(oldest, queues[oldest.dataset.path].pop(0))
 
     # --- imports kept until deleted by hand ---------------------------------------------
 
