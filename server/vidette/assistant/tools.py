@@ -29,6 +29,7 @@ from vidette.core.config import OTHER_SCENARIO, PolicyConfig, VidetteConfig
 from vidette.db import Database, EventRow
 from vidette.ffmpeg import MediaToolError
 from vidette.linked import (
+    ArchiveSource,
     Linked,
     clock_text,
     describe,
@@ -210,8 +211,12 @@ class Tools:
         mark: MarkCallback | None = None,
         digest: DigestCallback | None = None,
         clock: Callable[[], float] = time.time,
+        archive: Callable[[], ArchiveSource | None] | None = None,
     ) -> None:
         self.config = config
+        # the bot's reader of clips gone from here but in the archive (ADR-0040), for the
+        # question being answered; only for videos that are sent
+        self._archive = archive
         self.db = db
         self.identities = identities
         self.camera_name = camera_name or (lambda camera: camera)
@@ -443,6 +448,8 @@ class Tools:
                 item["person"] = "yes, no face to compare"
             if clip.approximate:
                 item["time"] = "approximate"
+            if clip.restored:
+                item["from_archive"] = True
             if clip.event_id:
                 item["event_id"] = clip.event_id
             clips.append(item)
@@ -473,19 +480,22 @@ class Tools:
                 ids.append(camera)
         return ids
 
-    async def _linked(self, args: Mapping[str, Any]) -> Linked:
+    async def _linked(self, args: Mapping[str, Any], *, restore: bool = False) -> Linked:
         when = args.get("time")
         wanted = self._camera_ids(args.get("cameras"))
         before, after = _seconds(args.get("before")), _seconds(args.get("after"))
+        archive = self._archive() if restore and self._archive is not None else None
         if when in (None, "", CURRENT) or args.get("event_id"):
             row = await self._event(args.get("event_id"))
             return await find_linked(
-                row, self.config, self.db, cameras=wanted, before=before, after=after
-            )
+                row, self.config, self.db, cameras=wanted, before=before, after=after,
+                archive=archive,
+            )  # fmt: skip
         moment = parse_when(str(when), now=self._clock())
         return await find_around(
-            moment, self.config, self.db, cameras=wanted, before=before, after=after
-        )
+            moment, self.config, self.db, cameras=wanted, before=before, after=after,
+            archive=archive,
+        )  # fmt: skip
 
     async def clips_at(self, args: Mapping[str, Any]) -> Result:
         return Result(self._linked_data(await self._linked(args)))
@@ -531,8 +541,10 @@ class Tools:
         return Result(data)
 
     async def send_clips(self, args: Mapping[str, Any]) -> Result:
-        linked = await self._linked(args)
+        linked = await self._linked(args, restore=True)
         data = self._linked_data(linked)
+        if linked.archive_error:
+            data["archive"] = f"clips only in the archive, unreadable now: {linked.archive_error}"
         if args.get("quality") == "high" or self._camera_ids(args.get("cameras")):
             return await self._send_originals(linked, data)
         try:

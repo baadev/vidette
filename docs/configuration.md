@@ -614,7 +614,8 @@ archive:
 ```
 
 `keep_local` deletes only clips whose copy is verified and that nothing else keeps (the
-rules of `--prune-oldest`). On vacation (`vidette archive vacation on`, the bot's
+rules of `--prune-oldest`); a clip kept only near an alert goes too, and one kept only for
+its faces gives up its video ([ADR-0040](architecture/adr/0040-a-copy-lets-a-clip-near-an-alert-go.md)). On vacation (`vidette archive vacation on`, the bot's
 /vacation) nothing is deleted on either side. An early run
 ([archive.md](archive.md#before-a-folder-is-full)) deletes past `keep_local` only copies
 that nothing keeps, only as much as the folder or the disk that called it needs; on

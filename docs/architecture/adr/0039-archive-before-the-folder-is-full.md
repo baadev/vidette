@@ -1,6 +1,6 @@
 # ADR-0039: The archive runs before a folder is full, and makes room with what it copied
 
-- **Status:** accepted, amends 0035
+- **Status:** accepted, amends 0035; amended by 0040
 - **Date:** 2026-11-22
 
 ## Context
@@ -107,6 +107,10 @@ clips here whether or not they have a copy. Copying sooner cannot free those byt
   a clip here once it has a copy (for example: a clip kept only for being near an alert,
   with a verified copy and older than `keep_local`, may go under pressure). That changes
   what ADR-0031 and ADR-0035 promise, so it is the owner's decision and is not taken here.
+  *Update 2026-11-23: the owner decided. A clip kept only near an alert (and the video of
+  one kept for faces) may go here once it has a verified copy and is older than
+  `keep_local`; alerts, marks and labelled clips stay
+  ([ADR-0040](0040-a-copy-lets-a-clip-near-an-alert-go.md)).*
 - A folder that stays over its high water (all three on the test deployment) gets an
   early run every 30 minutes all day. Most of them copy the last half hour and delete
   little.

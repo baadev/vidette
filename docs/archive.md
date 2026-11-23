@@ -88,7 +88,8 @@ the config: no bot token or model key is needed.
 4. **Here** (not on vacation, only with `keep_local`): a clip older than `keep_local`
    with a verified copy is deleted, unless something else keeps it, by the rules of
    [`--prune-oldest`](collect.md#pruning-the-oldest-clips---prune-oldest): labels,
-   alerts and marks, the moment of an alert on any camera, faces. When the collectors'
+   alerts and marks. A clip kept only near an alert goes too, and one kept only for its
+   faces gives up its video ([below](#what-a-copy-lets-go-here)). When the collectors'
    caps make room they delete copied clips first.
 5. **Stop** when the window ends, when the target would drop under `min_free`, or when
    serve stops. What is left goes the next night; `/status` says how many.
@@ -141,6 +142,41 @@ The state of the last run is in `archive-state.json` next to serve's database, a
 🗄 Archive: last copy 03:12, 1,523 clips, 31.2 GB
 There: 4 day(s), 118 GB, 61.4 GB free
 ```
+
+## What a copy lets go here
+
+A clip that the pruner keeps only because it was recorded near an alert (the other
+cameras at that moment), or only because of its faces, stops being kept here once the
+archive holds a verified copy of it and it is older than `keep_local`
+([ADR-0040](architecture/adr/0040-a-copy-lets-a-clip-near-an-alert-go.md)):
+
+| Kept because | With a verified copy older than `keep_local` |
+|---|---|
+| labelled | stays |
+| an alert or a mark | stays |
+| near an alert | may go, whole |
+| faces | its video may go; the face report, key frames and crops stay |
+
+This holds for the collector's pruner, for `keep_local` and for early runs, but not on
+vacation and not with `keep_local: forever`. "Verified" means the copy's SHA-256 matched on
+the configured target, and its day folder is still there. On a test deployment, clips near
+an alert were 27 of the street camera's 34 GB.
+
+## Clips back from the archive, in the bot
+
+When the bot is asked for a clip that is gone here but is in the archive, it reads it back
+from the archive and sends it. This covers the 🎞 whole-clip button, the other cameras of
+an alert, and a video asked for in plain words.
+
+- While it waits, it says "📦 Getting the clip from the archive…".
+- The copy is checked against the SHA-256 recorded when it was sent, decrypted with
+  `archive.identity_file`, and unpacked into `<storage.media_dir>/restored/<camera>/`.
+- It stays there a day: a second ask within the day sends that copy at once.
+- A restored clip never enters a clip folder: it is not judged again, and no collector
+  counts it against its cap.
+- At most four clips of a camera are read back for one window.
+- When the archive's machine is off or offline, the bot says so in one line and sends
+  nothing.
 
 ## Vacation mode
 
@@ -197,7 +233,7 @@ folder deleted here. Delete an import on the target by hand when it is no longer
 | Compute | `age` encrypts at hundreds of MB/s on one core: a night of clips costs seconds of CPU. Tar and hashing are a read of each clip |
 | Storage | here: nothing extra (no encrypted copy on disk). There: about a day of clips per day kept, plus a few kB per clip |
 | Network | every clip once, at `bandwidth`: at night, and during the day for folders over their high water (about 2 GB an hour on a test deployment, a fifth of each hour at 3 MB/s, shared with the cloud judge) |
-| Latency | none for alerts: the archive runs in its own thread; day runs share the uplink |
+| Latency | none for alerts: the archive runs in its own thread; day runs share the uplink. A clip asked for that is only in the archive takes a read over the network (seconds to a minute for 20 to 60 MB) |
 
 ## Security
 

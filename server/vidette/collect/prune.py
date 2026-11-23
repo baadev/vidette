@@ -21,6 +21,12 @@ of these needs it:
 - **age**: clips younger than `--prune-min-age` (1 h), so the live verdict has time to
   arrive.
 
+**A verified copy in the archive** (ADR-0040): a clip kept only for being near an alert,
+or only for its faces, stops being kept once the archive's target holds a verified copy
+of it and it is older than the archive's `keep_local`: near an alert the whole clip may
+go, for faces only its video (the face report, key frames and crops stay). Labelled
+clips, alerts and marks stay whatever the archive holds. Not on vacation.
+
 **Faces** keep less: a clip with a sighting of an anonymous identity (ADR-0014) or a face
 decision about a known person (ADR-0016) keeps its video while it is among the newest
 such clips that fit in `FACE_SHARE` (a quarter) of the cap. Past that, when room is
@@ -57,12 +63,14 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from vidette.archive import manifest
 from vidette.archive.manifest import copied_ids
 from vidette.collect.clips import CLIPS_DIR, EARLY_DIR, FRAMES_DIR
 from vidette.collect.disk import FRAMES_RESERVE_BYTES, MIN_CLIP_BYTES, DiskState
 from vidette.core.config import PeopleConfig, StorageConfig, _interpolate_node
 from vidette.eval.dataset import LABELS_FILE, VIDEO_SUFFIXES
-from vidette.units import format_duration, format_size
+from vidette.units import format_duration, format_size, parse_duration
+from vidette.vacation import read_vacation, vacation_path
 
 logger = logging.getLogger(__name__)
 
@@ -210,6 +218,38 @@ class ServeStores:
     database: Path | None
     people_dir: Path
     identities_dir: Path
+    # the archive (ADR-0040): its target's fingerprint and keep_local, when copies there
+    # let kept clips go here; None: they do not
+    archive_target: str | None = None
+    keep_local_s: float | None = None
+
+
+@dataclass(frozen=True)
+class Release:
+    """ADR-0040: a clip kept only for being near an alert, or only for its faces, may go
+    here once the archive's target holds a verified copy and it is older than
+    `keep_local`. Near an alert the whole clip goes; for faces, only its video."""
+
+    copied: frozenset[str]  # clips with a verified copy on the archive's target
+    after_s: float  # keep_local
+
+    def frees(self, reason: str | None, clip: StoredClip, now: float) -> bool:
+        return (
+            reason in (NEAR_ALERT, FACES)
+            and clip.id in self.copied
+            and now - clip.started_at > self.after_s
+        )
+
+
+def release_for(dataset: Path, stores: ServeStores) -> Release | None:
+    """What the archive's copies let go in `dataset` now (None: nothing; also on
+    vacation, when nothing is deleted here for the archive's sake)."""
+    if stores.archive_target is None or stores.keep_local_s is None:
+        return None
+    if stores.database is not None and read_vacation(vacation_path(stores.database)) is not None:
+        return None
+    copied = manifest.load(dataset, target=stores.archive_target)
+    return Release(frozenset(copied), stores.keep_local_s)
 
 
 def default_serve_config() -> Path | None:
@@ -222,8 +262,9 @@ def default_serve_config() -> Path | None:
 
 
 def serve_stores(config: Path | None) -> ServeStores:
-    """Read only `storage` and `people` of serve's config (secrets elsewhere in it, such
-    as a bot token from the environment, are not needed and not read)."""
+    """Read only `storage`, `people` and the archive's target and `keep_local` from
+    serve's config (secrets elsewhere in it, such as a bot token from the environment, are
+    not needed and not read)."""
     if config is None:
         people = PeopleConfig()
         return ServeStores(None, None, people.dir, people.identities.dir)
@@ -249,7 +290,30 @@ def serve_stores(config: Path | None) -> ServeStores:
         first = exc.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
         raise ProtectionError(f"{config}: {where}: {first['msg']}") from None
-    return ServeStores(config, storage.database.expanduser(), people.dir, people.identities.dir)
+    unset: set[str] = set()  # an archive section that cannot be read lets nothing more go
+    archive = _interpolate_node(raw.get("archive") or {}, os.environ, unset)
+    target, keep_s = (None, None) if unset else _archive_release(archive)
+    return ServeStores(config, storage.database.expanduser(), people.dir, people.identities.dir,
+                       archive_target=target, keep_local_s=keep_s)  # fmt: skip
+
+
+def _archive_release(raw: object) -> tuple[str | None, float | None]:
+    """The archive's target fingerprint and keep_local from serve's `archive` section;
+    (None, None) when it is off, keeps everything here, or cannot be read (fail safe:
+    nothing more goes)."""
+    from vidette.archive.target import ArchiveError, parse_target
+
+    if not isinstance(raw, dict) or raw.get("enabled") is not True:
+        return None, None
+    target, keep = raw.get("target"), str(raw.get("keep_local") or "forever")
+    if not isinstance(target, str) or not target or keep == "forever":
+        return None, None
+    try:
+        options = raw.get("ssh_options")
+        found = parse_target(target, options if isinstance(options, list) else None)
+        return found.fingerprint, parse_duration(keep)
+    except (ArchiveError, ValueError):
+        return None, None
 
 
 class _Places:
@@ -550,18 +614,26 @@ def plan(
     span_s: float,
     face_bytes: float = float("inf"),
     copied: set[str] | None = None,
+    release: Release | None = None,
 ) -> PrunePlan:
     """The oldest prunable clips that free at least `free_bytes` (all of them for inf):
     whole clips nothing needs, and the video of clips kept for their faces beyond the
     newest `face_bytes` of such videos. Nothing younger than `min_age_s` is touched.
     Clips in `copied` (a verified archive copy exists, ADR-0035) go first: deleting them
-    loses nothing."""
+    loses nothing. With `release` (ADR-0040), a clip kept only near an alert with an old
+    enough copy counts as needed by nothing, and one kept for faces gives up its video."""
     clips = stored_clips(dataset)
     why = {clip.id: keep.reason(clip, span_s) for clip in clips}
     over: set[str] = set()  # kept for faces, but past the share: the video may go
+    for clip in clips if release is not None else []:
+        if release is not None and release.frees(why[clip.id], clip, now):
+            if why[clip.id] == FACES:
+                over.add(clip.id)
+            else:
+                why[clip.id] = None
     used = 0
     for clip in reversed(clips):  # newest first
-        if why[clip.id] == FACES and has_video(clip):
+        if why[clip.id] == FACES and has_video(clip) and clip.id not in over:
             used += video_bytes(dataset, clip)
             if used > face_bytes:
                 over.add(clip.id)
@@ -695,18 +767,26 @@ class Pruner:
             f"younger than {format_duration(self.settings.min_age_s)}; clips with faces keep "
             f"their video in {format_size(cap_bytes * self.settings.face_share)}, then their "
             "key frames and report"
+            + (
+                f"; near an alert or for faces only until the archive holds a copy and they "
+                f"are older than {format_duration(stores.keep_local_s)}"
+                if stores.keep_local_s is not None
+                else ""
+            )
         )
 
     def preview(self, disk: DiskState) -> str:
         """What a prune would see now (for --check); deletes nothing."""
         try:
-            keep = load_protection(self.dataset, self.stores())
+            stores = self.stores()
+            keep = load_protection(self.dataset, stores)
         except ProtectionError as exc:
             return f"on, but nothing can be pruned: {exc}"
         cap = disk.limits.max_dataset_bytes
         found = plan(self.dataset, keep, free_bytes=float("inf"), now=self._clock(),
                      min_age_s=self.settings.min_age_s, span_s=self.settings.span_s,
-                     face_bytes=cap * self.settings.face_share)  # fmt: skip
+                     face_bytes=cap * self.settings.face_share,
+                     release=release_for(self.dataset, stores))  # fmt: skip
         result = self._result(found, disk, error=None)
         videos = f" and the video of {result.trimmed} kept for faces" if result.trimmed else ""
         return (
@@ -720,16 +800,19 @@ class Pruner:
         cap = disk.limits.max_dataset_bytes
         target = int(cap * PRUNE_TO)
         try:
-            keep = load_protection(self.dataset, self.stores())
+            stores = self.stores()
+            keep = load_protection(self.dataset, stores)
+            now = self._clock()
             found = plan(
                 self.dataset,
                 keep,
                 free_bytes=disk.dataset_bytes - target,
-                now=self._clock(),
+                now=now,
                 min_age_s=self.settings.min_age_s,
                 span_s=self.settings.span_s,
                 face_bytes=cap * self.settings.face_share,
                 copied=copied_ids(self.dataset),
+                release=release_for(self.dataset, stores),
             )
         except ProtectionError as exc:
             return self._done(self._result(None, disk, error=str(exc)))
