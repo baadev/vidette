@@ -1693,7 +1693,8 @@ class ArchiveConfig(StrictModel):
     max_size: str | None = None  # a cap on the archive: the oldest days go first
     min_free: str = "20GB"  # nothing is sent while the target has less free than this
     # Local clips older than this go once their copy is verified and nothing else keeps
-    # them (labels, alerts, marks, faces: the same rules as --prune-oldest). "forever":
+    # them (labels, alerts, marks: the same rules as --prune-oldest; a clip kept only near
+    # an alert goes too, one kept for faces gives up its video, ADR-0040). "forever":
     # the collectors' caps alone decide, as without an archive.
     keep_local: str = "forever"
     window: str = "01:00-07:00"  # local time; may wrap midnight

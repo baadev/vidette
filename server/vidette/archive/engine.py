@@ -49,8 +49,10 @@ from vidette.collect.disk import dir_size, free_bytes
 from vidette.collect.prune import (
     FACE_SHARE,
     FACES_DIR,
+    NEAR_ALERT,
     Protection,
     ProtectionError,
+    Release,
     ServeStores,
     StoredClip,
     Victim,
@@ -60,6 +62,7 @@ from vidette.collect.prune import (
     load_protection,
     plan,
     stored_clips,
+    video_bytes,
 )
 from vidette.collect.ring import RING_DIR
 from vidette.core.config import ArchiveConfig, VidetteConfig, in_window, window_minutes
@@ -165,6 +168,8 @@ class RunReport:
     removed_days: list[str] = field(default_factory=list)
     local_deleted: int = 0
     local_freed: int = 0
+    released: int = 0  # of those, kept near an alert or for faces until copied (ADR-0040)
+    released_bytes: int = 0
     early: list[str] = field(default_factory=list)  # the cameras that called it (ADR-0039)
     trigger: str | None = None  # why, for the log
     made_room: int = 0  # clips deleted past keep_local for the folders that called it
@@ -189,6 +194,12 @@ class RunReport:
             f"{format_size(self.target_free or 0)} free",
             f"removed there: {', '.join(self.removed_days)}" if self.removed_days else "",
             f"deleted here: {self.local_deleted} clip(s), {format_size(self.local_freed)}"
+            + (
+                f" ({self.released} kept near an alert or for faces until copied, "
+                f"{format_size(self.released_bytes)})"
+                if self.released
+                else ""
+            )
             if self.local_deleted
             else "",
             f"room made: {self.made_room} more clip(s), {format_size(self.made_room_bytes)}"
@@ -497,26 +508,48 @@ class Archiver:
         )  # fmt: skip
         return sent.bytes
 
+    def _release(self, ds: Dataset, report: RunReport) -> Release | None:
+        """ADR-0040: copies on this target older than keep_local let clips kept only near an
+        alert, or for their faces, go here (never on vacation, nor with keep_local
+        forever)."""
+        if report.vacation or self.archive.keep_local == "forever":
+            return None
+        copied = manifest.load(ds.path, target=self.target.fingerprint)
+        return Release(frozenset(copied), parse_duration(self.archive.keep_local))
+
     def _local_retention(self, now: float, report: RunReport) -> None:
         keep_s = parse_duration(self.archive.keep_local)
         for ds in datasets(self.config):
             keep = self._protection(ds, report)
             if keep is None:
                 continue
+            release = self._release(ds, report)
             copied = manifest.load(ds.path, target=self.target.fingerprint)
             for clip in stored_clips(ds.path):
                 if now - clip.started_at <= keep_s:
                     break  # oldest first: the rest is younger
-                if clip.id not in copied or keep.reason(clip, NEAR_SPAN_S) is not None:
+                if clip.id not in copied:
                     continue
-                size = clip_bytes(ds.path, clip)
+                reason = keep.reason(clip, NEAR_SPAN_S)
+                freed = reason is not None and release is not None and release.frees(
+                    reason, clip, now
+                )
+                if reason is not None and not freed:
+                    continue
+                whole = reason in (None, NEAR_ALERT)  # for faces only the video goes
+                if not whole and not has_video(clip):
+                    continue
+                size = clip_bytes(ds.path, clip) if whole else video_bytes(ds.path, clip)
                 try:
-                    delete_clip(ds.path, clip, whole=True)
+                    delete_clip(ds.path, clip, whole=whole)
                 except OSError as exc:
                     report.notes.append(f"{ds.camera}/{clip.id} not deleted: {exc}")
                     continue
                 report.local_deleted += 1
                 report.local_freed += size
+                if freed:
+                    report.released += 1
+                    report.released_bytes += size
 
     def make_room(
         self,
@@ -547,7 +580,8 @@ class Archiver:
             copied = manifest.load(p.dataset.path, target=self.target.fingerprint)
             share = p.cap_bytes * FACE_SHARE if p.cap_bytes is not None else float("inf")
             found = plan(p.dataset.path, keep, free_bytes=float("inf"), now=now,
-                         min_age_s=p.min_age_s, span_s=NEAR_SPAN_S, face_bytes=share)  # fmt: skip
+                         min_age_s=p.min_age_s, span_s=NEAR_SPAN_S, face_bytes=share,
+                         release=self._release(p.dataset, report))  # fmt: skip
             queues[p.dataset.path] = [v for v in found.victims if v.clip.id in copied]
 
         def take(p: Pressure, victim: Victim) -> int:
