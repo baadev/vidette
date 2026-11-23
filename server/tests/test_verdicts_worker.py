@@ -435,3 +435,67 @@ async def test_a_whole_clip_without_a_person_track_is_judged_with_its_early_mome
     assert verdict.alert and shown is moment, "the early moment's words and frames"
     assert record["plan"][0]["early"] is True and verdict.person_at_s is None
     await db.close()
+
+
+async def _clip(path: Path) -> Path:
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
+        "-i", "testsrc2=size=320x180:rate=15", "-t", "4", "-g", "15", "-pix_fmt", "yuv420p",
+        str(path),
+    )  # fmt: skip
+    assert await proc.wait() == 0
+    return path
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+async def test_a_stronger_second_look_stops_or_words_an_alert(tmp_path: Path) -> None:
+    """ADR-0042: its sure "not an alert" stops the alert; its alert lends its words."""
+    clip = await _clip(tmp_path / "clip.mp4")
+    second_look = {"model": "stronger", "frames": 4, "veto_at": 0.8}
+    cases = [
+        (Verdict(alert=False, confidence=0.9, label="passer_by",
+                 rationale="A woman walks past the car."), "dismissed", "passer_by"),
+        (Verdict(alert=False, confidence=0.6, label="passer_by",
+                 rationale="Maybe walks past."), "confirmed", "door_handle"),
+        (Verdict(alert=True, confidence=0.7, label="door_handle",
+                 rationale="A man pulls the car door handle twice."), "confirmed", "door_handle"),
+        (Verdict(alert=False, abstained=True, rationale="unsure"), "confirmed", "door_handle"),
+    ]  # fmt: skip
+    for n, (looked, state, label) in enumerate(cases):
+        folder = tmp_path / f"c{n}"
+        worker, _judge, db, _bus, intake = await setup(
+            folder, ALERT, understanding={"judge": {"second_look": second_look},
+                                          "vlm": {"cloud": {"preset": "anthropic",
+                                                            "api_key": "test-key"}}},
+        )  # fmt: skip
+        worker._second_look = ScriptedJudge(looked)
+        item = incident().model_copy(update={"media": [str(clip)]})
+        await observed(intake, item)
+        row = await worker.handle(item)
+        assert row is not None and row.state == state, n
+        record = (row.intent or {})["verdicts"][0]
+        assert record["label"] == label and record["second_look"]["model"] is None
+        if n == 0:
+            assert record["second_look"]["vetoed"] == "door_handle"
+            assert record["rationale"] == "A woman walks past the car."
+        if n == 2:
+            assert record["rationale"] == "A man pulls the car door handle twice."
+        if n in (1, 3):
+            assert record["rationale"] == "A person pulls the handle."
+        assert len(worker._second_look.seen) == 1  # type: ignore[attr-defined]
+        assert len(worker._second_look.seen[0][0].frames.paths) == 4  # type: ignore[attr-defined,union-attr]
+        await db.close()
+
+    early_folder = tmp_path / "early"
+    worker, _judge, db, _bus, intake = await setup(
+        early_folder, ALERT, understanding={"judge": {"second_look": second_look},
+                                            "vlm": {"cloud": {"preset": "anthropic",
+                                                              "api_key": "test-key"}}},
+    )  # fmt: skip
+    worker._second_look = ScriptedJudge(cases[0][0])
+    early = incident().model_copy(update={"partial": True, "media": [str(clip)]})
+    await intake.handle("incident.updated", early.model_dump(mode="json"))
+    row = await worker.handle(early)
+    assert row is not None and row.state == "confirmed", "an early window is not looked at"
+    assert worker._second_look.seen == []  # type: ignore[attr-defined]
+    await db.close()

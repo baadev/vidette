@@ -50,3 +50,4 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0039](0039-archive-before-the-folder-is-full.md) | The archive runs before a folder is full, and makes room with what it copied | accepted, amends 0035; amended by 0040 |
 | [0040](0040-a-copy-lets-a-clip-near-an-alert-go.md) | A copy in the archive lets a clip near an alert go here, and the bot brings it back | accepted, amends 0031, 0035 and 0039 |
 | [0041](0041-a-near-miss-at-our-car-and-what-the-frames-show.md) | A near miss at our car, and only what the frames show | accepted, amends 0032 and 0038 |
+| [0042](0042-a-second-look-before-an-alert.md) | A stronger model looks again before an alert goes out | accepted, amends 0026 and 0027 |

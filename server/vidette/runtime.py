@@ -226,6 +226,7 @@ class AppRuntime:
             camera_ai=self.camera_ai,
             preferences=self.preferences,
             test_mode=self.test_mode,
+            second_look=self._make_second_look(),
         )
         self.telegram: TelegramService | None = None
         telegram = config.notifications.telegram
@@ -429,6 +430,23 @@ class AppRuntime:
         client = make_client(endpoint, ledger=self.vlm_ledger, gate=self.gate_for(endpoint))
         self._vlm_clients.append(client)
         return vlm_judge(self.config, backend, client)
+
+    def _make_second_look(self) -> Judge | None:
+        """A stronger cloud model's look at an alert (ADR-0042): the cloud's key, limits
+        and budget gate, its own model and prices, its calls counted apart."""
+        settings = self.config.understanding.judge.second_look
+        if settings is None or self.config.understanding.vlm.cloud is None:
+            return None
+        endpoint = dataclasses.replace(
+            endpoint_for(self.config, VlmBackend.cloud),
+            model=settings.model, prices=settings.prices,
+        )  # fmt: skip
+        client = make_client(
+            endpoint, ledger=KeyedLedger(self.vlm_ledger, "second-"),
+            gate=self.gate_for(endpoint),
+        )  # fmt: skip
+        self._vlm_clients.append(client)
+        return vlm_judge(self.config, VlmBackend.cloud, client)
 
     def _make_deep(self) -> DeepWorker:
         """Deep analysis (ADR-0019) on the judge's own endpoint, its calls counted apart."""

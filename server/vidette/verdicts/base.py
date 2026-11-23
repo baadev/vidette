@@ -224,6 +224,9 @@ class Verdict(BaseModel):
     # wants to be woken for. Only ever lowers an alert to the digest, and never a
     # protected one (vidette.preferences.guard); None when no examples were given.
     owner_wants: OwnerWants | None = None
+    # A stronger model's second look at the alert (ADR-0042): its model, scenario, level,
+    # confidence, words, whether it alerted, and `vetoed` (the scenario it stopped)
+    second_look: dict[str, Any] | None = None
 
     def opinion(self, judge: JudgeKind) -> Opinion | None:
         return next((o for o in self.opinions if o.judge == judge), None)

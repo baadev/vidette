@@ -238,6 +238,23 @@ frame of the camera that sees the vehicle; a missing or unreadable one is left o
 `vidette validate` says so. Nothing changes until a policy says what an interaction means
 (`household_vehicles`, [below](#someone-at-the-households-vehicles)).
 
+### A second look
+
+```yaml
+understanding:
+  judge:
+    second_look:                  # off unless set (ADR-0042)
+      model: claude-sonnet-5-5    # a stronger model on understanding.vlm.cloud's key
+      frames: 8                   # over the whole clip, where the picture changed
+      veto_at: 0.8                # its "not an alert" this sure stops the alert
+      prices: {usd_per_mtok_in: 2.0, usd_per_mtok_out: 10.0}
+```
+
+Every alert of a whole clip is judged again by that model before it goes out; its alert
+lends the alert its words, its sure "no" stops it. An early window is not looked at again
+(its clip is). About 5 to 7 s and one stronger call per alert
+([ADR-0042](architecture/adr/0042-a-second-look-before-an-alert.md)).
+
 ### Preferences
 
 What the household finds useful, learned from its 👍 useful / 👎 not useful under alerts

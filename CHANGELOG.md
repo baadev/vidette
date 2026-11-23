@@ -11,6 +11,14 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **A second look before an alert goes out**
+  ([ADR-0042](docs/architecture/adr/0042-a-second-look-before-an-alert.md),
+  `understanding.judge.second_look`, off by default): a stronger cloud model judges every
+  alert of a whole clip again over 8 frames of the whole clip; its sure "not an alert"
+  stops it, its alert lends the alert its words. On a test deployment's 24-alert
+  description eval it described 21 right and invented none (the cheap judge: 10 right, 8
+  invented); on 62 rated alerts it took not-useful alerts from 20 to 15 and kept every
+  useful one.
 - **A near miss at the household's car, and only what the frames show**
   ([ADR-0041](docs/architecture/adr/0041-a-near-miss-at-our-car-and-what-the-frames-show.md)):
   `household_vehicle` also names a household vehicle another vehicle hits or passes within

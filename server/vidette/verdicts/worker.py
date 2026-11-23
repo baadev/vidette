@@ -399,8 +399,10 @@ class VerdictWorker:
         camera_ai: CameraAiHint | None = None,
         preferences: PreferenceMemory | None = None,
         test_mode: testmode.TestMode | None = None,
+        second_look: Judge | None = None,
     ) -> None:
         self._test_mode = test_mode  # `/test`: the household counts as strangers
+        self._second_look = second_look  # a stronger model's look at an alert (ADR-0042)
         self._camera_ai = camera_ai
         self._preferences = preferences
         self._triage = triage
@@ -1082,6 +1084,8 @@ class VerdictWorker:
                 verdict, shown, windowed = await self._judge_windows(judge, case, policy, planned)
                 chosen = shown
                 case = replace(case, frames=shown)
+            if not incident.partial and counts_as_alert(policy, verdict):
+                verdict = await self.second_look(case, policy, verdict)
             results.append((policy, verdict))
         answered = self._clock()
 
@@ -1415,6 +1419,58 @@ class VerdictWorker:
                 return stored
 
         return made
+
+    async def second_look(self, case: Case, policy: PolicyConfig, verdict: Verdict) -> Verdict:
+        """A stronger model looks at the whole clip again before an alert goes out
+        (ADR-0042, `understanding.judge.second_look`): frames where the picture changed,
+        the same policy. Its sure "not an alert" stops the alert; its alert lends the
+        alert its words. No answer, an unsure one or a failure: the alert as it was."""
+        settings = self._config.understanding.judge.second_look
+        video = first_video(case)
+        if self._second_look is None or settings is None or video is None:
+            return verdict
+        try:
+            frames = await frame_set(
+                Case(incident=case.incident, media=(video,)), settings.frames,
+                work_dir=self._media_dir / "second-look",
+            )  # fmt: skip
+            text = policy_text(policy, test_mode=case.household_unknown)
+            other = await self._second_look.judge(replace(case, frames=frames), text)
+        except Exception as exc:  # never in the way of an alert
+            logger.warning("second look at %s failed: %s", case.incident.source_id, exc)
+            return verdict
+        alert = counts_as_alert(policy, other)
+        look: dict[str, Any] = {
+            "model": other.model, "label": other.label, "level": other.level, "alert": alert,
+            "confidence": other.confidence, "rationale": other.rationale,
+            "frames": len(frames.paths),
+        }  # fmt: skip
+        spent: dict[str, Any] = {
+            "vlm_calls": verdict.vlm_calls + other.vlm_calls,
+            "images_sent": verdict.images_sent + other.images_sent,
+            "cost_usd": None
+            if verdict.cost_usd is None and other.cost_usd is None
+            else (verdict.cost_usd or 0.0) + (other.cost_usd or 0.0),
+        }
+        if other.error is not None or other.abstained:
+            return verdict.model_copy(update={"second_look": look, **spent})
+        if not alert and other.confidence is not None and other.confidence >= settings.veto_at:
+            logger.info(
+                "second look stopped the alert %s (%s): %s %.2f",
+                case.incident.source_id, verdict.label, other.label, other.confidence,
+            )  # fmt: skip
+            return verdict.model_copy(
+                update={
+                    "alert": False, "label": other.label, "level": other.level,
+                    "confidence": other.confidence, "rationale": other.rationale,
+                    "second_look": {**look, "vetoed": verdict.label}, **spent,
+                }
+            )  # fmt: skip
+        if alert and other.rationale:  # the stronger model's words for what it saw
+            return verdict.model_copy(
+                update={"rationale": other.rationale, "second_look": look, **spent}
+            )
+        return verdict.model_copy(update={"second_look": look, **spent})
 
     async def _windows(
         self, case: Case, chosen: FrameSet | None, row: EventRow
@@ -1830,6 +1886,7 @@ def verdict_record(policy: PolicyConfig, verdict: Verdict) -> dict[str, Any]:
                 ("vehicle_rule", verdict.vehicle_rule),
                 ("named", verdict.named),
                 ("owner_wants", verdict.owner_wants),
+                ("second_look", verdict.second_look),
             )
             if value is not None
         },

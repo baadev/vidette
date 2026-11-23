@@ -644,6 +644,20 @@ _RENAMED_JUDGE_KEYS = {
 }
 
 
+class SecondLookConfig(StrictModel):
+    """A stronger cloud model looks again at an alert of a whole clip before it goes out
+    (ADR-0042): `frames` frames chosen where the picture changed over the whole clip, the
+    same policy. Its "not an alert", at least `veto_at` sure, stops the alert (the event is
+    dismissed with its words); its alert keeps the first judge's scenario and level and
+    lends the alert its description. An early window is never looked at again (its clip
+    is). It uses understanding.vlm.cloud's key, limits and budget, with its own prices."""
+
+    model: str = Field(min_length=1)  # e.g. claude-sonnet-5-5
+    frames: int = Field(default=8, ge=2, le=16)
+    veto_at: float = Field(default=0.8, ge=0.5, le=1.0)
+    prices: VlmPrices = Field(default_factory=VlmPrices)
+
+
 class JudgeRouteConfig(StrictModel):
     """Who judges which clip while the local model is the judge, and who decides when
     two judges disagree (docs/cloud-judge.md, ADR-0026, ADR-0027).
@@ -665,6 +679,7 @@ class JudgeRouteConfig(StrictModel):
     candidates: list[str] = Field(
         default_factory=lambda: ["person", "possible_person", "light_motion", "camera_person"]
     )
+    second_look: SecondLookConfig | None = None  # ADR-0042: off unless set
 
     @model_validator(mode="before")
     @classmethod
@@ -815,6 +830,11 @@ class UnderstandingConfig(StrictModel):
             raise ValueError(
                 f"understanding.judge.mode is {self.judge.mode} but understanding.vlm has no "
                 "cloud: section; add one (docs/cloud-judge.md)"
+            )
+        if self.judge.second_look is not None and self.vlm.cloud is None:
+            raise ValueError(
+                "understanding.judge.second_look needs a cloud: section in understanding.vlm "
+                "(its key and limits; docs/cloud-judge.md)"
             )
         return self
 

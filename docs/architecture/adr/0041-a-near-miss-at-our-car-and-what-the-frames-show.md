@@ -28,7 +28,7 @@ Three things made the wrong alert:
 3. Acts were named from a single frame: a lean, a raised phone.
 
 A description-accuracy eval of 24 alerts of 15.11 to 23.11 (ground truth written by hand
-from the clips; numbers in the change's report) found the cloud judge's live descriptions
+from the clips; [ADR-0042](0042-a-second-look-before-an-alert.md)) found the cloud judge's live descriptions
 correct in 10, partly right in 6 and inventing an act in 8; the same frames under this
 decision's prompt and policy: 13 correct, 3 inventing.
 
