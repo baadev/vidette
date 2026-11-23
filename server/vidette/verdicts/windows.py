@@ -68,6 +68,9 @@ class Window:
     # the edge of the picture (a hand at the bottom edge, half out of view)
     zoom_last: Box | None = None
     activity: bool = False  # the frames chosen where the picture changed, as without windows
+    # the early window's frames, judged again with the whole clip: a vehicle that brushed
+    # past the household's car in the first seconds may be gone from the rest (ADR-0041)
+    early: bool = False
 
     def record(self) -> dict[str, object]:
         out: dict[str, object] = {
@@ -82,6 +85,8 @@ class Window:
             out["zoom_last"] = [round(v, 4) for v in self.zoom_last]
         if self.activity:
             out["activity"] = True
+        if self.early:
+            out["early"] = True
         if self.still_s:
             out["still_s"] = round(self.still_s, 1)
         return out
@@ -180,6 +185,15 @@ def activity_window(frames: FrameSet) -> Window:
     return Window(
         start=min(times, default=0.0), end=max(times, default=0.0),
         times=times, crop=None, last=False, still_s=0.0, activity=True,
+    )  # fmt: skip
+
+
+def early_window(frames: FrameSet) -> Window:
+    """The early window's frames as one more window of the whole clip (ADR-0041)."""
+    times = [t for t in frames.times if t is not None]
+    return Window(
+        start=min(times, default=0.0), end=max(times, default=0.0),
+        times=times, crop=None, last=False, still_s=0.0, early=True,
     )  # fmt: skip
 
 

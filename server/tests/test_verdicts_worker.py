@@ -321,6 +321,14 @@ async def test_an_early_window_with_nobody_in_it_waits_for_the_whole_clip(tmp_pa
     assert row is not None and row.state == "confirmed"
     assert await verdict_topic(events) == "event.confirmed"
 
+    ours = nobody.model_copy(update={"household_vehicle": "hatchback"})
+    worker, judge, db3, bus, intake = await setup(tmp_path / "ours", ours)
+    early = incident().model_copy(update={"partial": True})
+    await intake.handle("incident.updated", early.model_dump(mode="json"))
+    row = await worker.handle(early)
+    assert row is not None and row.state == "confirmed", "our car brushed: at once (ADR-0041)"
+    await db3.close()
+
     someone = ALERT.model_copy(update={"persons": 1})
     worker, judge, db2, bus, intake = await setup(tmp_path / "someone", someone)
     early = incident().model_copy(update={"partial": True})
@@ -378,4 +386,52 @@ async def test_the_whole_clip_waiting_is_never_replaced_by_its_early_window(
     assert not pending[whole.key].partial
     worker._take(pending, ("incident.updated", incident().model_dump(mode="json")))
     assert len(pending) == 1, "an update that is not an early window is not judged"
+    await db.close()
+
+
+def test_the_early_moment_at_our_car_is_judged_again_with_the_whole_clip(tmp_path: Path) -> None:
+    """ADR-0041: a vehicle that brushed the household's car in the first seconds may be
+    gone from the rest of the clip; its frames are judged again, first."""
+    from vidette.verdicts.base import FrameSet
+    from vidette.verdicts.worker import early_moment, with_early_moment
+
+    frames = []
+    for n in (1, 2):
+        path = tmp_path / f"{n}.jpg"
+        path.write_bytes(b"\xff\xd8\xff\xd9")
+        frames.append({"path": str(path), "t": float(n)})
+    brushed = {"alert": True, "household_vehicle": "hatchback", "persons": 0}
+    intent = {"phase": "early", "verdicts": [brushed], "frames": frames}
+    moment = early_moment(intent)
+    assert moment is not None and moment.times == [1.0, 2.0]
+    assert early_moment({**intent, "phase": "final"}) is None
+    assert early_moment({**intent, "verdicts": [{**brushed, "persons": 1}]}) is None, "people"
+    assert early_moment({**intent, "verdicts": [{**brushed, "household_vehicle": None}]}) is None
+    assert early_moment({**intent, "frames": [{"path": str(tmp_path / "gone.jpg")}]}) is None
+    chosen = FrameSet([tmp_path / "1.jpg"], [5.0], "activity")
+    track, windows, sets = with_early_moment(None, moment, chosen)  # type: ignore[misc]
+    assert track == [] and [w.early for w in windows] == [True, False]
+    assert sets[0] is moment and sets[1] is chosen and windows[1].activity
+    assert with_early_moment(None, None, chosen) is None
+
+
+async def test_a_whole_clip_without_a_person_track_is_judged_with_its_early_moment(
+    tmp_path: Path,
+) -> None:
+    from vidette.verdicts.base import FrameSet
+    from vidette.verdicts.worker import with_early_moment
+
+    worker, judge, db, _bus, _intake = await setup(tmp_path, ALERT)
+    frame = tmp_path / "1.jpg"
+    frame.write_bytes(b"\xff\xd8\xff\xd9")
+    moment = FrameSet([frame], [1.0], "early")
+    chosen = FrameSet([frame], [6.0], "activity")
+    planned = with_early_moment(None, moment, chosen)
+    assert planned is not None
+    case = Case(incident(), frames=chosen)
+    verdict, shown, record = await worker._judge_windows(
+        judge, case, worker._config.policies[0], planned
+    )
+    assert verdict.alert and shown is moment, "the early moment's words and frames"
+    assert record["plan"][0]["early"] is True and verdict.person_at_s is None
     await db.close()

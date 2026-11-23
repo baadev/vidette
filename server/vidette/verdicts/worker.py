@@ -141,7 +141,14 @@ from vidette.verdicts.routed import (
     is_candidate,
     pending_local,
 )
-from vidette.verdicts.windows import Window, activity_window, plan, real_times, window_frames
+from vidette.verdicts.windows import (
+    Window,
+    activity_window,
+    early_window,
+    plan,
+    real_times,
+    window_frames,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -317,8 +324,51 @@ def early_alert_now(policy: PolicyConfig, verdict: Verdict) -> bool:
     """Whether an early window's alert wakes now (`early_may_alert`), and the judge
     counted someone in it: with nobody in view the first seconds of a car manoeuvring
     read as a touch more often than not, nobody is getting away on foot, and the whole
-    clip says whether it touched (ADR-0038)."""
-    return early_may_alert(policy, verdict) and verdict.persons != 0
+    clip says whether it touched (ADR-0038). Unless it is one of the household's own
+    vehicles another one brushed or hit (ADR-0041): the first seconds may be all there is
+    of it."""
+    if not early_may_alert(policy, verdict):
+        return False
+    # one of the household's vehicles brushed or hit by another (ADR-0041): at once
+    return verdict.persons != 0 or verdict.household_vehicle is not None
+
+
+def early_moment(intent: dict[str, Any] | None) -> FrameSet | None:
+    """The early window's frames when its verdict was an alert about one of the household's
+    own vehicles with nobody in view (another vehicle brushed or hit it, ADR-0041); None
+    otherwise, or when its frames are gone."""
+    early = intent or {}
+    if early.get("phase") != "early":
+        return None
+    verdicts = [v for v in early.get("verdicts") or [] if isinstance(v, dict)]
+    if not any(
+        v.get("alert") is True and v.get("household_vehicle") and v.get("persons") == 0
+        for v in verdicts
+    ):
+        return None
+    frames = [f for f in early.get("frames") or [] if isinstance(f, dict) and f.get("path")]
+    paths = [Path(str(f["path"])) for f in frames]
+    if not paths or not all(p.is_file() for p in paths):
+        return None
+    times = [float(f["t"]) if isinstance(f.get("t"), int | float) else None for f in frames]
+    return FrameSet(paths, times, "early")
+
+
+def with_early_moment(
+    planned: tuple[list[Sighting], list[Window], list[FrameSet]] | None,
+    moment: FrameSet | None,
+    chosen: FrameSet | None,
+) -> tuple[list[Sighting], list[Window], list[FrameSet]] | None:
+    """The whole clip judged with the early window's moment first (ADR-0041): an alert it
+    shows again at a level that wakes anyone decides, with its own words and frames."""
+    if moment is None:
+        return planned
+    if planned is None:
+        if chosen is None or not chosen.paths:
+            return [], [early_window(moment)], [moment]
+        return [], [early_window(moment), activity_window(chosen)], [moment, chosen]
+    track, windows, sets = planned
+    return track, [early_window(moment), *windows], [moment, *sets]
 
 
 def _quiets(record: dict[str, Any] | None) -> bool:
@@ -1019,6 +1069,8 @@ class VerdictWorker:
             if report is not None:
                 case = replace(case, people=testmode.household_unknown(report))
         judged_case = case  # what every judge is given (a second opinion too)
+        if not incident.partial:  # the early window's moment at our car, judged again
+            planned = with_early_moment(planned, early_moment(row.intent), chosen)
         windowed: dict[str, Any] | None = None
         results: list[tuple[PolicyConfig, Verdict]] = []
         prepared = self._clock()
@@ -1507,7 +1559,11 @@ class VerdictWorker:
                 "tokens_out": sum(tokens_out) if tokens_out else None,
                 "persons": max(persons) if persons else None,
                 "person_at_s": min(
-                    [track[0].t, *(v.person_at_s for v in verdicts if v.person_at_s is not None)]
+                    [
+                        *([track[0].t] if track else []),
+                        *(v.person_at_s for v in verdicts if v.person_at_s is not None),
+                    ],
+                    default=None,
                 ),
             }
         )

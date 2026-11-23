@@ -75,8 +75,12 @@ SYSTEM_PROMPT = (
     "loading a car, unlocking a door and walking in. An attempt needs something visibly "
     "wrong: a handle pulled that stays shut, several doors or cars tried in turn, force, "
     "tools, broken glass. Name an alerting scenario only when the frames show it, else the "
-    "closest one that does not alert. Describe actions, not looks: a person, never a "
-    "guessed gender, age or ethnicity."
+    "closest one that does not alert. A person's act (filming or photographing, looking "
+    "into a car, a hand on a handle or door) needs two frames or more that show it: a phone "
+    "carried, a raised arm, a helmet or a delivery box is not filming, and someone walking "
+    "or riding past is passing by. Describe what moves in the frames, the biggest first "
+    "(a vehicle squeezing past a parked car, then the people). Describe actions, not looks: "
+    "a person, never a guessed gender, age or ethnicity."
 )
 
 VERDICT_SCHEMA: dict[str, Any] = {

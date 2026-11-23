@@ -11,6 +11,13 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **A near miss at the household's car, and only what the frames show**
+  ([ADR-0041](docs/architecture/adr/0041-a-near-miss-at-our-car-and-what-the-frames-show.md)):
+  `household_vehicle` also names a household vehicle another vehicle hits or passes within
+  touching distance of; such an early window wakes at once even with nobody in view, and
+  its frames are judged again first with the whole clip, so the alert keeps the moment it
+  was about. The judge names a person's act (filming, looking into a car, a hand on a
+  handle) only from two frames or more, and describes the biggest movement first.
 - **A copy in the archive lets a clip near an alert go here, and the bot brings it back**
   ([ADR-0040](docs/architecture/adr/0040-a-copy-lets-a-clip-near-an-alert-go.md),
   [docs/archive.md](docs/archive.md#what-a-copy-lets-go-here)). Once the archive holds a

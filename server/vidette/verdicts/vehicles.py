@@ -60,7 +60,8 @@ TTL_S = 60.0  # a changed photo is picked up within a minute
 # camera already came to about 1900 with this and the facts line (measured 20.11).
 ANSWER = (
     "household_vehicle (number of the household vehicle a person touches, opens, leans "
-    "into, looks inside, sits on or hits; not just walking by; else 0)"
+    "into, looks inside, sits on or hits, or another vehicle hits or passes within touching "
+    "distance of; not just walking or driving by; else 0)"
 )
 
 
