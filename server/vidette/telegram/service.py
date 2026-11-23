@@ -53,6 +53,8 @@ from pydantic import ValidationError
 
 from vidette import testmode
 from vidette.archive import status as archive_status
+from vidette.archive.restore import Restorer, plain_error
+from vidette.archive.target import ArchiveError
 from vidette.assistant.agent import Assistant, clean_answer
 from vidette.assistant.tools import Tools
 from vidette.calibration.service import Calibrator, Change, safe_review
@@ -77,7 +79,15 @@ from vidette.label.feedback import (
     record,
     restore,
 )
-from vidette.linked import MOSAIC_DIR, describe, find_linked, fit, mosaic
+from vidette.linked import (
+    MOSAIC_DIR,
+    ArchiveSource,
+    FromArchive,
+    describe,
+    find_linked,
+    fit,
+    mosaic,
+)
 from vidette.people import decisions
 from vidette.people.decisions import FaceContext, IdentityChoice
 from vidette.people.engine import FaceEngine
@@ -138,6 +148,7 @@ LINKED_MEDIA = 2  # the same person's other clips sent under an alert, at most
 COLLAPSED_MEDIA = 2  # later acts of a visit sent with their clip under its alert, at most
 REFRESH_TOPICS = frozenset({"event.updated", "event.dismissed"})  # the whole clip, judged
 EARLY_MARK = ".early"  # a clip path inside a dataset's early windows
+MAX_RESTORED = 4  # clips of one camera read back from the archive for one window
 MAX_DIGEST_EVENTS = 5000
 _FAILURE_EMIT_EVERY = 10
 # `cmd.<name>`
@@ -299,6 +310,12 @@ class TelegramService:
         self._media_tasks: dict[int, asyncio.Task[None]] = {}  # alert row → its media step
         self._excerpts: dict[str, asyncio.Future[Excerpt | None]] = {}  # event:clip → its cut
         self._fits: dict[str, asyncio.Future[Path | None]] = {}  # event:clip → a copy that fits
+        # clips gone from here read back from the archive on demand (ADR-0040)
+        archive = config.archive
+        self.restorer: Restorer | None = (
+            Restorer(config, clock=clock) if archive.enabled and archive.target else None
+        )
+        self._asking: tuple[int, int | None, int | None] | None = None  # chat, thread, asked
         self._question_lock = asyncio.Lock()  # one question at a time, any chat
         self._asking_chat: int | None = None  # whose question is being answered
         self._assistant: Assistant | None = assistant
@@ -312,6 +329,7 @@ class TelegramService:
                 config, db, identities=identities, camera_name=self.camera_name,
                 names=telegram.names, mark=self._mark_from_question,
                 digest=self._digest_for_question, clock=clock,
+                archive=self._archive_for_question,
             )  # fmt: skip
             self._assistant = Assistant(
                 config, tools, ledger=MetaLedger(db), clock=clock, gate_for=gate_for
@@ -616,10 +634,19 @@ class TelegramService:
 
     async def send_whole_clip(self, message: TelegramMessageRow) -> None:
         """The whole recording under an alert that went with an excerpt (the 🎞 button):
-        as a reply when it fits, else the link or a pointer to the web app."""
+        as a reply when it fits, else the link or a pointer to the web app. A clip no
+        longer here is read back from the archive (ADR-0040), saying so while it waits."""
         event = await self.db.get_event(message.event_id) if message.event_id else None
         clip = Path(event.clip_path) if event is not None and event.clip_path else None
         assert message.message_id is not None
+        restored = False
+        if event is not None and clip is not None and not clip.is_file():
+            back, said = await self._from_archive(
+                event.camera, clip, message.chat_id, message.thread_id, message.message_id
+            )
+            if said:
+                return
+            clip, restored = back or clip, back is not None
         if event is None or clip is None or not clip.is_file():
             await self.api.send_message(
                 message.chat_id, t("video.whole_gone"), thread_id=message.thread_id,
@@ -630,7 +657,7 @@ class TelegramService:
             message.chat_id, "upload_video", thread_id=message.thread_id
         )
         size_mb = clip.stat().st_size / 1_000_000
-        link = self._clip_link(event.id)
+        link = None if restored else self._clip_link(event.id)  # the link serves it from here
         fitted = await self._sendable(clip, event.id, link)
         if fitted is None:
             note = t("video.too_big_whole", mb=f"{size_mb:.0f}") + (
@@ -645,6 +672,94 @@ class TelegramService:
             message.chat_id, "video", upload, reply_to=message.message_id,
             thread_id=message.thread_id,
         )  # fmt: skip
+
+    async def _from_archive(
+        self, camera: str, clip: Path, chat: int, thread: int | None, reply_to: int | None
+    ) -> tuple[Path | None, bool]:
+        """`clip`, gone from here, read back from the archive (ADR-0040): (its restored
+        video, False); (None, False) when the archive does not hold it; (None, True) when
+        it does but could not be read back, which has been said in the chat."""
+        if self.restorer is None:
+            return None, False
+        restorer = self.restorer
+        dataset = clip.parent.parent  # <dataset>/clips/<id>.mp4 or <dataset>/.early/<id>.mp4
+        clip_id = clip.name.split(".", 1)[0]
+        cached = await asyncio.to_thread(restorer.cached, camera, clip_id)
+        if cached is not None:
+            return cached, False
+        try:
+            copy = await asyncio.to_thread(restorer.copy_of, dataset, clip_id)
+        except ArchiveError:
+            copy = None
+        if copy is None:
+            return None, False
+        with contextlib.suppress(TelegramError):
+            await self.api.send_message(
+                chat, t("archive.fetching"), thread_id=thread, reply_to=reply_to, silent=True
+            )
+        try:
+            path = await asyncio.to_thread(restorer.fetch, camera, clip_id, dataset=dataset)
+        except ArchiveError as exc:
+            target = restorer.target() if restorer.enabled else None
+            logger.warning("archive: %s/%s not read back: %s", camera, clip_id, exc)
+            await self.api.send_message(
+                chat, t("archive.unreachable", what=escape(plain_error(exc, target))),
+                thread_id=thread, reply_to=reply_to,
+            )  # fmt: skip
+            return None, True
+        logger.info("archive: %s/%s read back for the chat", camera, clip_id)
+        return path, False
+
+    def _archive_source(
+        self, chat: int, thread: int | None, reply_to: int | None
+    ) -> ArchiveSource | None:
+        """For the other cameras and videos asked for in words (ADR-0040): the clips of a
+        window that are only in the archive, read back, with one line in the chat before
+        the first one has to come over the network."""
+        if self.restorer is None:
+            return None
+        restorer = self.restorer
+        said = [False]
+
+        async def source(
+            folder: ClipFolderConfig, start: float, end: float, lag: float
+        ) -> FromArchive:
+            try:
+                ids = await asyncio.to_thread(
+                    restorer.archived_between, folder, start, end, lag_s=lag
+                )
+            except (ArchiveError, OSError) as exc:
+                return FromArchive([], plain_error(exc))
+            back = FromArchive()
+            for clip_id in ids[:MAX_RESTORED]:
+                cached = await asyncio.to_thread(restorer.cached, folder.camera, clip_id)
+                if cached is None and not said[0]:
+                    said[0] = True
+                    with contextlib.suppress(TelegramError):
+                        await self.api.send_message(
+                            chat, t("archive.fetching_many"), thread_id=thread,
+                            reply_to=reply_to, silent=True,
+                        )  # fmt: skip
+                try:
+                    if cached is None:
+                        cached = await asyncio.to_thread(
+                            restorer.fetch, folder.camera, clip_id, dataset=folder.path.expanduser()
+                        )
+                    back.paths.append(cached)
+                except ArchiveError as exc:
+                    logger.warning("archive: %s/%s not read back: %s", folder.camera, clip_id, exc)
+                    back.error = plain_error(exc, restorer.target())
+                    break
+            return back
+
+        return source
+
+    def _archive_for_question(self) -> ArchiveSource | None:
+        """The archive for the question being answered (its chat), or None."""
+        if self._asking is None:
+            return None
+        chat, thread, asked = self._asking
+        return self._archive_source(chat, thread, asked)
 
     def _clip_link(self, event_id: str) -> str | None:
         """The clip's address for a phone, only from a base URL a phone can open (never
@@ -1705,7 +1820,10 @@ class TelegramService:
         await self.api.send_chat_action(
             message.chat_id, "upload_video", thread_id=message.thread_id
         )
-        linked = await find_linked(event, self.config, self.db, at=at)
+        linked = await find_linked(
+            event, self.config, self.db, at=at,
+            archive=self._archive_source(message.chat_id, message.thread_id, target),
+        )  # fmt: skip
         cameras = [folder.camera for folder in self.config.clip_folders]
         lines = describe(linked, camera_name=self.camera_name, configured=cameras)
         try:
@@ -1773,6 +1891,7 @@ class TelegramService:
         async with self._question_lock:  # one at a time: the model is shared anyway
             await self.api.send_chat_action(chat, "typing", thread_id=thread)
             self._asking_chat = chat
+            self._asking = (chat, thread, asked)
             work = asyncio.ensure_future(self._assistant.answer(text, event_id=event_id))
             placeholder: int | None = None
             done, _pending = await asyncio.wait({work}, timeout=4.0)

@@ -189,6 +189,9 @@ EN: dict[str, str] = {
     "linked.same_person": "the same person by face",
     "linked.person_no_face": "a person in view, no face to compare",
     "linked.nothing": "{names}: nothing recorded at that time (the camera slept or nothing moved)",
+    "linked.from_archive": "from the archive",
+    "linked.archive_failed": "the archive could not be read ({what}): clips no longer here are "
+    "missing",
     # the incident across cameras (ADR-0022, ADR-0023): `time` never says "the same person"
     "incident.face": "🔗 The same person (by face): {camera}, {time}",
     "incident.look": "🔗 Probably the same person (clothes, model check): {camera}, {time}",
@@ -293,6 +296,10 @@ EN: dict[str, str] = {
     "storage.problem": "⚠️ Archive: {what}",
     "storage.early": " (early: {cameras})",
     "storage.freed": ", {size} freed here",
+    "archive.fetching": "📦 Getting the clip from the archive…",
+    "archive.fetching_many": "📦 Some of these clips are only in the archive now: getting them…",
+    "archive.unreachable": "🗄 The clip is no longer here and could not be read back from the "
+    "archive ({what}). The archive's machine has to be on and online; try again later.",
     "storage.failing": "⚠️ Archive: clips are not being copied ({what}). They wait here, but a "
     "full camera folder still deletes its oldest clips nobody needs, without a copy. I say "
     "this once a day; /status has the rest.",
@@ -718,6 +725,9 @@ RU: dict[str, str] = {
     "linked.same_person": "тот же человек по лицу",
     "linked.person_no_face": "человек в кадре, но лицо не сравнить",
     "linked.nothing": "{names}: в это время ничего не записано (камера спала или движения не было)",
+    "linked.from_archive": "из архива",
+    "linked.archive_failed": "архив не прочитать ({what}): роликов, которых здесь уже нет, "
+    "не будет",
     # происшествие на нескольких камерах (ADR-0022, ADR-0023): `time` не «тот же человек»
     "incident.face": "🔗 Тот же человек (по лицу): {camera}, {time}",
     "incident.look": "🔗 Похоже, тот же человек (одежда, сверено моделью): {camera}, {time}",
@@ -815,6 +825,10 @@ RU: dict[str, str] = {
     "storage.problem": "⚠️ Архив: {what}",
     "storage.early": " (досрочно: {cameras})",
     "storage.freed": ", здесь освобождено {size}",
+    "archive.fetching": "📦 Достаю ролик из архива…",
+    "archive.fetching_many": "📦 Части роликов здесь уже нет, достаю их из архива…",
+    "archive.unreachable": "🗄 Ролика здесь уже нет, а из архива его не достать ({what}). "
+    "Компьютер с архивом должен быть включён и в сети; попробуйте позже.",
     "storage.failing": "⚠️ Архив: ролики не копируются ({what}). Пока они ждут здесь, но "
     "заполненная папка камеры всё равно удаляет старые ненужные ролики, уже без копии. "
     "Пишу об этом раз в день, подробности в /status.",

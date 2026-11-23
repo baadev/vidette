@@ -20,7 +20,9 @@ own camera included, and says what is known about each:
   camera's clips are searched that much later and marked approximate.
 
 Found on demand from the clip folders, never stored: a clip that arrives after the event
-is found too. Read-only: the folders are not touched.
+is found too. Read-only: the folders are not touched. A clip no longer here but in the
+archive is read back when the caller passes `archive` (ADR-0040): the bot does, and says
+so while it waits.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ import asyncio
 import contextlib
 import hashlib
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -69,6 +71,7 @@ class LinkedClip:
     identities: set[int] = field(default_factory=set)  # faces in it (identity numbers)
     people: set[str] = field(default_factory=set)  # enrolled people recognized in it
     same_person: bool = False  # a face also seen in the event (identity or enrolled)
+    restored: bool = False  # read back from the archive (ADR-0040): no longer here
 
     def overlap(self, window: Window) -> float:
         return max(0.0, min(self.ended_at, window.end) - max(self.started_at, window.start))
@@ -80,6 +83,7 @@ class Linked:
     camera: str
     window: Window
     clips: list[LinkedClip]  # the event's own first, then by start time
+    archive_error: str | None = None  # clips in the archive that could not be read back
 
     @property
     def others(self) -> list[LinkedClip]:
@@ -216,11 +220,13 @@ async def find_linked(
     cameras: Iterable[str] | None = None,
     before: float | None = None,
     after: float | None = None,
+    archive: ArchiveSource | None = None,
 ) -> Linked:
     """Every clip-folder clip around the event's moment (or `at`), the event's own clip
     first. `cameras` limits the search to those cameras; `before`/`after` (seconds)
     replace the configured window. `db` answers `get_event_by_source` (the event
-    database)."""
+    database). With `archive`, clips gone from a folder but in the archive are read back
+    and count as that folder's."""
     moment = at if at is not None else moment_of(row)
     window = window_around(moment, config, before=before, after=after)
     wanted = None if cameras is None else set(cameras)
@@ -228,16 +234,24 @@ async def find_linked(
     own_path = Path(row.clip_path).resolve() if row.clip_path else None
     my_ids, my_people = _faces(row.intent)
     clips: list[LinkedClip] = []
+    archive_error: str | None = None
     for folder in folders:
         lag = config.cross_camera.lag_s(folder.camera)
         found = await asyncio.to_thread(clips_between, folder, window.start, window.end, lag_s=lag)
-        for path, began, ended in found:
-            own = own_path is not None and path.resolve() == own_path
+        here = [(path, began, ended, False) for path, began, ended in found]
+        if archive is not None:
+            back = await archive(folder, window.start, window.end, lag)
+            archive_error = archive_error or back.error
+            here += await asyncio.to_thread(_restored_between, folder, back.paths, window, lag)
+            here.sort(key=lambda item: item[1])
+        for path, began, ended, restored in here:
+            original = folder.path / "clips" / path.name if restored else path
+            own = own_path is not None and original.resolve() == own_path
             linked = LinkedClip(
                 camera=folder.camera, path=path, started_at=began, ended_at=ended, own=own,
-                approximate=lag > 0,
+                approximate=lag > 0, restored=restored,
             )  # fmt: skip
-            source_ref = (folder.path / path.relative_to(folder.path)).as_posix()
+            source_ref = (folder.path / original.relative_to(folder.path)).as_posix()
             event = await db.get_event_by_source(SOURCE, source_ref)
             if event is not None:
                 linked.event_id = event.id
@@ -255,7 +269,25 @@ async def find_linked(
                        own=True, approximate=config.cross_camera.lag_s(row.camera) > 0)
         )  # fmt: skip
     clips.sort(key=lambda c: (not c.own, c.started_at))
-    return Linked(row.id, row.camera, window, clips)
+    return Linked(row.id, row.camera, window, clips, archive_error=archive_error)
+
+
+def _restored_between(
+    folder: ClipFolderConfig, paths: list[Path], window: Window, lag: float
+) -> list[tuple[Path, float, float, bool]]:
+    """Restored clips (in the restore folder, the dataset's layout) that overlap the
+    window, read by their sidecars as if they were still in `folder`."""
+    found: list[tuple[Path, float, float, bool]] = []
+    for path in paths:
+        there = folder.model_copy(update={"path": path.parent.parent})
+        try:
+            incident = clip_incident(there, path)
+        except (OSError, ValueError):
+            continue
+        began, ended = incident.started_at, incident.ended_at or incident.started_at
+        if began - lag <= window.end and ended >= window.start:
+            found.append((path, began, ended, True))
+    return found
 
 
 async def find_around(
@@ -266,6 +298,7 @@ async def find_around(
     cameras: Iterable[str] | None = None,
     before: float | None = None,
     after: float | None = None,
+    archive: ArchiveSource | None = None,
 ) -> Linked:
     """Every clip-folder clip around a moment, with no event to start from (a question
     like "what did the cameras record at 12:01?"). Nothing is "the same person" here."""
@@ -275,12 +308,26 @@ async def find_around(
         snapshot_path=None, clip_path=None,
     )  # fmt: skip
     return await find_linked(
-        nobody, config, db, at=moment, cameras=cameras, before=before, after=after
-    )
+        nobody, config, db, at=moment, cameras=cameras, before=before, after=after,
+        archive=archive,
+    )  # fmt: skip
 
 
 def clock_text(ts: float) -> str:
     return datetime.fromtimestamp(ts).strftime("%H:%M:%S")
+
+
+@dataclass
+class FromArchive:
+    """Clips of one camera read back from the archive for a window (ADR-0040): their
+    videos in the restore folder, with their sidecars beside them."""
+
+    paths: list[Path] = field(default_factory=list)
+    error: str | None = None  # why the others could not be read back
+
+
+# (folder, start, end, lag_s) → the folder's clips in the archive for that window
+ArchiveSource = Callable[[ClipFolderConfig, float, float, float], Awaitable[FromArchive]]
 
 
 def describe(
@@ -305,11 +352,15 @@ def describe(
             parts.append(t("linked.same_person"))
         elif clip.persons:
             parts.append(t("linked.person_no_face"))
+        if clip.restored:
+            parts.append(t("linked.from_archive"))
         lines.append(", ".join(parts))
     silent = linked.silent_cameras(configured)
     if silent:
         names = ", ".join(camera_name(c) for c in silent)
         lines.append(t("linked.nothing", names=names))
+    if linked.archive_error:
+        lines.append(t("linked.archive_failed", what=linked.archive_error))
     return lines
 
 
