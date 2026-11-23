@@ -11,6 +11,19 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **A copy in the archive lets a clip near an alert go here, and the bot brings it back**
+  ([ADR-0040](docs/architecture/adr/0040-a-copy-lets-a-clip-near-an-alert-go.md),
+  [docs/archive.md](docs/archive.md#what-a-copy-lets-go-here)). Once the archive holds a
+  verified copy older than `keep_local`, a clip kept only for being near an alert may go
+  here, and a clip kept only for its faces gives up its video (its report, key frames and
+  crops stay). This holds in the collector's pruner, in `keep_local` and in early runs.
+  Alerts, marks and labelled clips stay, and nothing more goes on vacation. On a test
+  deployment this frees about 15 GB of the street camera's 34 GB; that camera had lost
+  117 clips in a morning with "nothing left to prune". When asked for a clip that is gone
+  here (the 🎞 button, the other cameras, a video asked for in words), the bot reads it
+  back from the archive, checks it, keeps it a day under `media/restored` and sends it.
+  It says "getting it from the archive" while it waits, and says plainly when the
+  archive's machine cannot be reached.
 - **The archive runs before a folder is full**
   ([ADR-0039](docs/architecture/adr/0039-archive-before-the-folder-is-full.md),
   [docs/archive.md](docs/archive.md#before-a-folder-is-full)): `vidette serve` runs it

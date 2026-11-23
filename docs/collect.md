@@ -249,10 +249,16 @@ faces all day, whole clips with faces would otherwise take more than the cap wit
 week. A clip with faces that is also labelled, alerted, marked or near an alert is kept
 whole, for that reason.
 
+**A copy in the archive** ([archive.md](archive.md#what-a-copy-lets-go-here), ADR-0040):
+a clip kept only for being near an alert, or only for its faces, stops being kept once the
+archive's target holds a verified copy of it and it is older than the archive's
+`keep_local`. Near an alert the whole clip may then go; for faces only its video. Labelled
+clips, alerts and marks stay. Not on vacation.
+
 `vidette serve`'s database and people folders come from its config:
 `--serve-config PATH` (default `$VIDETTE_CONFIG`, then `~/.config/vidette/vidette.yaml`
-if it exists). Only its `storage` and `people` sections are read, and the databases are
-opened read-only; secrets elsewhere in the file, such as a bot token from the environment,
+if it exists). Only its `storage` and `people` sections, and the archive's `enabled`,
+`target` and `keep_local`, are read, and the databases are opened read-only; secrets elsewhere in the file, such as a bot token from the environment,
 are not needed. Without a serve config, only labels and the default people folders
 (`~/vidette-data/people`, `~/vidette-data/identities`) keep clips, and the start-up line
 says that alerts are not known.
