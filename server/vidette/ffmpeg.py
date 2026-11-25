@@ -13,9 +13,15 @@ Reading a clip decodes it with the machine's video decoder when there is one
 On a test deployment's 4K H.265 clips this read key-frame thumbnails four times as fast
 and whole clips about twice as fast as the CPU did, and left the CPU to the detectors.
 A command that fails with it runs once more without it (`run_decode`); after a few
-failures in a row the decoder is not asked again until the process restarts. Several
-frames of one clip are extracted side by side (`EXTRACT_AT_ONCE`): each seek decodes
-from its key frame on its own, so they do not wait for each other.
+failures in a row the decoder is not asked again until the process restarts (a failure
+the CPU repeats is the file's, not the decoder's, and is not counted). Several frames of
+one clip are extracted side by side (`EXTRACT_AT_ONCE`): each seek decodes from its key
+frame on its own, so they do not wait for each other.
+
+A frame at an instant is the first one at or after it that decodes. When none does from
+there to the end of the clip, it is the last one before it that does (`extract_frame_at`,
+ADR-0043): frames lost on the way from the camera leave the rest of their GOP
+undecodable, and after a clip's last key frame no later key frame makes up for it.
 """
 
 from __future__ import annotations
@@ -115,7 +121,11 @@ async def run_decode(
 ) -> tuple[int, bytes, str]:
     """`run` for a command that decodes a video: `build(decode_args())` first, and when
     that fails with a hardware decoder, `build([])` once more on the CPU. Files written
-    by the failed run are overwritten (every command here writes with -y)."""
+    by the failed run are overwritten (every command here writes with -y).
+
+    Only a failure the CPU does not repeat counts against the hardware decoder: when
+    both fail, the file is at fault (no frame decodes where it was asked for, a broken
+    file) and the caller reports it."""
     hw = decode_args()
     rc, stdout, stderr = await run(build(hw), timeout=timeout)
     if not hw:
@@ -125,17 +135,20 @@ async def run_decode(
         HW.failing = 0
         return rc, stdout, stderr
     HW.fallbacks += 1
-    HW.failing += 1
     why = stderr.strip()[-160:]
+    rc, stdout, stderr = await run(build([]), timeout=timeout)
+    if rc != 0:
+        return rc, stdout, stderr
+    HW.failing += 1
     if HW.failing >= HW_FAILURES_OFF and HW.off is None:
-        HW.off = why or f"exit code {rc}"
+        HW.off = why or "no reason given"
         logger.warning(
             "hardware decoding (%s) failed %d times in a row; clips are decoded on the CPU "
             "until the next start: %s", hw[-1], HW.failing, HW.off,
         )  # fmt: skip
     else:
-        logger.info("hardware decoding (%s) failed, decoding on the CPU: %s", hw[-1], why)
-    return await run(build([]), timeout=timeout)
+        logger.info("hardware decoding (%s) failed, the CPU decoded it: %s", hw[-1], why)
+    return rc, stdout, stderr
 
 
 async def at_once[T](
@@ -290,6 +303,53 @@ def scale_filter(max_side: int) -> str:
     )
 
 
+@dataclass(frozen=True)
+class Frame:
+    """One extracted picture and where it is in its clip."""
+
+    path: Path
+    at_s: float  # seconds from the clip's start: the instant asked for, or (earlier) …
+    earlier: bool = False  # … the last frame before it that decodes: none does after it
+
+
+async def last_decodable(video: Path, at_s: float, *, timeout: float = 30.0) -> float | None:
+    """Seconds from the start of `video` of the last frame at or before `at_s` that
+    decodes; None when none does. Decodes on the CPU from the key frame before `at_s`
+    (from the start of the clip when not even that one decodes), about one GOP: what is
+    left of a GOP after frames were lost on the way from the camera is a run of frames
+    after its key frame, and the frames after the gap reference pictures that never came."""
+    info = await probe(video)
+    end = info.start_s + max(0.0, at_s) + 0.001
+    for begin in (f"{info.start_s + max(0.0, at_s):.6f}", ""):
+        rc, stdout, stderr = await run(
+            [
+                binary("ffprobe"), "-v", "error", "-select_streams", "v:0",
+                "-read_intervals", f"{begin}%{end:.6f}",
+                "-show_entries", "frame=pts_time,best_effort_timestamp_time",
+                "-of", "csv=p=0", str(video),
+            ],
+            timeout=timeout,
+        )  # fmt: skip
+        if rc != 0:
+            raise MediaToolError(
+                f"ffprobe cannot decode {video.name} up to {at_s:.1f} s: {stderr.strip()[-200:]}"
+            )
+        decoded: list[float] = []
+        for line in stdout.decode("utf-8", errors="replace").splitlines():
+            for text in line.strip().split(","):
+                try:
+                    value = float(text)
+                except ValueError:
+                    continue
+                if math.isfinite(value):
+                    decoded.append(value)
+                    break
+        before = [value for value in decoded if value <= end]
+        if before:
+            return max(0.0, max(before) - info.start_s)
+    return None
+
+
 async def extract_frame(
     video: Path,
     at_s: float,
@@ -299,12 +359,69 @@ async def extract_frame(
     rotation: int = 0,
     crop: tuple[float, float, float, float] | None = None,
 ) -> Path:
-    """One JPEG at `at_s` seconds (accurate seek), at most `max_side` px on its long side.
+    """One JPEG at `at_s` seconds; `extract_frame_at` without the time it was taken at."""
+    frame = await extract_frame_at(
+        video, at_s, out, max_side=max_side, rotation=rotation, crop=crop
+    )
+    return frame.path
+
+
+async def extract_frame_at(
+    video: Path,
+    at_s: float,
+    out: Path,
+    *,
+    max_side: int = 1280,
+    rotation: int = 0,
+    crop: tuple[float, float, float, float] | None = None,
+) -> Frame:
+    """One JPEG at `at_s` seconds, at most `max_side` px on its long side: the first
+    frame at or after `at_s` that decodes (accurate seek). When none does from there to
+    the end of the clip (frames lost after its last key frame, or `at_s` past its last
+    frame), the last frame before `at_s` that does, marked `earlier` with its own time
+    (ADR-0043). MediaToolError when no frame up to `at_s` decodes at all.
 
     `rotation` (clockwise degrees) turns the picture explicitly and ignores rotation
     metadata in the file, so the result is the same whatever the container carries.
     `crop`: only this part of the upright picture (x, y, width, height as fractions),
     taken before shrinking, so a small person keeps the camera's own pixels."""
+    stderr = await _seek_frame(video, at_s, out, max_side=max_side, rotation=rotation, crop=crop)
+    if out.is_file():
+        return Frame(out, at_s)
+    try:
+        found = await last_decodable(video, at_s)
+    except MediaToolError as exc:
+        raise MediaToolError(f"cannot extract a frame at {at_s:.1f} s: {exc}") from None
+    if found is None:
+        raise MediaToolError(f"cannot extract a frame at {at_s:.1f} s: {stderr.strip()[-200:]}")
+    # an accurate seek gives the first frame at or after the instant: this one
+    stderr = await _seek_frame(
+        video, max(0.0, found - 0.0005), out, max_side=max_side, rotation=rotation, crop=crop
+    )
+    if not out.is_file():
+        raise MediaToolError(
+            f"cannot extract a frame at {at_s:.1f} s, nor the one at {found:.2f} s before "
+            f"it: {stderr.strip()[-200:]}"
+        )
+    logger.info(
+        "%s: no frame decodes from %.2f s to the end; the last one before it, at %.2f s",
+        video.name, at_s, found,
+    )  # fmt: skip
+    return Frame(out, round(found, 3), earlier=True)
+
+
+async def _seek_frame(
+    video: Path,
+    at_s: float,
+    out: Path,
+    *,
+    max_side: int,
+    rotation: int,
+    crop: tuple[float, float, float, float] | None,
+) -> str:
+    """Write the first frame at or after `at_s` that decodes to `out` (nothing when none
+    does); ffmpeg's stderr."""
+    out.unlink(missing_ok=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     turn = rotation_filter(rotation)
     steps = [] if turn is None else [turn]
@@ -326,22 +443,35 @@ async def extract_frame(
         ],
         timeout=30,
     )  # fmt: skip
-    if rc != 0 or not out.is_file():
-        raise MediaToolError(f"cannot extract a frame at {at_s:.1f} s: {stderr.strip()[-200:]}")
-    return out
+    if rc != 0:
+        out.unlink(missing_ok=True)
+    return stderr
 
 
 async def extract_frames(
     video: Path, times: list[float], out_dir: Path, *, max_side: int = 1280, rotation: int = 0
-) -> list[Path]:
+) -> list[Frame]:
     """Numbered JPEGs (1.jpg, 2.jpg, …) at the given instants, `EXTRACT_AT_ONCE` at a
-    time; MediaToolError (the first one) when any of them could not be extracted."""
+    time (`extract_frame_at` each); MediaToolError (the first one) when any of them could
+    not be extracted. Instants that all fall back to the same earlier frame keep it once."""
     jobs = [
-        partial(extract_frame, video, at, out_dir / f"{index}.jpg", max_side=max_side,
+        partial(extract_frame_at, video, at, out_dir / f"{index}.jpg", max_side=max_side,
                 rotation=rotation)
         for index, at in enumerate(times, start=1)
     ]  # fmt: skip
-    return first_error(await at_once(jobs))
+    return unique_frames(first_error(await at_once(jobs)))
+
+
+def unique_frames(frames: Sequence[Frame]) -> list[Frame]:
+    """`frames` without a picture taken again: an `earlier` frame at the time of one
+    before it in the list is the same frame, and its file is deleted."""
+    kept: list[Frame] = []
+    for frame in frames:
+        if frame.earlier and any(abs(k.at_s - frame.at_s) < 0.002 for k in kept):
+            frame.path.unlink(missing_ok=True)
+            continue
+        kept.append(frame)
+    return kept
 
 
 async def sample_frames(

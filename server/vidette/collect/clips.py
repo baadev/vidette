@@ -269,9 +269,11 @@ async def finalize(
     times = frame_times(info.duration_s, frame_count(info.duration_s))
     frames: list[Path] = []
     try:
-        frames = await extract_frames(
+        extracted = await extract_frames(
             clip, times, dataset / FRAMES_DIR / entry_id, rotation=rotation
         )
+        frames = [frame.path for frame in extracted]
+        times = [frame.at_s for frame in extracted]  # a frame lost on the way: the one before
     except MediaToolError as exc:
         logger.warning("key frames for %s incomplete: %s", entry_id, exc)
         frames = sorted((dataset / FRAMES_DIR / entry_id).glob("*.jpg"))

@@ -23,7 +23,7 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0012](0012-known-people.md) | Known people: local face recognition (YuNet + SFace) that informs the judge | accepted, amends the roadmap's face-recognition scope; amended by 0013, 0014, 0029, 0034 and 0037 |
 | [0013](0013-telegram-bot.md) | A Telegram bot with feedback buttons; policy levels decide who wakes | accepted, amends 0010 and 0012; amended by 0020, 0033, 0034 and 0037 |
 | [0014](0014-anonymous-identities.md) | Anonymous identities: unknown faces that come back, counted for the judge | accepted, amends 0012 and principle 4; amended by 0016 and 0034 |
-| [0015](0015-truthful-timing-and-early-verdicts.md) | The camera's clock for clips, frames by packet, an early verdict per recording | accepted, amends 0010 and 0013 |
+| [0015](0015-truthful-timing-and-early-verdicts.md) | The camera's clock for clips, frames by packet, an early verdict per recording | accepted, amends 0010 and 0013; amended by 0043 |
 | [0016](0016-every-face-reversible-decisions.md) | Every face gets an identity, its sharpest moment, and decisions that can be taken back | accepted, amends 0014; amended by 0034 |
 | [0017](0017-subject-frames-other-cameras-and-questions.md) | Alerts that show their subject and can be argued with, the other cameras at that moment, and questions in plain words | accepted; amended by 0019 and 0038 |
 | [0018](0018-identity-merge-pass.md) | A merge pass joins identities that are certainly one person, audited and reversible | accepted, amends 0014 and 0016 |
@@ -51,3 +51,4 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0040](0040-a-copy-lets-a-clip-near-an-alert-go.md) | A copy in the archive lets a clip near an alert go here, and the bot brings it back | accepted, amends 0031, 0035 and 0039 |
 | [0041](0041-a-near-miss-at-our-car-and-what-the-frames-show.md) | A near miss at our car, and only what the frames show | accepted, amends 0032 and 0038 |
 | [0042](0042-a-second-look-before-an-alert.md) | A stronger model looks again before an alert goes out | accepted, amends 0026 and 0027 |
+| [0043](0043-a-clip-whose-end-does-not-decode-keeps-its-last-frame.md) | A clip whose end does not decode keeps its last frame | accepted, amends 0015 |

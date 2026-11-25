@@ -296,14 +296,14 @@ async def test_a_clip_is_read_once_for_the_pre_filter_and_the_judge(
         looks.append(video)
         return [0, 1, 2, 3], frames_module.activity_map([b"\x00" * 4] * 4)
 
-    async def fake_extract(video: Path, at: float, out: Path, **_kw: Any) -> Path:
+    async def fake_extract(video: Path, at: float, out: Path, **_kw: Any) -> ff.Frame:
         out.write_bytes(b"jpg")
-        return out
+        return ff.Frame(out, at)
 
     monkeypatch.setattr(frames_module, "probe", fake_probe)
     monkeypatch.setattr(frames_module, "packets", fake_packets)
     monkeypatch.setattr(frames_module, "candidate_activity", fake_activity)
-    monkeypatch.setattr(frames_module, "extract_frame", fake_extract)
+    monkeypatch.setattr(frames_module, "extract_frame_at", fake_extract)
     monkeypatch.setattr(frames_module, "_READ_CACHE", type(frames_module._READ_CACHE)())
     eight, _a = await frames_module.select_with_activity(clip, 8, tmp_path / "a")
     four = await frames_module.select_from_video(clip, 2, tmp_path / "b")

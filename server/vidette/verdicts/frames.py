@@ -36,7 +36,7 @@ from vidette.ffmpeg import (
     VideoInfo,
     at_once,
     binary,
-    extract_frame,
+    extract_frame_at,
     extract_frames,
     first_error,
     frame_times,
@@ -44,6 +44,7 @@ from vidette.ffmpeg import (
     packets,
     probe,
     run_decode,
+    unique_frames,
 )
 from vidette.streamhealth import StreamHealth, measure
 from vidette.verdicts.base import Case, FrameSet
@@ -340,8 +341,11 @@ async def select_with_activity(
     out_dir.mkdir(parents=True, exist_ok=True)
     if len(found.times) < 2:  # nothing to choose from: the old way, instants on the timeline
         instants = frame_times(info.duration_s, count)
-        files = await extract_frames(video, instants, out_dir, max_side=max_side)
-        return FrameSet(files, [*instants[: len(files)]], "spread", info.duration_s), None
+        spread = await extract_frames(video, instants, out_dir, max_side=max_side)
+        return FrameSet(
+            [frame.path for frame in spread], [frame.at_s for frame in spread], "spread",
+            info.duration_s,
+        ), None  # fmt: skip
     health = measure(found.times, info.fps)
     mapped = read.activity
     if read.candidates is not None and mapped is not None:
@@ -354,13 +358,22 @@ async def select_with_activity(
     origin = found.times[0]
     # an accurate seek gives the first frame at or after the instant: this one
     jobs = [
-        partial(extract_frame, video, max(0.0, found.times[index] - info.start_s - 0.0005),
+        partial(extract_frame_at, video, max(0.0, found.times[index] - info.start_s - 0.0005),
                 out_dir / f"{number}.jpg", max_side=max_side)
         for number, index in enumerate(chosen, start=1)
     ]  # fmt: skip
-    paths = first_error(await at_once(jobs))
-    times: list[float | None] = [round(found.times[index] - origin, 2) for index in chosen]
-    return FrameSet(paths, times, method, info.duration_s, health), mapped
+    extracted = first_error(await at_once(jobs))
+    kept = unique_frames(extracted)
+    # a frame after the last one that decodes (lost on the way): that one, at its own time
+    times: list[float | None] = [
+        round(
+            (frame.at_s + info.start_s if frame.earlier
+             else found.times[chosen[extracted.index(frame)]]) - origin,
+            2,
+        )
+        for frame in kept
+    ]  # fmt: skip
+    return FrameSet([frame.path for frame in kept], times, method, info.duration_s, health), mapped
 
 
 # --- the frames of a case -------------------------------------------------------------------

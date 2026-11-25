@@ -184,6 +184,14 @@ sidecar carries its [stream health](#stream-health) either way.
                                   archive's early run measures the folder against
 ```
 
+The key frames sit at the middles of equal slices of the clip, and `frame_times_s` in the
+sidecar says where each one is. A camera that loses frames on the way (a busy Wi-Fi
+link: they go right after key frames) leaves the rest of that GOP undecodable; when
+nothing decodes after the last slice's middle, its key frame is the last frame before it
+that does, with that frame's time ([ADR-0043](architecture/adr/0043-a-clip-whose-end-does-not-decode-keeps-its-last-frame.md)).
+The collector then logs "no frame decodes from 8.23 s to the end; the last one before it,
+at 8.11 s".
+
 The clip id is the local time the video started. No file contains the camera's address
 or credentials.
 

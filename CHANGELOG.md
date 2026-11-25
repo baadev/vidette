@@ -737,6 +737,16 @@ released; no images published from it; the last release is v0.1.3.
   Setup pages. Dependencies `numpy` and `onnxruntime`.
 
 ### Fixed
+- **A clip whose end does not decode lost its last key frame**
+  ([ADR-0043](docs/architecture/adr/0043-a-clip-whose-end-does-not-decode-keeps-its-last-frame.md)):
+  frames lost on the way from the camera right after a key frame leave the rest of that
+  GOP undecodable, and after a clip's last key frame no later one makes up for it, so the
+  seek wrote nothing ("cannot extract a frame at 8.2 s … Nothing was written"). The clip
+  kept 3 key frames of 4 and the judge's frames from the clip failed as a whole (2 to 3 %
+  of clips on a test deployment once its Wi-Fi fell back to 2.4 GHz). Such an instant now
+  gets the last frame before it that decodes, with that frame's own time; a short clip's
+  last instant past its last frame does too. A failure the CPU repeats no longer counts
+  against the hardware decoder.
 - **The local model's answers were cut off for lack of room** (ADR-0036): its 2048-token
   slot holds the prompt and the answer, prompts of 1817 to 1943 tokens left too little
   for a description in Russian, and 4 % of its answers ended mid-JSON as abstentions
