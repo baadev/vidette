@@ -27,6 +27,14 @@ released; no images published from it; the last release is v0.1.3.
   minutes. A cloud model hears the enrolled household's names only with
   `share_identities`, never a name given to an identity, a face or a frame. Tested
   against a stub of Anthropic's SDK; not run against Claude yet.
+- **An early alert about a car waits for its whole clip**
+  ([ADR-0045](docs/architecture/adr/0045-an-early-alert-about-a-car-waits-for-its-clip.md),
+  a policy's `early_waits`, empty by default): the scenarios named there no longer wake
+  anyone from the first seconds of a recording; the whole clip (with the second look)
+  decides, and its "no" drops the alert before anyone is woken. A held alert is never
+  lost: it goes out as it was when the clip gets no verdict, is still being recorded 60 s
+  later, cannot be judged within 2 minutes, or a restart left it waiting.
+  `vidette eval alerts` replays now include the second look (ADR-0042).
 - **A second look before an alert goes out**
   ([ADR-0042](docs/architecture/adr/0042-a-second-look-before-an-alert.md),
   `understanding.judge.second_look`, off by default): a stronger cloud model judges every

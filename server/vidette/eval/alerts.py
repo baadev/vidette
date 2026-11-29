@@ -333,7 +333,7 @@ def _verdict_summary(row: EventRow) -> dict[str, Any] | None:
     verdict = alerting_verdict(row.intent, row.policy)
     keys = (
         "policy", "label", "level", "alert", "abstained", "confidence", "persons", "rationale",
-        "household_vehicle", "vehicle_rule", "named",
+        "household_vehicle", "vehicle_rule", "named", "second_look",
     )  # fmt: skip
     found = {k: verdict.get(k) for k in keys if k in verdict}
     plan = ((row.intent or {}).get("windows") or {}).get("plan")

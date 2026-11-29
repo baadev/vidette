@@ -420,6 +420,24 @@ scenario in `trust` stands as the judge said it within `trust_hours` (local cloc
 follow the season's dusk), so someone the judge saw walk past the car by day is a
 passer-by, and after dark is still the `stranger` scenario. Nothing is trusted by default.
 
+### Early alerts that wait for the whole clip
+
+An alert from the first seconds of a recording (an early window) goes out at once when its
+level wakes for anyone. A policy can name scenarios whose early alert waits for the whole
+clip instead ([ADR-0045](architecture/adr/0045-an-early-alert-about-a-car-waits-for-its-clip.md)):
+
+```yaml
+    early_waits: [car_tampering, car_damage]
+```
+
+Such an alert is held while the whole clip is judged (it comes first in the queue, as the
+clip of an alert does). The whole clip's alert goes out as a new alert, with the second
+look's words; its "no" drops the early alert before anyone is woken. It is never lost: when
+the whole clip gets no verdict, when the clip is still being recorded 60 s later, when the
+judge cannot deliver the clip within the time an alert's clip may wait (2 minutes), and
+after a restart that left it waiting, it goes out as the first seconds saw it. Nothing is
+held by default; scenarios where seconds matter (someone at the door) should not be listed.
+
 ### Only in the digest
 
 A scenario that should not wake anyone on some cameras or at some hours, without moving it
