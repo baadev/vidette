@@ -107,7 +107,9 @@ flowchart LR
   window is one call to the judge the clip was routed to. Early windows of a recording
   (the first seconds, judged at once) are routed the same way.
 - The local model also keeps what it did besides judging: "probably the same person"
-  checks across cameras, deep analysis, the assistant.
+  checks across cameras, deep analysis, and the assistant unless `/chat` or
+  `assistant.backend` gives the questions to Claude
+  ([assistant.md](assistant.md#claude-the-anthropic-preset), ADR-0044).
 
 ## What leaves the house
 
@@ -140,8 +142,10 @@ them before you turn this on.
 `understanding.vlm.cloud.share_identities: true` ([ADR-0029](architecture/adr/0029-cloud-judge-may-know-the-household.md),
 off by default) is for a household that wants the judge to tell its own people from
 strangers when the cameras are too far for the local face check to read a face. With it
-on, each call of the cloud judge (not deep analysis, the assistant or the "same person"
-check) also carries:
+on, each call of the cloud judge (not deep analysis or the "same person" check) also
+carries the list below. The assistant, when Claude answers questions, hears the enrolled
+names too, never the crops, the plates or a name given to an identity
+([ADR-0044](architecture/adr/0044-claude-answers-the-chat.md)).
 
 - the names of the people the face check recognized in the clip ("recognized Sam (0.62)"
   instead of "1 person the household enrolled as known");
@@ -252,7 +256,10 @@ first (below).
   `vidette validate` says so.
 
 Only the live judge's spend is watched; deep analysis on the cloud counts its calls apart
-and stops at the safety stop. /status says when the paid model is off, or over the cap
+and stops at the safety stop. Questions Claude answers in the bot count in the live
+judge's day: they stop at the cap (with the owner's «Продолжать», at the safety stop),
+and the local model answers them past it
+([ADR-0044](architecture/adr/0044-claude-answers-the-chat.md)). /status says when the paid model is off, or over the cap
 today and whether anyone answered.
 
 ## Turn it on

@@ -11,6 +11,22 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **Claude answers questions in the bot, and `/chat` chooses who answers**
+  ([ADR-0044](docs/architecture/adr/0044-claude-answers-the-chat.md),
+  [docs/assistant.md](docs/assistant.md#claude-the-anthropic-preset)). With
+  `understanding.vlm.cloud.preset: anthropic`, `assistant.backend: cloud` is no longer
+  refused: the assistant asks Claude through the Messages API with native tool use, the
+  cloud judge's key, model and timeout, the tools and rules in the prompt cache. Each
+  call's estimated cost counts in the cloud judge's day, so the chat stops at the same
+  `max_usd_per_day` (with `on_budget: ask`, at the safety stop after «Продолжать») and
+  never while the paid model is switched off; then, and whenever Claude cannot answer (no
+  key, the network, an HTTP error, a refusal), the local model answers instead, once.
+  `/chat` (`/чат`) shows who answers with two buttons, «Claude» and «Локальная», and a
+  tap stores the choice in the database; `GET`/`PUT /api/v1/settings/assistant` do the
+  same. While Claude answers the bot says «⏳ Смотрю записи…», without the local model's
+  minutes. A cloud model hears the enrolled household's names only with
+  `share_identities`, never a name given to an identity, a face or a frame. Tested
+  against a stub of Anthropic's SDK; not run against Claude yet.
 - **A second look before an alert goes out**
   ([ADR-0042](docs/architecture/adr/0042-a-second-look-before-an-alert.md),
   `understanding.judge.second_look`, off by default): a stronger cloud model judges every

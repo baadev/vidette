@@ -254,6 +254,7 @@ EN: dict[str, str] = {
     "cmd.tuning": "what your 👍/👎 changed, and undo",
     "cmd.label": "label clips one by one",
     "cmd.vacation": "away: keep everything; /vacation off to end it",
+    "cmd.chat": "who answers questions: Claude or the local model",
     # calibration (vidette.calibration, ADR-0020)
     "cal.what": "{scenario} ({camera})",
     "cal.why_one": "{times} 👎 “{reason}”",
@@ -328,6 +329,7 @@ EN: dict[str, str] = {
     "/tuning: what your 👍/👎 changed, and undo\n"
     "/label: label clips one by one (a short video, the model's guess, a few buttons)\n"
     "/vacation: away, keep everything; /vacation off: back\n"
+    "/chat: who answers questions, Claude or the local model\n"
     "Under an alert: 👍 right, 👎 false alarm (I'll ask why), Who is it?, Not sure, "
     "📹 Other cameras. Tap an answer to take it back.\n"
     "You can just ask: “where else was this person?” or “send the other cameras” in reply "
@@ -424,6 +426,28 @@ EN: dict[str, str] = {
     "prompt.hint_name": "Name",
     "done": "Done: {what}",
     "ask.wait": "⏳ Looking at the recordings, the local model answers within a couple of minutes…",
+    "ask.wait_cloud": "⏳ Looking at the recordings…",
+    # who answers questions (/chat, ADR-0044)
+    "chat.off": "Free questions are off in the config (assistant.backend: none).",
+    "chat.state_cloud": "💬 Questions are answered by {name} ({model}). The question and "
+    "what the tools find in the recordings go to {vendor}; no names, faces or frames.",
+    "chat.state_cloud_names": "💬 Questions are answered by {name} ({model}). The question "
+    "and what the tools find in the recordings go to {vendor}, with the names of our own "
+    "people (share_identities); no faces or frames.",
+    "chat.falls_back": " When it cannot answer, the local model does.",
+    "chat.state_local": "💬 Questions are answered by the local model ({model}): nothing "
+    "leaves the house, an answer takes up to a couple of minutes.",
+    "chat.cloud_unavailable": "Right now {name} is not asked ({why}): the local model answers.",
+    "chat.why.off": "the paid model is switched off",
+    "chat.why.budget": "today's limit of spend or calls is reached",
+    "chat.why.auth": "no API key",
+    "chat.why.unavailable": "its SDK is not installed",
+    "chat.no_cloud": "No cloud model is configured (understanding.vlm.cloud), so there is "
+    "nothing to switch to.",
+    "chat.now_cloud": "Done: {name} answers now.",
+    "chat.now_local": "Done: the local model answers now.",
+    "kb.chat_local": "Local",
+    "kb.chat_current": "✓ {name}",
     # the assistant
     "assistant.can_do": "I can: send video from every camera at the moment of an alert "
     "(“send the other cameras” in reply to an alert), find where else a person was seen by "
@@ -786,6 +810,7 @@ RU: dict[str, str] = {
     "cmd.tuning": "что изменили ваши 👍/👎, и отмена",
     "cmd.label": "разметка клипов по одному",
     "cmd.vacation": "отпуск: хранить всё; выключить: /vacation off",
+    "cmd.chat": "кто отвечает на вопросы: Claude или локальная модель",
     "cal.what": "{scenario} ({camera})",
     "cal.why_one": "{times} 👎 «{reason}»",
     "cal.why_mixed": "{times} 👎 ({reasons})",
@@ -857,6 +882,7 @@ RU: dict[str, str] = {
     "/label (или /разметка): разметка клипов по одному: короткое видео, догадка модели, "
     "кнопки\n"
     "/vacation (или /отпуск): отпуск, хранить всё; /vacation off: вернулись\n"
+    "/chat (или /чат): кто отвечает на вопросы, Claude или локальная модель\n"
     "Под тревогой: 👍 верно, 👎 ложная (спрошу почему), Кто это?, Не знаю, 📹 Другие камеры. "
     "Ответ можно отменить, нажав на него.\n"
     "Можно просто спросить: «где ещё был этот человек?» или «пришли другие камеры» в ответ "
@@ -951,6 +977,27 @@ RU: dict[str, str] = {
     "prompt.hint_name": "Имя",
     "done": "Готово: {what}",
     "ask.wait": "⏳ Смотрю записи, локальная модель отвечает до пары минут…",
+    "ask.wait_cloud": "⏳ Смотрю записи…",
+    "chat.off": "Свободные вопросы выключены в настройках (assistant.backend: none).",
+    "chat.state_cloud": "💬 На вопросы отвечает {name} ({model}). Вопрос и то, что нашлось "
+    "в записях, уходят в {vendor}; без имён, лиц и кадров.",
+    "chat.state_cloud_names": "💬 На вопросы отвечает {name} ({model}). Вопрос и то, что "
+    "нашлось в записях, уходят в {vendor}, с именами своих (share_identities); без лиц и "
+    "кадров.",
+    "chat.falls_back": " Если он не ответит, ответит локальная модель.",
+    "chat.state_local": "💬 На вопросы отвечает локальная модель ({model}): ничего не уходит "
+    "из дома, ответ до пары минут.",
+    "chat.cloud_unavailable": "Сейчас {name} не спрашиваю ({why}): отвечает локальная модель.",
+    "chat.why.off": "платная модель выключена",
+    "chat.why.budget": "дневной лимит расходов или вызовов исчерпан",
+    "chat.why.auth": "нет ключа API",
+    "chat.why.unavailable": "не установлен её SDK",
+    "chat.no_cloud": "Облачная модель не настроена (understanding.vlm.cloud), переключаться "
+    "не на что.",
+    "chat.now_cloud": "Готово: теперь отвечает {name}.",
+    "chat.now_local": "Готово: теперь отвечает локальная модель.",
+    "kb.chat_local": "Локальная",
+    "kb.chat_current": "✓ {name}",
     "assistant.can_do": "Я умею: присылать видео со всех камер в момент тревоги («пришли "
     "другие камеры» в ответ на тревогу), искать, где ещё был человек по лицу («где ещё был "
     "этот человек?»), находить события («что было на улице после 12:00?», «тревоги за "

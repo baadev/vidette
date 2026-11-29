@@ -5,10 +5,12 @@ JSON-able result for the model (times as local HH:MM:SS, camera ids, scenario ti
 identity numbers) and, for `send_clips`, the videos to send. Results are small on
 purpose: a shared local model has about 2000 tokens a conversation.
 
-Privacy: names (of enrolled people and of identities someone named) appear in results
-only with `names=True`, which the caller sets for a local model with the household's
-`notifications.telegram.names` on. A cloud model or an MCP client gets "one of us" and
-"#12". Values are plain English for the model; errors a person may read are in the bot's
+Privacy: names of enrolled people appear in results only with `names=True`, names someone
+gave an identity only with `identity_names` (default: the same as `names`). The caller
+sets both for a local model with the household's `notifications.telegram.names` on, and
+for a cloud model `names` only with `understanding.vlm.cloud.share_identities`
+(ADR-0029, ADR-0044), never `identity_names`. An MCP client gets "one of us" and "#12".
+Values are plain English for the model; errors a person may read are in the bot's
 language (vidette.telegram.i18n). No tool returns a face crop, an embedding or a frame;
 videos go to the chat, never to the model.
 """
@@ -208,6 +210,7 @@ class Tools:
         identities: IdentityStore | None = None,
         camera_name: Callable[[str], str] | None = None,
         names: bool = False,
+        identity_names: bool | None = None,
         mark: MarkCallback | None = None,
         digest: DigestCallback | None = None,
         clock: Callable[[], float] = time.time,
@@ -220,7 +223,8 @@ class Tools:
         self.db = db
         self.identities = identities
         self.camera_name = camera_name or (lambda camera: camera)
-        self.names = names
+        self.names = names  # of enrolled people
+        self.identity_names = names if identity_names is None else identity_names
         self._mark = mark
         self._digest = digest
         self._clock = clock
@@ -293,7 +297,7 @@ class Tools:
                 word = {"familiar": "familiar", "suspicious": "suspicious"}.get(
                     str(status), "stranger"
                 )
-                name = brief.get("name") if self.names else None
+                name = brief.get("name") if self.identity_names else None
                 out.append(f"{word} #{brief['id']}" + (f" ({name})" if name else ""))
             else:
                 out.append("small face")
@@ -536,7 +540,7 @@ class Tools:
             "days_seen": row.days,
             "shown": shown,
         }
-        if self.names and row.name:
+        if self.identity_names and row.name:
             data["name"] = row.name
         return Result(data)
 

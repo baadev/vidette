@@ -1594,7 +1594,10 @@ class AssistantConfig(StrictModel):
 
     The model is one of the judge's endpoints: `local` (understanding.vlm.local, the
     default: nothing leaves your network) or `cloud` (understanding.vlm.cloud: the question
-    and the facts the tools return go to that vendor, never a name, a face or a frame)."""
+    and the facts the tools return go to that vendor, never a face or a frame; names of
+    the enrolled household only with its `share_identities`). With the anthropic preset
+    Claude is asked with native tool use, and the local model answers when it cannot
+    (ADR-0044). This is the default: the bot's /chat stores another choice."""
 
     enabled: bool = True
     backend: Literal["local", "cloud", "none"] = "local"
@@ -1825,17 +1828,6 @@ class VidetteConfig(StrictModel):
                     raise ValueError(
                         f"notification rule '{rule.when}' references unknown channel '{channel}'"
                     )
-        cloud = self.understanding.vlm.cloud
-        if (
-            self.assistant.enabled
-            and self.assistant.backend == "cloud"
-            and cloud is not None
-            and cloud.api == "anthropic"
-        ):
-            raise ValueError(
-                "assistant.backend: cloud speaks the OpenAI-compatible tool format, and "
-                "understanding.vlm.cloud is the anthropic preset; use assistant.backend: local"
-            )
         telegram = self.notifications.telegram
         # free text a model writes follows the bot's language unless set on its own
         if self.understanding.vlm.language is None and telegram and telegram.language != "en":
@@ -1952,10 +1944,15 @@ def designed_feature_warnings(config: VidetteConfig) -> list[str]:
         if config.assistant.enabled and config.assistant.backend == "cloud":
             cloud = config.understanding.vlm.cloud
             where = "the cloud backend" if cloud is None else f"{cloud.vendor}"
+            names = (
+                "the enrolled household's names (share_identities), never a face or a frame"
+                if cloud is not None and cloud.share_identities
+                else "never a name, a face or a frame"
+            )
             warnings.append(
                 f"assistant.backend: cloud sends questions asked in Telegram and the facts the "
-                f"tools find (times, cameras, what the judge said, identity numbers; never a "
-                f"name, a face or a frame) to {where}"
+                f"tools find (times, cameras, what the judge said, identity numbers; {names}) "
+                f"to {where}"
             )
         removed = [k for k in ("digest_every", "digest_settle") if getattr(telegram, k)]
         if removed:

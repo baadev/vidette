@@ -247,6 +247,7 @@ class AppRuntime:
                 preferences=self.preferences,
                 config_path=config_path,
                 test_mode=self.test_mode,
+                ledger=self.vlm_ledger,  # the assistant's cloud spend counts in the judge's day
             )
         self.deep: DeepWorker | None = None
         if config.understanding.deep.enabled:

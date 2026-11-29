@@ -379,9 +379,9 @@ which camera and what each recorded; a camera that recorded nothing is named as 
 (battery cameras record only while awake). Details: [other-cameras.md](other-cameras.md).
 
 Any other text from an allowed chat is a question, answered by a small assistant with the
-local model by default: "where else was this person?" or "send the other cameras" as a reply to
-an alert, "what happened at the gate after 9?", "digest". Details and privacy:
-[assistant.md](assistant.md).
+local model by default, or Claude when `/chat` says so: "where else was this person?" or
+"send the other cameras" as a reply to an alert, "what happened at the gate after 9?",
+"digest". Details and privacy: [assistant.md](assistant.md).
 
 ## The digest and the commands
 
@@ -436,6 +436,7 @@ To the digest by your marks or rules, 24 h: 3
 | `/tuning` | what your 👍/👎 changed ([calibration.md](calibration.md)), one Undo button per change | every allowed chat |
 | `/label` | drafts waiting for review, one clip at a time: a short video, the model's guess, buttons ok / alert / courier / ours / animal / other; each answer is a reviewed label, the next clip follows, ↩️ under an answer corrects it for 48 h ([label.md](label.md#in-telegram-one-clip-at-a-time)); `/разметка` works too | the first allowed chat (`review.chats`) |
 | `/vacation` | on vacation nothing is deleted, here or in the archive, and the archive copies every hour ([archive.md](archive.md#vacation-mode)); a button turns it on or off, `/vacation on` and `/vacation off` too, `/отпуск` works too; `/status` shows it while it is on, with the archive's last copy | every allowed chat |
+| `/chat` | who answers questions: Claude or the local model, with two buttons; a tap switches, stored in the database ([assistant.md](assistant.md#in-telegram)); `/чат` works too | every allowed chat |
 | `/help` | what the bot does | every allowed chat |
 | any other text | a question for the assistant ([assistant.md](assistant.md)) | every allowed chat |
 

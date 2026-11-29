@@ -201,8 +201,9 @@ and when its prices are missing; for the anthropic preset also when its SDK is n
 installed (`vidette[anthropic]`) or its key file is missing or readable by others. None of
 these stops the service: with `judge.mode: cloud` or `compare` the local model judges what
 the cloud cannot; with `backend: cloud` the judge abstains, as for any failed call.
-`judge.mode: cloud` and `compare` need a `cloud:` section and, to tell candidates, `triage`;
-`assistant.backend: cloud` cannot use the anthropic preset. The ADR-0026 keys `cloud_for`
+`judge.mode: cloud` and `compare` need a `cloud:` section and, to tell candidates, `triage`.
+With the anthropic preset, `assistant.backend: cloud` asks Claude with native tool use
+([ADR-0044](architecture/adr/0044-claude-answers-the-chat.md)). The ADR-0026 keys `cloud_for`
 and `escalate` are rejected with their replacement (`cloud_for: candidates` → `mode:
 cloud`, `escalate: true` → `decides: cloud`).
 `cloud.share_identities` (off by default, ADR-0029) is the one way names and faces reach a
@@ -646,14 +647,19 @@ Questions in plain words in Telegram, and the same tools over MCP
 ```yaml
 assistant:
   enabled: true
-  backend: local                  # local | cloud | none: an understanding.vlm endpoint
+  backend: local                  # local | cloud | none: the default; /chat changes it
   max_calls_per_day: 300
   max_steps: 3                    # tool rounds before it must answer
-  timeout_s: 300                  # one model call
+  timeout_s: 300                  # one call to the local model
 ```
 
-`backend: cloud` sends questions and what the tools found (never a name, a face or a
-frame) to the cloud vendor; `vidette validate` says so.
+`backend: cloud` sends questions and what the tools found (never a face or a frame; the
+enrolled household's names only with `understanding.vlm.cloud.share_identities`) to the
+cloud vendor; `vidette validate` says so. With the anthropic preset it is Claude, with the
+cloud judge's key, model and daily cap, and the local model answers when Claude cannot
+([assistant.md](assistant.md#claude-the-anthropic-preset)). `backend` is the default: the
+bot's `/chat` and `PUT /api/v1/settings/assistant` store another choice in the database;
+`none` is never overridden.
 
 `vidette validate` warns when `recipients: first` leaves allowed chats without alerts,
 when `names: true` sends names to Telegram, and when the removed `digest_every` or

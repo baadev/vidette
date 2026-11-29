@@ -169,12 +169,22 @@ class ClaudeClient:
             logger.warning("%s can be read by other users of this machine: chmod 600 it", path)
         return key
 
-    def _sdk(self) -> AsyncAnthropic:
+    def sdk(self) -> AsyncAnthropic:
+        """The SDK client for the key in force now (built again when the key changed); a
+        `VlmError` without a key or the SDK. The assistant's questions to Claude
+        (vidette.assistant.claude) use it too."""
         key = self.api_key()
         if self._client is None or key != self._client_key:
             self._client = self._factory(self.endpoint, key)
             self._client_key = key
         return self._client
+
+    def redact(self, error: VlmError) -> VlmError:
+        """The error without the key, for a server that echoes what it was sent."""
+        key = self._client_key
+        if key and key in str(error):
+            return VlmError(error.kind, str(error).replace(key, "***"))
+        return error
 
     async def ask(
         self,
@@ -189,7 +199,7 @@ class ClaudeClient:
     ) -> VlmAnswer:
         endpoint = self.endpoint
         check_budget(endpoint, await self._ledger.today(endpoint.backend.value))
-        client = self._sdk()  # no key, no SDK: a VlmError before anything is counted
+        client = self.sdk()  # no key, no SDK: a VlmError before anything is counted
         blocks: list[TextBlockParam | ImageBlockParam] = []
         if cache_prefix and len(cache_prefix) < len(text) and text.startswith(cache_prefix):
             blocks.append(
@@ -241,10 +251,7 @@ class ClaudeClient:
             mapped = sdk_error(exc, endpoint)
             if mapped is None:
                 raise
-            key = self._client_key
-            if key and key in str(mapped):  # a server that echoes what it was sent
-                mapped = VlmError(mapped.kind, str(mapped).replace(key, "***"))
-            raise mapped from exc
+            raise self.redact(mapped) from exc
         finally:
             await self._ledger.add(backend, calls=1, usd=0.0)
         latency = self._clock() - started

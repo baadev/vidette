@@ -203,8 +203,6 @@ def test_the_anthropic_preset_needs_no_key_at_start_and_has_its_own_defaults() -
         ({"understanding": {"judge": {"escalate": False}}}, "escalate became decides"),
         ({"understanding": {"vlm": {"cloud": {"preset": "anthropic"}},
                             "judge": {"candidates": ["persons"]}}}, "not pre-filter reasons"),
-        ({"understanding": {"vlm": {"cloud": {"preset": "anthropic"}}},
-          "assistant": {"backend": "cloud"}}, "use assistant.backend: local"),
     ],
 )  # fmt: skip
 def test_config_mistakes_name_the_fix(data: dict[str, Any], error: str) -> None:

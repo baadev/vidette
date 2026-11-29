@@ -8,9 +8,14 @@
                assistant can do
 
 The model is one of the judge's endpoints (`assistant.backend`, ADR-0017): the local one
-by default. A cloud model never sees a name (results are made without names), a face or
-a frame. Every call counts against `assistant.max_calls_per_day`; failures become a short
-honest answer, never an exception in the chat.
+by default; the bot's /chat stores another choice (vidette.assistant.choice, ADR-0044).
+Claude (the anthropic preset) is asked through Anthropic's Messages API with native tool
+use (vidette.assistant.claude); when it cannot answer (no key, the network, an HTTP
+error, the paid model switched off or over the day's cap) the local model answers
+instead, once. A cloud model never sees a face or a frame, and a name only with
+`understanding.vlm.cloud.share_identities` (the enrolled household's names, never one
+given to an anonymous identity). Every call counts against `assistant.max_calls_per_day`;
+failures become a short honest answer, never an exception in the chat.
 """
 
 from __future__ import annotations
@@ -24,18 +29,25 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from html import escape
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 
+from vidette.assistant import choice
+from vidette.assistant.claude import ClaudeChat, anthropic_tools, system_blocks
 from vidette.assistant.tools import CURRENT, Media, Result, ToolError, Tools
 from vidette.core.config import VidetteConfig, VlmBackend
 from vidette.telegram.i18n import model_language, t
 from vidette.telegram.text import plural
-from vidette.vlm.budget import UsageLedger
-from vidette.vlm.client import context_refusal, parse_json_answer
+from vidette.vlm.budget import MetaStore, UsageLedger
+from vidette.vlm.claude import SdkFactory
+from vidette.vlm.client import VlmError, context_refusal, parse_json_answer
 from vidette.vlm.endpoint import VlmEndpoint, VlmUnavailableError, endpoint_for
 from vidette.vlm.gate import SlotGate
+from vidette.vlm.softcap import CloudSwitch
+
+if TYPE_CHECKING:
+    from anthropic.types import Message, MessageParam, ToolResultBlockParam
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +109,8 @@ _DETAILED = re.compile(
 )
 _ASKS = re.compile(r"\?|почему|что\s+|где\s+|когда|как\s+|не\s+вижу|why|what|where|when|how")
 TOOL_RESULT_CHARS = 700  # a shared server's slot holds about 2000 tokens in all
+CLOUD_TOOL_RESULT_CHARS = 4000  # Claude's context is not the limit; a few cents' worth is
+TOOLS_PER_ROUND = 2  # tool calls run in one round; more are answered "not run"
 ANSWER_TOKENS = 250  # answers are short; the slot is small
 # A question plus what the tools found can still top the slot (21.11: 2080 tokens on a
 # 2048-token slot, and the owner got "did not fit the model"). Then the tool results are
@@ -127,6 +141,8 @@ NUDGE = (
     "Answer my question now in one to three plain sentences, from what the tools returned. "
     "No JSON, no tool output, no markup."
 )
+LAST_ROUND = "That was the last round of tools: answer now in words, from what they returned."
+NOT_RUN = "not run: at most two tools a round; ask for it again next round if needed"
 
 
 def clean_answer(text: str) -> str:
@@ -187,6 +203,7 @@ class Reply:
     media: list[Media] = field(default_factory=list)
     model_calls: int = 0
     fast: bool = False  # answered without the model
+    by: Literal["local", "cloud"] | None = None  # which model answered (None: none did)
 
 
 class Assistant:
@@ -199,6 +216,9 @@ class Assistant:
         http: httpx.AsyncClient | None = None,
         clock: Callable[[], float] = time.time,
         gate_for: Callable[[VlmEndpoint], SlotGate] | None = None,
+        store: MetaStore | None = None,
+        switch: CloudSwitch | None = None,
+        sdk: SdkFactory | None = None,
     ) -> None:
         self.config = config
         self.tools = tools
@@ -207,12 +227,46 @@ class Assistant:
         self._http = http or httpx.AsyncClient()
         self._clock = clock
         self._native_tools = True  # until the server says it has none
+        self._store = store  # the /chat choice (vidette.assistant.choice)
+        self._switch = switch  # the paid model's off switch and daily question (ADR-0028)
+        self._sdk = sdk  # Anthropic's SDK client factory; a stub in tests
+        self._claude: ClaudeChat | None = None
+        self._names = tools.names  # what the chat may read; a model hears less (_hears)
+        self.answering: Literal["local", "cloud"] | None = None  # the model at work now
 
     async def aclose(self) -> None:
         await self._http.aclose()
+        if self._claude is not None:
+            await self._claude.aclose()
+
+    async def backend(self) -> choice.Backend:
+        """Who answers now: the /chat choice when it can be honoured, else the config's."""
+        return await choice.current(self.config, self._store)
+
+    async def choose(self, value: choice.Choice) -> None:
+        """Store the /chat choice (the database's meta table); it wins over the config."""
+        if self._store is None:
+            raise RuntimeError("no database to store the choice in")
+        await self._store.set_meta(choice.CHOICE_KEY, value)
+        logger.info("assistant: questions are answered by the %s model from now", value)
+
+    async def cloud_problem(self) -> VlmError | None:
+        """Why Claude would not be asked right now (switched off, the day's cap, no key),
+        for /chat; None when it would, or when the cloud is not Claude."""
+        endpoint = self._endpoint("cloud")
+        if endpoint is None or endpoint.api != "anthropic":
+            return None
+        try:
+            await self._chat(endpoint).check()
+        except VlmError as exc:
+            return exc
+        return None
 
     def endpoint(self) -> VlmEndpoint | None:
-        backend = self.config.assistant.backend
+        """The configured backend's endpoint (the /chat choice aside)."""
+        return self._endpoint(self.config.assistant.backend)
+
+    def _endpoint(self, backend: str) -> VlmEndpoint | None:
         if not self.config.assistant.enabled or backend == "none":
             return None
         try:
@@ -220,11 +274,32 @@ class Assistant:
         except VlmUnavailableError:
             return None
 
+    def _chat(self, endpoint: VlmEndpoint) -> ClaudeChat:
+        if self._claude is None or self._claude.endpoint != endpoint:
+            self._claude = ClaudeChat(
+                endpoint, ledger=self._ledger, switch=self._switch, sdk=self._sdk,
+                max_calls_per_day=self.config.assistant.max_calls_per_day,
+            )  # fmt: skip
+        return self._claude
+
+    def _hears(self, endpoint: VlmEndpoint) -> None:
+        """What the model may hear in tool results: a local model what the chat may; a cloud
+        one the enrolled household's names only with `share_identities` (ADR-0029), never a
+        name given to an anonymous identity."""
+        if endpoint.backend is VlmBackend.local:
+            self.tools.names = self.tools.identity_names = self._names
+            return
+        cloud = self.config.understanding.vlm.cloud
+        self.tools.names = self._names and cloud is not None and cloud.share_identities
+        self.tools.identity_names = False
+
     # --- the answer ------------------------------------------------------------------------
 
     async def answer(self, text: str, *, event_id: str | None = None) -> Reply:
         self.tools.current = event_id
-        self.tools.names = self.tools.names and self.config.assistant.backend == "local"
+        # the quick answers go to the chat only; a model's own share is set in _hears
+        self.tools.names = self.tools.identity_names = self._names
+        self.answering = None
         lowered = text.strip().lower()
         prefix = ""
         if event_id and staged_by_us(lowered):
@@ -252,9 +327,21 @@ class Assistant:
             return quick
         if marked and not _ASKS.search(lowered):
             return Reply("", fast=True)  # only the feedback: nothing was asked
-        endpoint = self.endpoint()
+        endpoint = self._endpoint(await self.backend())
         if endpoint is None:
             return Reply(t("assistant.off") + can_do())
+        if endpoint.api == "anthropic":
+            try:
+                return await self._converse_claude(self._chat(endpoint), text, event_id)
+            except VlmError as exc:
+                logger.info(
+                    "assistant: Claude gave no answer (%s: %s); the local model answers instead",
+                    exc.kind, exc,
+                )  # fmt: skip
+            local = self._endpoint("local")
+            if local is None:
+                return Reply(t("assistant.off") + can_do())
+            endpoint = local
         try:
             return await self._converse(endpoint, text, event_id)
         except _ModelError as exc:
@@ -352,20 +439,33 @@ class Assistant:
 
     # --- the model -------------------------------------------------------------------------
 
-    async def _converse(self, endpoint: VlmEndpoint, text: str, event_id: str | None) -> Reply:
-        now = datetime.fromtimestamp(self._clock())
-        system = SYSTEM.format(language=model_language()) + f" It is now {now:%Y-%m-%d %H:%M}."
+    def _cameras(self) -> str:
         cameras = ", ".join(
             f"{f.camera} ({self.tools.camera_name(f.camera)})" for f in self.config.clip_folders
         )
-        if cameras:
-            system += f" Cameras: {cameras}."
-        if event_id:
-            brief = (await self.tools.call("event_detail", {"event_id": CURRENT})).data
-            system += (
-                " The question replies to this event (event_id current): "
-                + json.dumps(brief, ensure_ascii=False)[:500]
-            )
+        return f" Cameras: {cameras}." if cameras else ""
+
+    def _now(self) -> str:
+        return f" It is now {datetime.fromtimestamp(self._clock()):%Y-%m-%d %H:%M}."
+
+    async def _brief(self, event_id: str | None) -> str:
+        """The event the question replies to, as the model may hear it (_hears first)."""
+        if not event_id:
+            return ""
+        brief = (await self.tools.call("event_detail", {"event_id": CURRENT})).data
+        return (
+            " The question replies to this event (event_id current): "
+            + json.dumps(brief, ensure_ascii=False)[:500]
+        )
+
+    async def _converse(self, endpoint: VlmEndpoint, text: str, event_id: str | None) -> Reply:
+        self._hears(endpoint)
+        by: Literal["local", "cloud"] = (
+            "local" if endpoint.backend is VlmBackend.local else "cloud"
+        )
+        self.answering = by
+        system = SYSTEM.format(language=model_language()) + self._now() + self._cameras()
+        system += await self._brief(event_id)
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system},
             {"role": "user", "content": text[:500]},
@@ -386,16 +486,16 @@ class Assistant:
             if not requested or final:
                 answer = clean_answer(raw)
                 if answer:
-                    return Reply(answer, media, model_calls=calls)
+                    return Reply(answer, media, model_calls=calls, by=by)
                 if not final and not nudged:
                     # only a tool's call or result copied as text: once more, in words
                     nudged = True
                     messages.append({"role": "user", "content": NUDGE})
                     continue
                 logger.info("assistant: the model gave no answer in words; a plain one")
-                return Reply(await self._fallback(event_id), media, model_calls=calls)
+                return Reply(await self._fallback(event_id), media, model_calls=calls, by=by)
             messages.append(self._assistant_turn(message, requested))
-            for call_id, name, args in requested[:2]:
+            for call_id, name, args in requested[:TOOLS_PER_ROUND]:
                 try:
                     result = await self.tools.call(name, args)
                     media += result.media
@@ -403,7 +503,58 @@ class Assistant:
                 except ToolError as exc:
                     content = json.dumps({"error": str(exc)}, ensure_ascii=False)
                 messages.append(self._tool_turn(call_id, name, content[:TOOL_RESULT_CHARS]))
-        return Reply(t("assistant.too_slow") + can_do(), media, model_calls=calls)
+        return Reply(t("assistant.too_slow") + can_do(), media, model_calls=calls, by=by)
+
+    async def _converse_claude(self, chat: ClaudeChat, text: str, event_id: str | None) -> Reply:
+        """The same conversation with Claude, in Anthropic's dialect: `tool_use` blocks in
+        the answer, `tool_result` blocks (one for every call, in one user turn) back. The
+        model's turns go back as they came, thinking included; nothing sent is edited, so
+        the cache and the thinking stay valid. A `VlmError` from any call ends it: the
+        caller asks the local model instead."""
+        self._hears(chat.endpoint)
+        self.answering = "cloud"
+        stable = SYSTEM.format(language=model_language()) + self._cameras()
+        system = system_blocks(stable, (self._now() + await self._brief(event_id)).strip())
+        tools = anthropic_tools(self.tools.specs())
+        messages: list[MessageParam] = [{"role": "user", "content": text[:500]}]
+        media: list[Media] = []
+        nudged = False
+        steps = self.config.assistant.max_steps
+        for step in range(steps + 1):
+            message = await chat.ask(system=system, messages=messages, tools=tools)
+            calls = step + 1  # one request a round, a nudge's included
+            uses = _tool_uses(message) if message.stop_reason != "max_tokens" else []
+            if not uses or step == steps:
+                answer = clean_answer(_words(message))
+                if answer:
+                    return Reply(answer, media, model_calls=calls, by="cloud")
+                if step < steps and not nudged:
+                    nudged = True  # only thinking, or a transcript copied as text
+                    if _words(message).strip():
+                        messages.append({"role": "assistant", "content": message.content})
+                    messages.append({"role": "user", "content": NUDGE})
+                    continue
+                logger.info("assistant: Claude gave no answer in words; a plain one")
+                return Reply(await self._fallback(event_id), media, model_calls=calls, by="cloud")
+            messages.append({"role": "assistant", "content": message.content})
+            results: list[ToolResultBlockParam] = []
+            for n, (call_id, name, args) in enumerate(uses):
+                if n >= TOOLS_PER_ROUND:
+                    results.append(_tool_result(call_id, NOT_RUN, error=True))
+                    continue
+                try:
+                    result = await self.tools.call(name, args)
+                except ToolError as exc:
+                    results.append(_tool_result(call_id, str(exc), error=True))
+                    continue
+                media += result.media
+                content = json.dumps(result.data, ensure_ascii=False)
+                results.append(_tool_result(call_id, content[:CLOUD_TOOL_RESULT_CHARS]))
+            turn: list[Any] = list(results)
+            if step + 1 == steps:
+                turn.append({"type": "text", "text": LAST_ROUND})
+            messages.append({"role": "user", "content": turn})
+        raise AssertionError("unreachable: the last round returns")
 
     async def _fallback(self, event_id: str | None) -> str:
         """A short plain answer from the facts when the model wrote none: what the event
@@ -582,6 +733,28 @@ class Assistant:
         first = dict(messages[0])
         first["content"] = f"{first['content']}\n{rule}"
         return [first, *messages[1:]]
+
+
+def _tool_uses(message: Message) -> list[tuple[str, str, dict[str, Any]]]:
+    """Claude's tool calls in its answer: (id, name, input)."""
+    return [
+        (block.id, block.name, dict(block.input))
+        for block in message.content
+        if block.type == "tool_use"
+    ]
+
+
+def _words(message: Message) -> str:
+    return "".join(block.text for block in message.content if block.type == "text")
+
+
+def _tool_result(call_id: str, content: str, *, error: bool = False) -> ToolResultBlockParam:
+    block: ToolResultBlockParam = {
+        "type": "tool_result", "tool_use_id": call_id, "content": content,
+    }  # fmt: skip
+    if error:
+        block["is_error"] = True
+    return block
 
 
 def _is_tool_result(message: dict[str, Any]) -> bool:

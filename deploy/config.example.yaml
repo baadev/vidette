@@ -219,7 +219,9 @@ archive:
     every: 30m
 
 # Questions in plain words to the Telegram bot, and the same tools over MCP
-# (docs/assistant.md). local: the judge's own server; cloud never gets names or faces.
+# (docs/assistant.md). local: the judge's own server; cloud: understanding.vlm.cloud
+# (with the anthropic preset Claude, and the local model when it cannot answer), never
+# faces or frames, names only with share_identities. The bot's /chat changes it.
 assistant:
   enabled: true
   backend: local

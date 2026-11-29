@@ -25,7 +25,7 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0014](0014-anonymous-identities.md) | Anonymous identities: unknown faces that come back, counted for the judge | accepted, amends 0012 and principle 4; amended by 0016 and 0034 |
 | [0015](0015-truthful-timing-and-early-verdicts.md) | The camera's clock for clips, frames by packet, an early verdict per recording | accepted, amends 0010 and 0013; amended by 0043 |
 | [0016](0016-every-face-reversible-decisions.md) | Every face gets an identity, its sharpest moment, and decisions that can be taken back | accepted, amends 0014; amended by 0034 |
-| [0017](0017-subject-frames-other-cameras-and-questions.md) | Alerts that show their subject and can be argued with, the other cameras at that moment, and questions in plain words | accepted; amended by 0019 and 0038 |
+| [0017](0017-subject-frames-other-cameras-and-questions.md) | Alerts that show their subject and can be argued with, the other cameras at that moment, and questions in plain words | accepted; amended by 0019, 0038 and 0044 |
 | [0018](0018-identity-merge-pass.md) | A merge pass joins identities that are certainly one person, audited and reversible | accepted, amends 0014 and 0016 |
 | [0019](0019-deep-analysis.md) | Deep analysis: a second look at the day's clips, on one shared slot, inside serve | accepted, amends 0013 and 0017; amended by 0021 |
 | [0020](0020-calibration-from-marks.md) | Calibration: 👍/👎 move a scenario on a camera a step quieter, never past a floor | accepted, amends 0013; amended by 0033 |
@@ -36,8 +36,8 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0025](0025-cameras-managed-from-the-web-app.md) | Cameras added from the web app; the server supervises their recorders | proposed |
 | [0026](0026-cloud-judge-for-candidates.md) | Local filters, a cloud model judges the candidates | accepted, amends 0009 and 0021; amended by 0027, 0028 and 0029 |
 | [0027](0027-two-judges-who-decides.md) | Two judges: who judges which clip, and who decides when they disagree | accepted, amends 0026 |
-| [0028](0028-a-daily-cap-that-asks.md) | The cloud's daily cap can ask the owner instead of stopping | accepted, amends 0026 |
-| [0029](0029-cloud-judge-may-know-the-household.md) | Opt-in: the cloud judge may know the household's names and faces | accepted, amends 0012 and 0026; amended by 0030 and 0032 |
+| [0028](0028-a-daily-cap-that-asks.md) | The cloud's daily cap can ask the owner instead of stopping | accepted, amends 0026; amended by 0044 |
+| [0029](0029-cloud-judge-may-know-the-household.md) | Opt-in: the cloud judge may know the household's names and faces | accepted, amends 0012 and 0026; amended by 0030, 0032 and 0044 |
 | [0030](0030-reference-photos-before-the-scene.md) | Reference photos come before the scene, each labelled; a late opinion never alerts with `decides: cloud` | accepted, amends 0029; amended by 0032 |
 | [0031](0031-a-new-clip-beats-an-old-one-nobody-needs.md) | Pruning: a new clip beats an old one nobody needs; faces keep their video within a quarter of the cap | accepted; amended by 0040 |
 | [0032](0032-the-household-s-own-vehicles.md) | The household's own vehicles: the judges know them, and a policy rule says who may touch them | accepted, amends 0029 and 0030; amended by 0038 |
@@ -52,3 +52,4 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0041](0041-a-near-miss-at-our-car-and-what-the-frames-show.md) | A near miss at our car, and only what the frames show | accepted, amends 0032 and 0038 |
 | [0042](0042-a-second-look-before-an-alert.md) | A stronger model looks again before an alert goes out | accepted, amends 0026 and 0027 |
 | [0043](0043-a-clip-whose-end-does-not-decode-keeps-its-last-frame.md) | A clip whose end does not decode keeps its last frame | accepted, amends 0015 |
+| [0044](0044-claude-answers-the-chat.md) | Claude answers the chat, and the local model when it cannot | accepted, amends 0017, 0028 and 0029 |

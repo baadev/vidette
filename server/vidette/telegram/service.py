@@ -12,6 +12,8 @@
 
     getUpdates (long poll) ─▶ only `allowed_chats`
         /status /live /quiet /help    commands, answered where they were asked
+        /chat                         who answers questions: Claude or the local model
+                                      (ADR-0044), two buttons
         /label                        drafts reviewed one clip at a time (review.py)
         /test                         15 or 60 minutes when the household counts as
                                       strangers (vidette.testmode); its end said once
@@ -55,6 +57,7 @@ from vidette import testmode
 from vidette.archive import status as archive_status
 from vidette.archive.restore import Restorer, plain_error
 from vidette.archive.target import ArchiveError
+from vidette.assistant import choice as chat_choice
 from vidette.assistant.agent import Assistant, clean_answer
 from vidette.assistant.tools import Tools
 from vidette.calibration.service import Calibrator, Change, safe_review
@@ -66,6 +69,7 @@ from vidette.core.config import (
     PolicyConfig,
     TelegramConfig,
     VidetteConfig,
+    VlmBackend,
     Wake,
 )
 from vidette.core.events import EventState, InProcessEventBus, Subscription
@@ -122,10 +126,10 @@ from vidette.telegram.suggestions import SuggestionDesk
 from vidette.vacation import set_vacation, vacation_path
 from vidette.verdicts import compare
 from vidette.verdicts.frames import spread
-from vidette.vlm.budget import MetaLedger
-from vidette.vlm.endpoint import VlmEndpoint
+from vidette.vlm.budget import MetaLedger, UsageLedger
+from vidette.vlm.endpoint import VlmEndpoint, VlmUnavailableError, endpoint_for
 from vidette.vlm.gate import SlotGate
-from vidette.vlm.softcap import CloudSwitch, OverCap, hhmm
+from vidette.vlm.softcap import CloudSwitch, OverCap, SwitchedLedger, hhmm
 
 if TYPE_CHECKING:
     from vidette.incident.service import IncidentService
@@ -141,6 +145,7 @@ DIGEST_RETRY_S = (30.0, 600.0)  # a digest Telegram did not take: first pause, l
 RESEND_RETRY_S = (30.0, 300.0)  # the same for alerts waiting in the queue
 _REDO_RANK = {"edit": 0, "refresh": 1, "send": 2}  # what waits in the queue: more covers less
 COMMAND_MAX_AGE_S = 600.0  # commands sent while the bot was down longer ago are ignored
+WAIT_SAY_S = 4.0  # a question not answered within this long gets "looking…" first
 ALERT_TOPIC = "event.confirmed"
 UPLOAD_MAX_MB = 49.0  # Telegram takes a bot's video up to 50 MB: the cap without a link
 INCIDENT_WAIT_S = 8.0  # the alert waits this long for its links to other cameras, no more
@@ -152,7 +157,9 @@ MAX_RESTORED = 4  # clips of one camera read back from the archive for one windo
 MAX_DIGEST_EVENTS = 5000
 _FAILURE_EMIT_EVERY = 10
 # `cmd.<name>`
-COMMANDS = ("status", "live", "quiet", "test", "tuning", "label", "vacation", "help")
+COMMANDS = ("status", "live", "quiet", "test", "tuning", "label", "vacation", "chat", "help")
+CHAT_WORDS = frozenset({"chat", "чат"})  # /chat, and typed in Russian
+CHAT_WHY = frozenset({"off", "budget", "auth", "unavailable"})  # `chat.why.<kind>`
 VACATION_WORDS = frozenset({"vacation", "отпуск"})  # /vacation, and typed in Russian
 VACATION_ON_WORDS = frozenset({"on", "вкл", "да"})
 QUIET_OFF_WORDS = frozenset({"off", "stop", "выкл", "стоп"})  # /quiet off, in any language
@@ -273,6 +280,7 @@ class TelegramService:
         preferences: PreferenceMemory | None = None,
         config_path: Path | None = None,
         test_mode: testmode.TestMode | None = None,
+        ledger: UsageLedger | None = None,
     ) -> None:
         telegram = config.notifications.telegram
         if telegram is None:
@@ -331,9 +339,12 @@ class TelegramService:
                 digest=self._digest_for_question, clock=clock,
                 archive=self._archive_for_question,
             )  # fmt: skip
+            if ledger is None:  # the server passes its own; one ledger, one day's spend
+                ledger = MetaLedger(db) if cloud is None else SwitchedLedger(MetaLedger(db), cloud)
             self._assistant = Assistant(
-                config, tools, ledger=MetaLedger(db), clock=clock, gate_for=gate_for
-            )
+                config, tools, ledger=ledger, clock=clock, gate_for=gate_for, store=db,
+                switch=cloud,
+            )  # fmt: skip
         self.status = TelegramStatus()
         self.review = LabelReview(
             config, db, self.api, clock=clock, camera_name=self.camera_name,
@@ -1676,6 +1687,8 @@ class TelegramService:
                 await self.api.send_message(chat, t("review.not_here"), thread_id=thread)
         elif command in VACATION_WORDS:
             await self.vacation_command(chat, rest, thread=thread)
+        elif command in CHAT_WORDS:
+            await self.chat_command(chat, thread=thread)
         elif command in ("start", "help"):
             await self.api.send_message(chat, say.help_text(), thread_id=thread)
 
@@ -1710,6 +1723,11 @@ class TelegramService:
         if len(parts) == 2 and parts[0] == "tm":
             await self.api.answer_callback_query(
                 callback_id, await self.test_button(parts[1], message)
+            )
+            return
+        if len(parts) == 2 and parts[0] == "ch" and parts[1] in ("local", "cloud"):
+            await self.api.answer_callback_query(
+                callback_id, await self.chat_button(parts[1], message)
             )
             return
         if len(parts) == 2 and parts[0] == "v" and parts[1] in ("on", "off"):
@@ -1892,12 +1910,15 @@ class TelegramService:
             await self.api.send_chat_action(chat, "typing", thread_id=thread)
             self._asking_chat = chat
             self._asking = (chat, thread, asked)
+            self._assistant.answering = None  # not the last question's model
             work = asyncio.ensure_future(self._assistant.answer(text, event_id=event_id))
             placeholder: int | None = None
-            done, _pending = await asyncio.wait({work}, timeout=4.0)
+            done, _pending = await asyncio.wait({work}, timeout=WAIT_SAY_S)
             if not done:
+                # which model it waits for: the local one queues behind the judge
+                who = self._assistant.answering or await self._assistant.backend()
                 sent = await self.api.send_message(
-                    chat, t("ask.wait"),
+                    chat, t("ask.wait_cloud" if who == "cloud" else "ask.wait"),
                     thread_id=thread, reply_to=asked, silent=True,
                 )  # fmt: skip
                 placeholder = sent.get("message_id") if isinstance(sent, dict) else None
@@ -1916,7 +1937,8 @@ class TelegramService:
             if isinstance(target, int):
                 await self.db.insert_telegram_message(
                     chat, "answer", thread_id=thread, message_id=target, event_id=event_id,
-                    data={"question": text[:200], "model_calls": reply.model_calls},
+                    data={"question": text[:200], "model_calls": reply.model_calls,
+                          "by": reply.by},
                 )  # fmt: skip
             for media in reply.media:
                 upload = (media.path.name, await asyncio.to_thread(media.path.read_bytes),
@@ -2956,6 +2978,79 @@ class TelegramService:
             useful=useful,
             storage=await asyncio.to_thread(archive_status.status_lines, self.config, now),
         )
+
+    # --- who answers questions (ADR-0044) ---------------------------------------------------
+
+    def _model_name(self, backend: str) -> str:
+        try:
+            endpoint = endpoint_for(self.config, VlmBackend(backend))
+        except VlmUnavailableError:
+            return "?"
+        return escape(endpoint.model.rstrip("/").rsplit("/", 1)[-1])
+
+    async def _chat_reply(self) -> tuple[str, dict[str, Any] | None]:
+        """Who answers now, and the two buttons with the current one ticked; without a
+        cloud section (or with questions off in the config) no buttons."""
+        assistant = self._assistant
+        name = chat_choice.cloud_name(self.config)
+        backend = await assistant.backend() if assistant is not None else "none"
+        if backend == "none":
+            return t("chat.off"), None
+        if backend == "cloud":
+            cloud = self.config.understanding.vlm.cloud
+            share = cloud is not None and cloud.share_identities
+            text = t(
+                "chat.state_cloud_names" if share else "chat.state_cloud",
+                name=name, model=self._model_name("cloud"),
+                vendor=cloud.vendor if cloud is not None else "?",
+            )  # fmt: skip
+            if cloud is not None and cloud.api == "anthropic":
+                text += t("chat.falls_back")
+            problem = await assistant.cloud_problem() if assistant is not None else None
+            if problem is not None:
+                why = (
+                    t(f"chat.why.{problem.kind}")
+                    if problem.kind in CHAT_WHY
+                    else escape(str(problem)[:120])
+                )
+                text += "\n" + t("chat.cloud_unavailable", name=name, why=why)
+        else:
+            text = t("chat.state_local", model=self._model_name("local"))
+        if name is None:
+            return text + "\n" + t("chat.no_cloud"), None
+        row = []
+        for value, label in (("cloud", name), ("local", t("kb.chat_local"))):
+            shown = t("kb.chat_current", name=label) if value == backend else label
+            row.append({"text": shown, "callback_data": f"ch:{value}"})
+        return text, {"inline_keyboard": [row]}
+
+    async def chat_command(self, chat: int, *, thread: int | None) -> None:
+        """/chat: who answers questions in plain words, Claude or the local model."""
+        text, markup = await self._chat_reply()
+        await self.api.send_message(chat, text, thread_id=thread, reply_markup=markup)
+
+    async def chat_button(self, value: str, message: Mapping[str, Any]) -> str:
+        """A tap on «Claude» or «Local»: stored at once, then the message says who answers."""
+        assistant = self._assistant
+        wanted = chat_choice.parse(value)
+        name = chat_choice.cloud_name(self.config)
+        if assistant is None or wanted is None or (wanted == "cloud" and name is None):
+            return t("toast.gone")
+        if await assistant.backend() == "none":
+            return t("chat.off")
+        await assistant.choose(wanted)
+        chat = (message.get("chat") or {}).get("id")
+        message_id = message.get("message_id")
+        done = t("chat.now_cloud", name=name) if wanted == "cloud" else t("chat.now_local")
+        if isinstance(chat, int) and isinstance(message_id, int):
+            text, markup = await self._chat_reply()
+            try:
+                await self.api.edit_message_text(
+                    chat, message_id, f"{done}\n{text}", reply_markup=markup
+                )
+            except TelegramError as exc:  # the choice is stored; only the words did not change
+                await self._failed("chat button", exc)
+        return done
 
     # --- vacation (ADR-0035) ----------------------------------------------------------------
 
