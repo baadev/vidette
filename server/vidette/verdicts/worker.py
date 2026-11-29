@@ -168,6 +168,10 @@ WAIT_FOR_SLOT_S = 2.0  # a later clip checks the slot again after this long
 WARM_LOOKBACK_S = 86400.0  # the usual movement is rebuilt from this much history
 ALERT_CLIP_WAIT_S = 120.0  # an early alert's whole clip waits no longer for its verdict
 RANK_ALERT_CLIP = -1  # that clip comes before every pre-filter rank (triage.rules.rank)
+# an early alert that waits for its whole clip (ADR-0045) goes out as it is when the clip is
+# still being recorded this long after; once the clip is in, ALERT_CLIP_WAIT_S guards it
+EARLY_HOLD_S = 60.0
+HELD = "held"  # intent key: the early window's alert waiting for its whole clip
 BUSY_WINDOWS = 3  # with other clips waiting, a long clip's windows stop after this many
 UNANSWERED_LOOKBACK_S = 6 * 3600.0  # second opinions lost with a restart: looked for this far
 Lane = Literal["cloud", "local", "all"]
@@ -223,6 +227,8 @@ class WorkerStatus:
     undecided: int = 0  # every policy abstained: stays observed
     skipped_old: int = 0
     released: int = 0  # early alerts' whole clips sent without their own verdict
+    held: int = 0  # early alerts that waited for their whole clip (ADR-0045)
+    held_dropped: int = 0  # of those, the whole clip said it was no alert: nobody woken
     later_judged: int = 0  # judged while the slot was idle (pre-filter class `later`)
     later_expired: int = 0  # waited `later_max_age` without an idle slot
     second_given: int = 0  # second opinions the local model gave (ADR-0027)
@@ -333,6 +339,28 @@ def early_alert_now(policy: PolicyConfig, verdict: Verdict) -> bool:
     return verdict.persons != 0 or verdict.household_vehicle is not None
 
 
+def early_waits(policy: PolicyConfig, verdict: Verdict) -> bool:
+    """Whether an early window's alert waits for the whole clip (`early_waits`, ADR-0045):
+    on the test deployment four in five alerts about a car from the first seconds were
+    taken back by the whole clip seconds later."""
+    return verdict.label is not None and verdict.label in policy.early_waits
+
+
+def held_alert(intent: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The early window's alert still waiting for its whole clip (`intent.held` without
+    an `outcome`), if any."""
+    held = (intent or {}).get(HELD)
+    return held if isinstance(held, dict) and "outcome" not in held else None
+
+
+def held_summary(intent: dict[str, Any]) -> str | None:
+    """What the early window that waited said, for its alert."""
+    for verdict in intent.get("verdicts") or []:
+        if isinstance(verdict, dict) and verdict.get("alert") and verdict.get("rationale"):
+            return str(verdict["rationale"])
+    return None
+
+
 def early_moment(intent: dict[str, Any] | None) -> FrameSet | None:
     """The early window's frames when its verdict was an alert about one of the household's
     own vehicles with nobody in view (another vehicle brushed or hit it, ADR-0041); None
@@ -396,6 +424,7 @@ class VerdictWorker:
         slot_idle: SlotIdle | None = None,
         incidents: IncidentHint | None = None,
         alert_clip_wait_s: float = ALERT_CLIP_WAIT_S,
+        early_hold_s: float = EARLY_HOLD_S,
         camera_ai: CameraAiHint | None = None,
         preferences: PreferenceMemory | None = None,
         test_mode: testmode.TestMode | None = None,
@@ -407,8 +436,11 @@ class VerdictWorker:
         self._preferences = preferences
         self._triage = triage
         self._alert_clip_wait_s = alert_clip_wait_s
-        # the whole clips of alerts sent from their first seconds, not delivered yet
+        self._early_hold_s = early_hold_s
+        # the whole clips of alerts sent from (or waiting since) their first seconds, not
+        # delivered yet
         self._alert_clips: dict[str, Incident] = {}
+        self._holding: dict[str, asyncio.Task[None]] = {}  # early alerts waiting (ADR-0045)
         self._watchers: set[asyncio.Task[None]] = set()
         self._incidents = incidents
         self._slot_idle = slot_idle
@@ -499,6 +531,8 @@ class VerdictWorker:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        for watcher in list(self._watchers):  # also those of a worker driven by hand
+            watcher.cancel()
 
     async def _run(self, subscription: Subscription) -> None:
         """Two loops: the intake (off the bus, through the pre-filter) and the judge."""
@@ -508,6 +542,7 @@ class VerdictWorker:
         if self._triage is not None:
             await self._warm()
         await self._unanswered_since_restart()
+        await self._held_since_restart()
         loops = [
             asyncio.create_task(
                 self._judge_loop(lane),
@@ -852,7 +887,8 @@ class VerdictWorker:
 
     async def _sent_early(self, incident: Incident) -> bool:
         """Whether this whole clip belongs to an alert already sent from its first
-        seconds (the event is confirmed with an early verdict)."""
+        seconds (the event is confirmed with an early verdict), or to one that waits for
+        it (`intent.held`, ADR-0045)."""
         if incident.key in self._alert_clips:
             return True
         try:
@@ -860,15 +896,60 @@ class VerdictWorker:
         except Exception:  # a hint, never in the way
             logger.exception("could not look up %s", incident.source_id)
             return False
-        return (
-            row is not None
-            and row.state == EventState.confirmed.value
-            and (row.intent or {}).get("phase") == "early"
-        )
+        if row is None or (row.intent or {}).get("phase") != "early":
+            return False
+        if row.state == EventState.observed.value:
+            return held_alert(row.intent) is not None
+        return row.state == EventState.confirmed.value
+
+    def _hold(self, incident: Incident) -> None:
+        """An early alert waits for its whole clip (ADR-0045); while the clip is still
+        being recorded `early_hold_s` later, it goes out as it is."""
+        waiting = self._holding.pop(incident.key, None)
+        if waiting is not None:
+            waiting.cancel()
+        task = asyncio.create_task(self._hold_deadline(incident), name="verdicts:early-hold")
+        self._holding[incident.key] = task
+        self._watchers.add(task)
+        task.add_done_callback(self._watchers.discard)
+
+    async def _hold_deadline(self, incident: Incident) -> None:
+        await asyncio.sleep(self._early_hold_s)
+        if self._holding.get(incident.key) is asyncio.current_task():
+            del self._holding[incident.key]
+        if incident.key in self._alert_clips:
+            return  # the whole clip is in: `alert_clip_wait_s` guards it from here
+        try:
+            await self._send_held(
+                incident, f"still recording {self._early_hold_s:.0f} s after its first seconds"
+            )
+        except Exception:  # never lost silently: the log says why
+            logger.exception("early alert of %s not sent", incident.source_id)
+
+    async def _send_held(self, incident: Incident, why: str) -> None:
+        """The early alert that waited goes out as an early alert (its whole clip will
+        complete it, as for any early alert): the recording goes on."""
+        row = await self._row(incident)
+        if row is None or row.state != EventState.observed.value:
+            return
+        intent = dict(row.intent or {})
+        held = held_alert(intent)
+        if held is None or intent.get("phase") != "early":
+            return
+        logger.warning("early alert %s %s goes out: %s", row.id, row.camera, why)
+        intent[HELD] = {**held, "outcome": "sent early", "why": why[:200]}
+        self.status.confirmed += 1
+        await self._settle(
+            row.id, EventState.confirmed, held_summary(intent), intent,
+            str(held.get("policy") or "") or None, "event.confirmed",
+        )  # fmt: skip
 
     def _watch_alert_clip(self, incident: Incident) -> None:
         """Release the whole clip as it is when the judge has not delivered it within
         `alert_clip_wait_s` (busy with other clips, or slow)."""
+        waiting = self._holding.pop(incident.key, None)
+        if waiting is not None:  # the clip is in: no longer "still recording"
+            waiting.cancel()
         self._alert_clips[incident.key] = incident
         task = asyncio.create_task(self._deadline(incident), name="verdicts:alert-clip")
         self._watchers.add(task)
@@ -902,6 +983,23 @@ class VerdictWorker:
             logger.warning("whole clip of %s: its event is gone", incident.source_id)
             return
         intent = dict(row.intent or {})
+        held = held_alert(intent)
+        if row.state == EventState.observed.value and held is not None:
+            # an early alert that waited for this clip (ADR-0045): it goes out now
+            logger.warning(
+                "alert %s %s: the early alert goes out without the whole clip's verdict: %s",
+                row.id, row.camera, why,
+            )  # fmt: skip
+            intent[HELD] = {**held, "outcome": "released", "why": why[:200]}
+            intent["phase"] = "final"
+            intent["final"] = {"verdicts": [], "why": why[:200], HELD: intent[HELD]}
+            self.status.released += 1
+            self.status.confirmed += 1
+            await self._settle(
+                row.id, EventState.confirmed, held_summary(intent), intent,
+                str(held.get("policy") or "") or None, "event.confirmed",
+            )  # fmt: skip
+            return
         if row.state != EventState.confirmed.value or intent.get("phase") != "early":
             return  # the judge has delivered it meanwhile
         logger.warning(
@@ -1172,15 +1270,32 @@ class VerdictWorker:
             ]
             if alerting and await self._calibrated(*alerting[0], incident.camera):
                 alerting = []  # a calibration step keeps it out of the alerts for now
-            if not alerting:  # nothing yet: the whole clip decides
+            now = [(p, v) for p, v in alerting if not early_waits(p, v)]
+            if alerting and not now:  # it waits for the whole clip, never longer (ADR-0045)
+                policy, verdict = alerting[0]
+                intent[HELD] = {"policy": policy.name, "scenario": verdict.label,
+                                "at": round(self._clock(), 3)}  # fmt: skip
+                await self._db.update_event(row.id, intent=await self._fresh(row.id, intent))
+                self.status.held += 1
+                self._hold(incident)
+                logger.info(
+                    "early alert %s %s (%s) waits for the whole clip",
+                    row.id, incident.camera, verdict.label,
+                )  # fmt: skip
+                return await self._db.get_event(row.id)
+            if not now:  # nothing yet: the whole clip decides
                 await self._db.update_event(row.id, intent=await self._fresh(row.id, intent))
                 return await self._db.get_event(row.id)
-            policy, verdict = alerting[0]
+            policy, verdict = now[0]
             self.status.confirmed += 1
             return await self._settle(
                 row.id, EventState.confirmed, verdict.rationale, intent, policy.name,
                 "event.confirmed",
             )  # fmt: skip
+        held = held_alert(previous)
+        if held is not None:  # the early alert that waited: how the whole clip settled it
+            outcome = "alert" if alerting else "dismissed" if decided else "no verdict"
+            intent.setdefault("early", {})[HELD] = {**held, "outcome": outcome}
         if alerting:
             self.status.confirmed += 1
             if early_alert:  # it woke already: the clip's verdict completes that alert
@@ -1194,9 +1309,22 @@ class VerdictWorker:
         if decided:
             policy, verdict = decided[0]
             self.status.dismissed += 1
+            if held is not None:
+                self.status.held_dropped += 1
             return await self._settle(
                 row.id, EventState.dismissed, verdict.rationale, intent, None, "event.dismissed"
             )
+        if held is not None:  # the clip got no verdict: what the first seconds saw goes out
+            self.status.confirmed += 1
+            kept = dict(previous)
+            kept.pop(HELD, None)
+            kept["timeline"] = intent["timeline"]
+            kept["phase"] = "final"
+            kept["final"] = {"verdicts": intent["verdicts"], HELD: intent["early"][HELD]}
+            return await self._settle(
+                row.id, EventState.confirmed, held_summary(previous), kept,
+                str(held.get("policy") or row.policy or "") or None, "event.confirmed",
+            )  # fmt: skip
         if early_alert:  # the clip got no verdict: the early one stands, with the clip
             kept = dict(previous)
             kept["timeline"] = intent["timeline"]
@@ -1380,6 +1508,26 @@ class VerdictWorker:
                     )  # fmt: skip
                 else:
                     await self._db.update_event(row.id, intent=intent)
+
+    async def _held_since_restart(self) -> None:
+        """Early alerts that were waiting for their whole clip when the last run ended
+        (ADR-0045) go out as they are: the clip they waited for may be lost with it."""
+        try:
+            rows = await self._db.list_events(since_ts=self._clock() - self._max_age_s, limit=500)
+        except Exception:  # a hint, never in the way
+            logger.exception("could not look for early alerts left waiting by the last run")
+            return
+        for row in rows:
+            if row.state != EventState.observed.value or held_alert(row.intent) is None:
+                continue
+            if (row.intent or {}).get("phase") != "early" or not row.source or not row.source_ref:
+                continue
+            incident = Incident(
+                source=row.source, source_id=row.source_ref,
+                camera=row.camera, started_at=row.started_at, ended_at=row.ended_at,
+            )  # fmt: skip
+            with contextlib.suppress(Exception):
+                await self._send_held(incident, "the service restarted while it waited")
 
     def _persons(
         self,

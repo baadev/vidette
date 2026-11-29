@@ -178,6 +178,26 @@ def _live_judge(config: VidetteConfig) -> Any:
     return lambda backend: routed(config, backend, make)
 
 
+def _second_look(config: VidetteConfig) -> Judge | None:
+    """The stronger model's look at an alert (ADR-0042) as `vidette serve` builds it, on
+    the eval's own ledger under its own key."""
+    settings = config.understanding.judge.second_look
+    if settings is None or config.understanding.vlm.cloud is None:
+        return None
+    import dataclasses
+
+    from vidette.verdicts.vlm import vlm_judge
+    from vidette.vlm.budget import FileLedger, KeyedLedger, default_ledger_path
+    from vidette.vlm.clients import make_client
+    from vidette.vlm.endpoint import endpoint_for
+
+    endpoint = dataclasses.replace(
+        endpoint_for(config, VlmBackend.cloud), model=settings.model, prices=settings.prices
+    )
+    ledger = KeyedLedger(FileLedger(default_ledger_path()), "second-")
+    return vlm_judge(config, VlmBackend.cloud, make_client(endpoint, ledger=ledger))
+
+
 def _people(config: VidetteConfig) -> Any | None:
     if not config.people.enabled:
         return None
@@ -267,6 +287,7 @@ def run(argv: list[str]) -> int:
             config, judges=judges, work_dir=out / "work" / stamp, history=history,
             people=_people(config), detector=_detector(config),
             backend=chosen_backend(config, None),
+            second_look=None if args.judge == "stub" else _second_look(config),
         )  # fmt: skip
     except Exception as exc:  # a missing face model, an unreadable store
         print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)

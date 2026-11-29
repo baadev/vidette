@@ -1053,6 +1053,8 @@ class TelegramService:
             return None  # this chat already has this event: one alert per event
         if (row.intent or {}).get("phase") == "early" and note is None:
             data["note"] = t("note.early")
+        elif "final" in (row.intent or {}) and note is None:  # waited, the clip got no verdict
+            data["note"] = t("note.clip_unjudged")
         if not await self._deliver(row_id, chat, thread, row, verdict, policy, data):
             return None
         return await self.db.get_telegram_message(row_id)

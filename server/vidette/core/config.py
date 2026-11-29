@@ -1003,6 +1003,21 @@ class PolicyConfig(StrictModel):
     household_vehicles: VehicleRuleConfig | None = None
     # Scenarios that go to the digest on some cameras and hours (ADR-0033)
     digest_only: list[DigestRuleConfig] = Field(default_factory=list)
+    # Scenarios whose alert from the first seconds of a recording (an early window) waits
+    # for the whole clip, at most as long as an alert waits for its clip (ADR-0045)
+    early_waits: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_early_waits(self) -> PolicyConfig:
+        scenarios = [s for level in self.levels.values() for s in level.scenarios]
+        for scenario in self.early_waits:
+            if scenario not in scenarios:
+                found = ", ".join(scenarios) or "none: add levels first"
+                raise ValueError(
+                    f"policy '{self.name}': early_waits '{scenario}' is not a scenario of "
+                    f"this policy ({found})"
+                )
+        return self
 
     @model_validator(mode="after")
     def _check_digest_only(self) -> PolicyConfig:

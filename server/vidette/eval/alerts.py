@@ -17,7 +17,8 @@ given before ADR-0033 read from right and wrong, `useful_said` false). This modu
 2. **replays** each clip through the pipeline the config describes *now*: the
    pre-filter, the frames, the windows around a person, the face check and the judge,
    with the same prompts, in a throw-away database (the real `VerdictWorker`, so nothing
-   is re-implemented), then the Telegram routing (`wake`, known people);
+   is re-implemented; the stronger second look of ADR-0042 too, when the config has
+   one), then the Telegram routing (`wake`, known people);
 3. **reports** how many of the wrong alerts would still go out, how many of the right
    ones would, the precision of what would go out, and the same per reason; the same
    for useful and not useful alerts; and how useful the rated alerts were, by camera,
@@ -368,8 +369,10 @@ class Replayer:
         people: Any | None = None,  # a FaceCheck (vidette.verdicts.worker)
         detector: Any | None = None,  # the pre-filter's ObjectDetector, shared by events
         backend: VlmBackend = VlmBackend.local,
+        second_look: Judge | None = None,  # ADR-0042's stronger look at an alert
     ) -> None:
         self._config = config
+        self._second_look = second_look
         self._judges = judges
         self._work_dir = work_dir
         self._history = sorted(history, key=lambda r: r.started_at)
@@ -437,6 +440,7 @@ class Replayer:
                 camera_ai=_StoredCameraAi(
                     self._config, stored_ai if isinstance(stored_ai, dict) else None
                 ),
+                second_look=self._second_look,
             )  # fmt: skip
             started = time.monotonic()
             klass = await worker.triage(incident) if worker.has_triage else None

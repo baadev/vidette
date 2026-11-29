@@ -4,6 +4,7 @@ dismissed events, only with a selected backend, only once, never from stale inci
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shutil
 import time
 from collections.abc import Iterator
@@ -499,3 +500,189 @@ async def test_a_stronger_second_look_stops_or_words_an_alert(tmp_path: Path) ->
     assert row is not None and row.state == "confirmed", "an early window is not looked at"
     assert worker._second_look.seen == []  # type: ignore[attr-defined]
     await db.close()
+
+
+# --- an early alert about a car waits for the whole clip (ADR-0045) -----------------------
+
+CAR_LEVELS = {
+    "critical": {"wake": "always", "scenarios": {
+        "car_tampering": "tries a car's doors", "door_or_gate_attempt": "tries the door"}},
+    "none": {"wake": "never", "scenarios": {"passer_by": "walks past"}},
+}  # fmt: skip
+AT_THE_CAR = Verdict(alert=True, confidence=0.6, label="car_tampering", level="critical",
+                     persons=1, rationale="A man leans to the white car.")  # fmt: skip
+WALKS_PAST = Verdict(alert=False, confidence=0.8, label="passer_by", level="none", persons=1,
+                     rationale="A man walks past the white car.")  # fmt: skip
+
+
+async def car_setup(
+    tmp_path: Path, verdict: Verdict, **worker: Any
+) -> tuple[VerdictWorker, ScriptedJudge, Database, InProcessEventBus, EventIntake]:
+    policies = [{"name": "home", "description": "A house.", "cameras": ["porch"],
+                 "levels": CAR_LEVELS, "early_waits": ["car_tampering"]}]  # fmt: skip
+    cfg = config(tmp_path, policies=policies)
+    db = Database(cfg.storage.database)
+    await db.connect()
+    bus = InProcessEventBus()
+    intake = EventIntake(db, bus, media_dir=cfg.storage.media_dir)
+    judge = ScriptedJudge(verdict)
+
+    async def resolver() -> VlmBackend:
+        return VlmBackend.local
+
+    made = VerdictWorker(
+        cfg, bus, db, emit=_emit, backend=resolver, judges=lambda _b: judge,
+        media_dir=cfg.storage.media_dir, **worker,
+    )  # fmt: skip
+    return made, judge, db, bus, intake
+
+
+async def early_then_whole(
+    worker: VerdictWorker, intake: EventIntake
+) -> tuple[Incident, Any]:
+    whole = incident()
+    early = whole.model_copy(update={"partial": True})
+    await intake.handle("incident.updated", early.model_dump(mode="json"))
+    row = await worker.handle(early)
+    return whole, row
+
+
+async def no_topic(subscription: Any, wait: float = 0.1) -> None:
+    """Nothing but the intake's event.observed was published."""
+    with contextlib.suppress(TimeoutError):
+        while True:
+            topic, _payload = await asyncio.wait_for(subscription.get(), wait)
+            assert topic == "event.observed", f"{topic} published"
+
+
+async def test_an_early_alert_at_a_car_waits_and_the_whole_clip_drops_it(tmp_path: Path) -> None:
+    worker, judge, db, bus, intake = await car_setup(tmp_path, AT_THE_CAR)
+    events = bus.subscribe("event.*")
+    whole, row = await early_then_whole(worker, intake)
+    assert row is not None and row.state == "observed", "no wake-up from the first seconds"
+    assert row.intent is not None and row.intent["phase"] == "early"
+    assert row.intent["held"]["scenario"] == "car_tampering" and row.intent["verdicts"][0]["alert"]
+    assert worker.status.held == 1
+    await no_topic(events)
+    assert await worker._sent_early(whole), "its whole clip comes first, like an alert's"
+
+    judge.verdict = WALKS_PAST  # the whole clip: he walks on
+    await observed(intake, whole)
+    row = await worker.handle(whole)
+    assert row is not None and row.state == "dismissed" and row.intent is not None
+    assert row.intent["early"]["held"]["outcome"] == "dismissed" and "held" not in row.intent
+    assert await verdict_topic(events) == "event.dismissed"  # nobody was woken for it
+    assert worker.status.held_dropped == 1 and worker.status.confirmed == 0
+    await worker.stop()
+    await db.close()
+
+
+async def test_a_held_early_alert_goes_out_with_the_whole_clips_alert(tmp_path: Path) -> None:
+    worker, judge, db, bus, intake = await car_setup(tmp_path, AT_THE_CAR)
+    events = bus.subscribe("event.*")
+    whole, _row = await early_then_whole(worker, intake)
+    judge.verdict = AT_THE_CAR.model_copy(update={"rationale": "He pulls the door handle."})
+    await observed(intake, whole)
+    row = await worker.handle(whole)
+    assert row is not None and row.state == "confirmed" and row.intent is not None
+    assert row.intent["phase"] == "final" and row.summary == "He pulls the door handle."
+    assert row.intent["early"]["held"]["outcome"] == "alert"
+    assert await verdict_topic(events) == "event.confirmed", "a new alert, not an edit"
+    await worker.stop()
+    await db.close()
+
+
+async def test_a_held_early_alert_goes_out_when_the_clip_gets_no_verdict(tmp_path: Path) -> None:
+    worker, judge, db, bus, intake = await car_setup(tmp_path, AT_THE_CAR)
+    events = bus.subscribe("event.*")
+    whole, _row = await early_then_whole(worker, intake)
+    judge.verdict = UNSURE
+    await observed(intake, whole)
+    row = await worker.handle(whole)
+    assert row is not None and row.state == "confirmed" and row.intent is not None
+    assert row.summary == "A man leans to the white car.", "what the first seconds saw"
+    assert row.intent["final"]["held"]["outcome"] == "no verdict" and row.policy == "home"
+    assert row.intent["verdicts"][0]["label"] == "car_tampering" and "held" not in row.intent
+    assert await verdict_topic(events) == "event.confirmed"
+    await worker.stop()
+    await db.close()
+
+
+async def test_a_held_early_alert_is_released_like_an_alerts_clip(tmp_path: Path) -> None:
+    """The judge cannot deliver the whole clip in time (or the pre-filter leaves it out):
+    the early alert goes out as it is, never lost."""
+    worker, _judge, db, bus, intake = await car_setup(tmp_path, AT_THE_CAR)
+    events = bus.subscribe("event.*")
+    whole, _row = await early_then_whole(worker, intake)
+    await observed(intake, whole)
+    worker._watch_alert_clip(whole)
+    await worker._release(whole, "no verdict within 120 s (still waiting)")
+    row = await db.get_event_by_source(whole.source, whole.source_id)
+    assert row is not None and row.state == "confirmed" and row.intent is not None
+    assert row.intent["final"]["why"].startswith("no verdict within")
+    assert row.intent["held"]["outcome"] == "released" and worker.status.released == 1
+    assert await verdict_topic(events) == "event.confirmed"
+    await worker.stop()
+    await db.close()
+
+
+async def test_a_held_early_alert_goes_out_while_the_recording_goes_on(tmp_path: Path) -> None:
+    worker, judge, db, bus, intake = await car_setup(tmp_path, AT_THE_CAR, early_hold_s=0.05)
+    events = bus.subscribe("event.*")
+    whole, _row = await early_then_whole(worker, intake)
+    assert await verdict_topic(events) == "event.confirmed", "sent once the hold is over"
+    row = await db.get_event_by_source(whole.source, whole.source_id)
+    assert row is not None and row.state == "confirmed" and row.intent is not None
+    assert row.intent["phase"] == "early" and row.intent["held"]["outcome"] == "sent early"
+    assert row.summary == "A man leans to the white car."
+    assert await worker._sent_early(whole), "its whole clip completes it, as before"
+    judge.verdict = WALKS_PAST
+    await observed(intake, whole)
+    row = await worker.handle(whole)
+    assert row is not None and row.state == "dismissed", "corrected like any early alert"
+    await worker.stop()
+    await db.close()
+
+
+async def test_a_held_early_alert_waits_no_longer_once_its_clip_is_in(tmp_path: Path) -> None:
+    worker, _judge, db, bus, intake = await car_setup(tmp_path, AT_THE_CAR, early_hold_s=0.05)
+    events = bus.subscribe("event.*")
+    whole, _row = await early_then_whole(worker, intake)
+    worker._watch_alert_clip(whole)  # the clip arrived: the recording is over
+    await asyncio.sleep(0.15)
+    await no_topic(events)
+    row = await db.get_event_by_source(whole.source, whole.source_id)
+    assert row is not None and row.state == "observed"
+    await worker.stop()
+    await db.close()
+
+
+async def test_other_early_alerts_still_wake_at_once(tmp_path: Path) -> None:
+    door = AT_THE_CAR.model_copy(update={"label": "door_or_gate_attempt"})
+    worker, _judge, db, bus, intake = await car_setup(tmp_path, door)
+    events = bus.subscribe("event.*")
+    _whole, row = await early_then_whole(worker, intake)
+    assert row is not None and row.state == "confirmed" and "held" not in (row.intent or {})
+    assert await verdict_topic(events) == "event.confirmed"
+    await worker.stop()
+    await db.close()
+
+
+async def test_early_alerts_left_waiting_by_a_restart_go_out(tmp_path: Path) -> None:
+    worker, _judge, db, bus, intake = await car_setup(tmp_path, AT_THE_CAR)
+    events = bus.subscribe("event.*")
+    whole, _row = await early_then_whole(worker, intake)
+    await worker._held_since_restart()
+    row = await db.get_event_by_source(whole.source, whole.source_id)
+    assert row is not None and row.state == "confirmed" and row.intent is not None
+    assert row.intent["held"]["why"] == "the service restarted while it waited"
+    assert await verdict_topic(events) == "event.confirmed"
+    await worker.stop()
+    await db.close()
+
+
+def test_early_waits_names_scenarios_of_the_policy(tmp_path: Path) -> None:
+    policy = {"name": "home", "description": "A house.", "levels": CAR_LEVELS}
+    assert config(tmp_path, policies=[{**policy, "early_waits": ["car_tampering"]}])
+    with pytest.raises(ValueError, match="early_waits 'car_damage' is not a scenario"):
+        config(tmp_path, policies=[{**policy, "early_waits": ["car_damage"]}])
