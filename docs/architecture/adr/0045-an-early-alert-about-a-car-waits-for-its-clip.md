@@ -58,6 +58,14 @@ replay is the pipeline the service runs.
   73 → 58, unrated 64 → 56, useful 8 → 8. Three of the 23 alerts taken back had their
   whole clip judged more than two minutes after it ended: under point 2 they would still
   go out, late, so the expected saving is 20 to 23 a week.
+- `vidette eval alerts` cannot show it: a replay judges whole clips only (no early
+  window ever alerts there), which is also why replays understate live false alerts.
+  Replayed for the record (the week's 66 rated alerts and the 16 looked at by hand, the
+  cloud judge and the second look asked again, the pre-filter's candidates all sent to
+  the cloud, $0.74 in 213 calls): useful 4 of 7 still firing, not useful 29 of 75, the
+  same before and after this change; the three useful ones that did not fire again
+  (a near miss, someone crouching at the car the judge was now unsure about, a hand at
+  the panel) did not in either.
 - Latency: an alert about a car that is real comes with its whole clip instead of the
   first seconds: for the 11 such alerts of the week, a median 38 s later (13 s to 101 s).
   A near miss with the household's car (ADR-0041) still alerts; its early moment is still
@@ -93,8 +101,10 @@ Measured on the same 7 days (stored verdicts and opinions; no model call unless 
 - **The second look stops an alert from 0.7 instead of 0.8** (configuration, not code):
   on the stored second looks it stops 9 more of the week's alerts (5 rated not useful, 4
   unrated that were looked at by hand: all not useful) and no useful one; the two useful
-  alerts it disagreed with it was 0.6 sure about. Left to the configuration: the margin
-  is one step of the model's confidence.
+  alerts it disagreed with it was 0.6 sure about. On the replay above, scored on the same
+  second looks, not useful firing 29 → 27 and useful 4 → 4; the most sure "no" about a
+  useful alert was again 0.6. Left to the configuration: the margin is one step of the
+  model's confidence.
 - **Larger frames for the local judge** now that its slot holds 32 768 tokens: measured on
   two clips, 1024 px instead of 512 px took a call from about 1 950 to 2 830 tokens in and
   from 76 s to 88 s (queueing on the shared slot included). The alerts the household sees
