@@ -82,6 +82,37 @@ Porch: approximate time, this camera delivers its recording late and its picture
 When no other camera recorded anything, the bot says so instead ("the other cameras recorded
 nothing … the camera slept or nothing moved"): battery cameras record only while awake.
 
+The video has one camera's sound
+([ADR-0046](architecture/adr/0046-sound-and-the-whole-stay.md)): the event's camera when it
+recorded any, else the first camera that did, silence where it recorded nothing. Clips
+recorded before the collector kept sound have none.
+
+### The whole stay
+
+Asked for "the full video", "from start to end", "the whole time" (in Russian «полное
+видео», «от начала до конца», «целиком», «всё время») in a reply to an alert, the bot sends
+one continuous video of the whole time a person was in view of that camera, not a window
+around the moment. The stay is the camera's events with a person in them (the judge
+counted one or saw one in a frame), chained while each starts within 60 s of the latest
+end: a person who stands still stops the motion detector, and the next movement starts a
+new event. It runs from 5 s before the first to 30 s after the last, at most 20 minutes
+around the alert. Other cameras join only where the same face was seen.
+
+One camera alone is sent at 1080 pixels (1920×1080, or 608×1080 for a camera on its
+side), several as a mosaic one and a half times the usual size; 15 frames a second, the
+alert camera's sound, dark where nothing was recorded. Over 49 MB it comes in consecutive
+parts, each under Telegram's limit, each captioned with its span («Часть 1/3,
+09:12–09:14»). One message says which cameras, the span, the stretches the camera did not
+record, and when there is no sound:
+
+```
+📹 Front door, 09:12–09:19: the whole time a person was in view, with no break longer than a minute
+not recorded (dark in the video): 09:12:00–09:12:06, 09:12:58–09:13:17
+```
+
+Nothing here says the chain is one person; with the same face on two cameras the message
+lists both cameras.
+
 ### Each camera as it recorded
 
 The mosaic is small on purpose (640-pixel tiles, 15 frames a second). Asked [in plain
@@ -103,7 +134,7 @@ which the model is told).
 
 | | |
 |---|---|
-| Compute | finding the clips: a directory listing and a few sidecars (0.06 s for three folders of about a thousand clips); the mosaic: one ffmpeg run, about 2 to 3 s for a minute of three cameras on an Apple-silicon Mac; a camera's own recording: a stream copy (0.1 s for a 4K H.265 minute, 50 MB), and only a cut over 49 MB is encoded again (11 s for that minute, to 43 MB at 2560×1440, on an Apple-silicon Mac; measured 21.11 on one clip) |
+| Compute | finding the clips: a directory listing and a few sidecars (0.06 s for three folders of about a thousand clips); the mosaic: one ffmpeg run, about 2 to 3 s for a minute of three cameras on an Apple-silicon Mac; a whole stay: 57 s for seven minutes of one 4K H.265 camera (measured); a camera's own recording: a stream copy (0.1 s for a 4K H.265 minute, 50 MB), and only a cut over 49 MB is encoded again (11 s for that minute, to 43 MB at 2560×1440, on an Apple-silicon Mac; measured 21.11 on one clip) |
 | Storage | a mosaic is about 1 MB a minute, under `media_dir/linked/`, removed a day later; a camera's own recording, when asked for, is up to 49 MB a video in the same folder, removed a day later too |
 | Network | the mosaic is uploaded to Telegram only when someone asks for it; each camera's own recording, up to 49 MB a video, likewise |
 | Latency | seconds after the tap |

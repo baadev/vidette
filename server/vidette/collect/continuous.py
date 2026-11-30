@@ -157,11 +157,12 @@ def continuous_command(
         *hw,
         "-rtsp_transport", "tcp",
         "-timeout", str(int(silence_s * 1_000_000)),
-        "-allowed_media_types", "video",
+        # the camera's sound too, when it sends any (ADR-0046): copied like the picture
+        "-allowed_media_types", "video+audio",
         "-analyzeduration", str(PROBE_US), "-probesize", str(PROBE_US),
         *timestamp_input(wallclock),
         "-i", url,
-        "-map", "0:v:0", "-c", "copy",
+        "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
         "-f", "segment", "-segment_time", f"{segment_s:g}", "-segment_format", "matroska",
         # the open segment is readable up to its last half second: early windows and
         # clips are cut from it without waiting for it to finish

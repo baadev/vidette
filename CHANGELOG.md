@@ -11,6 +11,21 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **Sound, and a person's whole stay as one video**
+  ([ADR-0046](docs/architecture/adr/0046-sound-and-the-whole-stay.md),
+  [docs/other-cameras.md](docs/other-cameras.md#the-whole-stay)). The collector asks the
+  camera for its sound and copies it into the ring, the clips, the early window and the
+  MP4 (a camera without sound records as before; a sound MP4 cannot hold is dropped on
+  the remux, never the clip); review excerpts, alert excerpts, each camera's own
+  recording and the mosaic keep it (the mosaic: one camera's). Asked for «полное видео»,
+  «от начала до конца», «целиком» in a reply to an alert, the bot sends one continuous
+  video of the whole time a person was in view: the alert camera's person events chained
+  while each starts within 60 s of the last, 5 s before to 30 s after, at most 20
+  minutes; other cameras only with the same face; 1080 pixels for one camera, dark where
+  nothing was recorded, consecutive parts under 49 MB with their spans, and one message
+  with the cameras, the span and the stretches not recorded. `send_clips` takes `whole`.
+  Budgets: sound is under 0.3 MB a minute per camera; a whole stay is encoded on request
+  (57 s for seven minutes of one 4K camera).
 - **Claude answers questions in the bot, and `/chat` chooses who answers**
   ([ADR-0044](docs/architecture/adr/0044-claude-answers-the-chat.md),
   [docs/assistant.md](docs/assistant.md#claude-the-anthropic-preset)). With

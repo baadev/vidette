@@ -85,11 +85,12 @@ def record_command(
         "-progress", "pipe:1", "-stats_period", f"{PROGRESS_EVERY_S:g}",
         "-rtsp_transport", "tcp",
         "-timeout", str(int(silence_s * 1_000_000)),
-        "-allowed_media_types", "video",
+        # the camera's sound too, when it sends any (ADR-0046): copied like the picture
+        "-allowed_media_types", "video+audio",
         "-analyzeduration", str(PROBE_US), "-probesize", str(PROBE_US),
         *timestamp_input(wallclock),
         "-i", url,
-        "-map", "0:v:0", "-c", "copy",
+        "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
         "-fs", str(max_bytes),
         # short clusters, flushed at once: the part file is readable while it grows (the
         # early window is cut from it), and a crash loses at most half a second

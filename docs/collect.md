@@ -171,7 +171,7 @@ sidecar carries its [stream health](#stream-health) either way.
 
 ```
 ~/vidette-data/front-door/
-  clips/20261114-210304.mp4       the wake period, stream-copied, video only
+  clips/20261114-210304.mp4       the wake period, stream-copied, with the camera's sound
   clips/20261114-210304.json      when, how long, codec, size, why it stopped
   frames/20261114-210304/1.jpg    4 to 8 key frames spread over the clip (≤ 1280 px)
   .partial/…                      the recording in progress (adopted on the next start

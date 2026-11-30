@@ -182,6 +182,7 @@ class VideoInfo:
     fps: float | None
     size_bytes: int
     start_s: float = 0.0  # the container's first timestamp (seek points are relative to it)
+    audio: str | None = None  # the first sound stream's codec, None without sound
 
 
 ROTATIONS = (0, 90, 180, 270)
@@ -246,6 +247,14 @@ async def probe(path: Path) -> VideoInfo:
         fps=_fps(rate),
         size_bytes=path.stat().st_size,
         start_s=start if math.isfinite(start) else 0.0,
+        audio=next(
+            (
+                str(s.get("codec_name") or "unknown")
+                for s in data.get("streams", [])
+                if s.get("codec_type") == "audio"
+            ),
+            None,
+        ),
     )
 
 
@@ -506,26 +515,31 @@ async def remux_mp4(src: Path, dst: Path, *, hevc: bool, rotation: int = 0) -> b
     `rotation` (clockwise degrees) is written as display metadata: the pixels stay as
     the camera sent them, players show them turned. Returns False when this ffmpeg
     cannot write that metadata (older than 6.0) and the MP4 was written without it.
+
+    The camera's sound goes along (ADR-0046). A sound MP4 cannot hold (G.711 from some
+    cameras) is dropped on a second try rather than losing the clip.
     """
     tmp = dst.with_name(dst.name + ".tmp")
     tag = ["-tag:v", "hvc1"] if hevc else []
-    attempts: list[list[str]] = [[]]
+    turns: list[list[str]] = [[]]
     if rotation:
-        attempts.insert(0, ["-display_rotation:v:0", str(display_rotation(rotation))])
+        turns.insert(0, ["-display_rotation:v:0", str(display_rotation(rotation))])
+    streams = (["-map", "0:v:0", "-map", "0:a:0?"], ["-map", "0:v:0"])
     stderr = ""
-    for turn in attempts:
-        rc, _, stderr = await run(
-            [
-                binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                *turn, "-i", str(src), "-map", "0", "-c", "copy", *tag,
-                "-movflags", "+faststart", "-f", "mp4", str(tmp),
-            ],
-            timeout=120,
-        )  # fmt: skip
-        if rc == 0 and tmp.is_file():
-            tmp.replace(dst)
-            return bool(turn) or not rotation
-        tmp.unlink(missing_ok=True)
+    for turn in turns:
+        for mapping in streams:
+            rc, _, stderr = await run(
+                [
+                    binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                    *turn, "-i", str(src), *mapping, "-c", "copy", *tag,
+                    "-movflags", "+faststart", "-f", "mp4", str(tmp),
+                ],
+                timeout=120,
+            )  # fmt: skip
+            if rc == 0 and tmp.is_file():
+                tmp.replace(dst)
+                return bool(turn) or not rotation
+            tmp.unlink(missing_ok=True)
     raise MediaToolError(f"cannot remux {src.name} to MP4: {stderr.strip()[-200:]}")
 
 
@@ -533,18 +547,24 @@ async def cut_head(
     src: Path, dst: Path, seconds: float, *, hevc: bool, rotation: int = 0
 ) -> None:
     """The first `seconds` of `src` (it may still be growing) as a fast-start MP4, stream
-    copy, written to a temporary name and renamed: a reader never sees half a file."""
+    copy, written to a temporary name and renamed: a reader never sees half a file. With
+    the camera's sound when MP4 can hold it (ADR-0046), else without."""
     tmp = dst.with_name(dst.name + ".tmp")
     tag = ["-tag:v", "hvc1"] if hevc else []
     turn = ["-display_rotation:v:0", str(display_rotation(rotation))] if rotation else []
-    rc, _, stderr = await run(
-        [
-            binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-            *turn, "-i", str(src), "-map", "0:v:0", "-t", f"{seconds:g}", "-c", "copy", *tag,
-            "-movflags", "+faststart", "-f", "mp4", str(tmp),
-        ],
-        timeout=60,
-    )  # fmt: skip
+    rc, stderr = 1, ""
+    for mapping in (["-map", "0:v:0", "-map", "0:a:0?"], ["-map", "0:v:0"]):
+        rc, _, stderr = await run(
+            [
+                binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                *turn, "-i", str(src), *mapping, "-t", f"{seconds:g}", "-c", "copy", *tag,
+                "-movflags", "+faststart", "-f", "mp4", str(tmp),
+            ],
+            timeout=60,
+        )  # fmt: skip
+        if rc == 0 and tmp.is_file():
+            break
+        tmp.unlink(missing_ok=True)
     if rc != 0 or not tmp.is_file():
         tmp.unlink(missing_ok=True)
         raise MediaToolError(

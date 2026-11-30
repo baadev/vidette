@@ -238,7 +238,8 @@ async def cut(pieces: list[CutPiece], out: Path) -> None:
             [
                 binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                 "-f", "concat", "-safe", "0", "-i", str(listing),
-                "-map", "0:v:0", "-c", "copy", "-avoid_negative_ts", "make_zero",
+                "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+                "-avoid_negative_ts", "make_zero",
                 "-f", "matroska", str(out),
             ],
             timeout=120,

@@ -18,8 +18,9 @@ Cut with a stream copy from the key frame at or before the start (cameras send o
 the media, shared by every recipient of one alert, removed after `KEEP_S`.
 
 A clip under review (/label, docs/label.md) is always re-encoded (`small_excerpt`): H.264
-at most 720 pixels on the short side, no sound, upright, whatever the camera sent (a 4K
-H.265 stream copy is tens of megabytes and some phones will not play it inline).
+at most 720 pixels on the short side, upright, whatever the camera sent (a 4K H.265
+stream copy is tens of megabytes and some phones will not play it inline), with the
+camera's sound when it recorded any (ADR-0046).
 """
 
 from __future__ import annotations
@@ -224,8 +225,8 @@ async def small_excerpt(
 ) -> Small:
     """The part of `clip` around its moment (`span_for` when the event is known, else
     the head) as a small H.264 MP4 in `folder` (cached by `name` and the span): the
-    short side at most `side`, no audio, turned upright by its display rotation. Raises
-    MediaToolError."""
+    short side at most `side`, with the camera's sound when it has one (ADR-0046),
+    turned upright by its display rotation. Raises MediaToolError."""
     info = await probe(clip)
     longest = min(longest, SMALL_MAX_S) if longest > 0 else SMALL_MAX_S
     span = (
@@ -248,8 +249,9 @@ async def small_excerpt(
         rc, _, stderr = await run(
             [binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
              "-ss", f"{start:.3f}", "-i", str(clip), "-t", f"{max(0.5, end - start):.3f}",
-             "-map", "0:v:0", "-vf", f"{scale},format=yuv420p", "-c:v", "libx264",
-             "-preset", "veryfast", "-crf", "27", "-an", "-movflags", "+faststart",
+             "-map", "0:v:0", "-map", "0:a:0?", "-vf", f"{scale},format=yuv420p",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "27",
+             "-c:a", "aac", "-b:a", "48k", "-movflags", "+faststart",
              "-f", "mp4", str(tmp)],
             timeout=180,
         )  # fmt: skip

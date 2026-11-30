@@ -21,11 +21,22 @@ stand next to that column at its full height, so neither is shrunk to a sliver:
 15 frames a second, H.264. A video over `max_mb` is encoded again at a lower quality, and
 if it is still too big it is cut into parts of equal length, each under the limit.
 ffmpeg only.
+
+Sound (ADR-0046): one camera's, the one the caller names (the event's own camera, else
+the first that recorded any), silence where that camera recorded nothing or recorded
+without sound. Several cameras' sound mixed would be noise.
+
+The whole stay (`stitch_whole`, ADR-0046): the same mosaic over however long a person
+was there, larger (one camera alone is 1080 pixels tall, as the camera's own picture
+allows), with a key frame every six seconds, and never encoded again at a lower
+quality: too big for one message, it is cut into consecutive parts, each under the
+limit, each with its own time span.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -42,6 +53,14 @@ MAX_SECONDS = 180.0  # never a mosaic longer than this
 TIMEOUT_S = 240.0
 COLUMN_W = 640  # landscape tiles: 640×360 each, stacked
 ROW_H = 640  # one landscape tile or none: everything this tall, side by side
+AUDIO_RATE = 48000  # the sound track's rate whatever the camera sends (16 kHz is common)
+AUDIO_BITRATE = "64k"
+# the whole stay (stitch_whole)
+WHOLE_CRF = 27
+WHOLE_ONE_SCALE = 1080 / ROW_H  # one camera: 1920×1080 (landscape), 608×1080 (on its side)
+WHOLE_MOSAIC_SCALE = 1.5  # several: tiles 960×540
+WHOLE_KEY_S = 6.0  # a key frame this often: the parts are cut within this of their times
+WHOLE_SPLIT_MARGIN = 0.85  # parts are planned at this share of the limit (bitrate varies)
 
 
 @dataclass(frozen=True)
@@ -49,6 +68,7 @@ class Piece:
     path: Path
     started_at: float  # epoch seconds of the clip's first frame
     ended_at: float
+    audio: bool = False  # the clip has a sound stream
 
 
 @dataclass
@@ -70,21 +90,23 @@ def _even(value: float) -> int:
     return max(2, round(value / 2) * 2)
 
 
-def arrange(portrait: list[bool]) -> tuple[list[Cell], int, int]:
-    """Where each tile goes, in the order given, and the canvas size."""
+def arrange(portrait: list[bool], scale: float = 1.0) -> tuple[list[Cell], int, int]:
+    """Where each tile goes, in the order given, and the canvas size (`scale` times the
+    mosaic's own)."""
     landscape = [i for i, tall in enumerate(portrait) if not tall]
     upright = [i for i, tall in enumerate(portrait) if tall]
+    column_w, tile_h, row_h = _even(COLUMN_W * scale), _even(360 * scale), _even(ROW_H * scale)
     cells: dict[int, Cell] = {}
     if len(landscape) >= 2:
-        height = 360 * len(landscape)
+        height = tile_h * len(landscape)
         for row, i in enumerate(landscape):
-            cells[i] = Cell(0, row * 360, COLUMN_W, 360)
-        x = COLUMN_W
+            cells[i] = Cell(0, row * tile_h, column_w, tile_h)
+        x = column_w
     else:
-        height = ROW_H
+        height = row_h
         x = 0
         for i in landscape:
-            cells[i] = Cell(0, 0, _even(ROW_H * 16 / 9), ROW_H)
+            cells[i] = Cell(0, 0, _even(row_h * 16 / 9), row_h)
             x = cells[i].w
     for i in upright:
         width = _even(height * 9 / 16)
@@ -103,6 +125,10 @@ class Stitched:
     width: int
     height: int
     size_mb: float
+    # each file's [start, end] in epoch seconds (the parts of a whole stay); empty for a
+    # mosaic, whose parts are just "1 of 2"
+    spans: list[tuple[float, float]] = field(default_factory=list)
+    sound: bool = False  # it has a sound track
 
     def place(self, index: int) -> tuple[str, str]:
         """Where tile `index` is: (left|right|middle, top|bottom|full)."""
@@ -129,22 +155,45 @@ def _gap(seconds: float, label: str, cell: Cell) -> str:
     )
 
 
+_AUDIO_FORMAT = f"aformat=sample_fmts=fltp:sample_rates={AUDIO_RATE}:channel_layouts=mono"
+
+
+def _voice(index: int, seconds: float, label: str) -> str:
+    """One clip's sound, exactly `seconds` long (padded with silence if it is short)."""
+    return (
+        f"[{index}:a:0]asetpts=PTS-STARTPTS,aresample={AUDIO_RATE},{_AUDIO_FORMAT},"
+        f"apad,atrim=duration={seconds:.3f}[{label}]"
+    )
+
+
+def _silence(seconds: float, label: str) -> str:
+    return f"anullsrc=r={AUDIO_RATE}:cl=mono,atrim=duration={seconds:.3f},{_AUDIO_FORMAT}[{label}]"
+
+
 def plan(
-    tiles: list[Tile], start: float, end: float
+    tiles: list[Tile],
+    start: float,
+    end: float,
+    *,
+    scale: float = 1.0,
+    sound: str | None = None,
 ) -> tuple[list[str], str, list[str], list[Cell], int, int]:
     """ffmpeg input arguments, the filter graph and the tile order, for a mosaic of
     `tiles` over [start, end] (pure: no ffmpeg runs here). Tiles with nothing in the
-    window are left out."""
+    window are left out. With `sound` (a camera), the graph also has `[aout]`: that
+    camera's sound, silence where it has none."""
     shown = [
         t for t in tiles
         if any(min(p.ended_at, end) - max(p.started_at, start) >= 0.2 for p in t.pieces)
     ][:MAX_TILES]  # fmt: skip
-    cells, width, height = arrange([t.portrait for t in shown])
+    cells, width, height = arrange([t.portrait for t in shown], scale)
     inputs: list[str] = []
     graph: list[str] = []
+    voice: list[str] = []
     index = 0
     for number, (tile, cell) in enumerate(zip(shown, cells, strict=True)):
         parts: list[str] = []
+        voiced = sound is not None and tile.camera == sound and any(p.audio for p in tile.pieces)
         cursor = start
         for k, piece in enumerate(sorted(tile.pieces, key=lambda p: p.started_at)):
             begin, finish = max(piece.started_at, cursor), min(piece.ended_at, end)
@@ -154,6 +203,9 @@ def plan(
                 label = f"t{number}g{k}"
                 graph.append(_gap(begin - cursor, label, cell))
                 parts.append(f"[{label}]")
+                if voiced:
+                    graph.append(_silence(begin - cursor, f"a{label}"))
+                    voice.append(f"[a{label}]")
             inputs += [
                 "-ss", f"{begin - piece.started_at:.3f}", "-t", f"{finish - begin:.3f}",
                 "-i", str(piece.path),
@@ -161,13 +213,26 @@ def plan(
             label = f"t{number}p{k}"
             graph.append(f"[{index}:v]setpts=PTS-STARTPTS," + _cell(label, cell))
             parts.append(f"[{label}]")
+            if voiced:
+                said = (
+                    _voice(index, finish - begin, f"a{label}")
+                    if piece.audio
+                    else _silence(finish - begin, f"a{label}")
+                )
+                graph.append(said)
+                voice.append(f"[a{label}]")
             index += 1
             cursor = finish
         if end - cursor >= 0.05:
             label = f"t{number}end"
             graph.append(_gap(end - cursor, label, cell))
             parts.append(f"[{label}]")
+            if voiced:
+                graph.append(_silence(end - cursor, f"a{label}"))
+                voice.append(f"[a{label}]")
         graph.append(f"{''.join(parts)}concat=n={len(parts)}:v=1:a=0[tile{number}]")
+    if voice:
+        graph.append(f"{''.join(voice)}concat=n={len(voice)}:v=0:a=1[aout]")
     if not shown:
         return [], "", [], [], 0, 0
     if len(shown) == 1:
@@ -182,15 +247,28 @@ def plan(
 
 
 async def _encode(
-    inputs: list[str], graph: str, out: Path, *, crf: int, duration: float
+    inputs: list[str],
+    graph: str,
+    out: Path,
+    *,
+    crf: int,
+    duration: float,
+    key_every: int | None = None,
+    timeout: float = TIMEOUT_S,
 ) -> None:
+    sound = (
+        ["-map", "[aout]", "-c:a", "aac", "-b:a", AUDIO_BITRATE]
+        if "[aout]" in graph
+        else ["-an"]
+    )
+    keys = ["-g", str(key_every), "-keyint_min", str(key_every)] if key_every else []
     args = [
         binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-        *inputs, "-filter_complex", graph, "-map", "[out]", "-t", f"{duration:.3f}",
+        *inputs, "-filter_complex", graph, "-map", "[out]", *sound, "-t", f"{duration:.3f}",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf), "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart", "-an", str(out),
+        *keys, "-movflags", "+faststart", str(out),
     ]  # fmt: skip
-    code, _out, err = await run(args, timeout=TIMEOUT_S)
+    code, _out, err = await run(args, timeout=timeout)
     if code != 0 or not out.is_file():
         raise MediaToolError(f"ffmpeg could not stitch the clips: {err.strip()[-300:]}")
 
@@ -215,12 +293,19 @@ async def _split(video: Path, parts: int, duration: float) -> list[Path]:
 
 
 async def stitch(
-    tiles: list[Tile], start: float, end: float, out: Path, *, max_mb: float = 19.0
+    tiles: list[Tile],
+    start: float,
+    end: float,
+    out: Path,
+    *,
+    max_mb: float = 19.0,
+    sound: str | None = None,
 ) -> Stitched:
-    """Encode the mosaic of `tiles` over [start, end] to `out` (an .mp4). Raises
-    MediaToolError when ffmpeg is missing or fails, ValueError when nothing to show."""
+    """Encode the mosaic of `tiles` over [start, end] to `out` (an .mp4), with the sound
+    of camera `sound` when it has any. Raises MediaToolError when ffmpeg is missing or
+    fails, ValueError when nothing to show."""
     end = min(end, start + MAX_SECONDS)
-    inputs, graph, cameras, cells, width, height = plan(tiles, start, end)
+    inputs, graph, cameras, cells, width, height = plan(tiles, start, end, sound=sound)
     if not cameras:
         raise ValueError("no camera recorded anything in that window")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -235,4 +320,72 @@ async def stitch(
     if size > max_mb:
         parts = int(size // max_mb) + 1
         files = await _split(out, parts, duration)
-    return Stitched(files, start, end, cameras, cells, width, height, round(size, 1))
+    return Stitched(
+        files, start, end, cameras, cells, width, height, round(size, 1),
+        sound="[aout]" in graph,
+    )  # fmt: skip
+
+
+async def stitch_whole(
+    tiles: list[Tile],
+    start: float,
+    end: float,
+    out: Path,
+    *,
+    max_mb: float,
+    sound: str | None = None,
+) -> Stitched:
+    """The whole stay as one continuous video over [start, end] (no MAX_SECONDS): one
+    camera at 1080 pixels, several as a larger mosaic, with the sound of camera `sound`.
+    Over `max_mb` it is cut into consecutive parts under the limit (never encoded again
+    smaller), each with its span in `spans`. Raises MediaToolError when ffmpeg is missing
+    or fails, ValueError when nothing to show."""
+    shown = [
+        t for t in tiles
+        if any(min(p.ended_at, end) - max(p.started_at, start) >= 0.2 for p in t.pieces)
+    ]  # fmt: skip
+    scale = WHOLE_ONE_SCALE if len(shown) == 1 else WHOLE_MOSAIC_SCALE
+    inputs, graph, cameras, cells, width, height = plan(
+        tiles, start, end, scale=scale, sound=sound
+    )
+    if not cameras:
+        raise ValueError("no camera recorded anything in that window")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    duration = end - start
+    await _encode(
+        inputs, graph, out, crf=WHOLE_CRF, duration=duration,
+        key_every=int(FPS * WHOLE_KEY_S), timeout=max(TIMEOUT_S, duration * 1.5),
+    )  # fmt: skip
+    size = out.stat().st_size / 1_000_000
+    files, spans = [out], [(start, end)]
+    if size > max_mb:
+        files, spans = await _split_fitting(out, start, duration, size, max_mb)
+        out.unlink(missing_ok=True)
+    return Stitched(
+        files, start, end, cameras, cells, width, height, round(size, 1), spans=spans,
+        sound="[aout]" in graph,
+    )  # fmt: skip
+
+
+def part_count(size_mb: float, max_mb: float) -> int:
+    """How many equal parts a video of `size_mb` is planned in, so each stays under
+    `max_mb` though its bitrate varies."""
+    return max(2, math.ceil(size_mb / (max_mb * WHOLE_SPLIT_MARGIN)))
+
+
+async def _split_fitting(
+    video: Path, start: float, duration: float, size_mb: float, max_mb: float
+) -> tuple[list[Path], list[tuple[float, float]]]:
+    """Cut `video` into consecutive parts each under `max_mb`, one more part each time a
+    part comes out too big (at most three more tries)."""
+    parts = part_count(size_mb, max_mb)
+    for _try in range(4):
+        files = await _split(video, parts, duration)
+        if all(f.stat().st_size / 1_000_000 <= max_mb for f in files):
+            length = duration / parts
+            spans = [(start + n * length, start + (n + 1) * length) for n in range(parts)]
+            return files, spans
+        for f in files:
+            f.unlink(missing_ok=True)
+        parts += 1
+    raise MediaToolError(f"{video.name} does not fit {max_mb:.0f} MB parts")

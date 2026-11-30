@@ -37,9 +37,13 @@ from vidette.linked import (
     describe,
     find_around,
     find_linked,
+    find_stay,
+    has_person,
     moment_of,
     mosaic,
     originals,
+    unrecorded,
+    whole,
 )
 from vidette.people.identities import IdentityStore
 from vidette.telegram import text as say
@@ -48,6 +52,8 @@ from vidette.telegram.routing import alerting_verdict, said
 
 MAX_EVENTS = 12
 MAX_SIGHTINGS = 12
+STAY_NEAR_S = 60.0  # a whole stay asked for by time: a person event at most this far from it
+MAX_GAPS_SHOWN = 8  # unrecorded stretches listed in the whole stay's message, at most
 CURRENT = "current"  # an event id meaning "the event this conversation is about"
 
 MarkCallback = Callable[[str, str, str | None], Awaitable[str]]
@@ -125,7 +131,8 @@ SPECS: list[dict[str, Any]] = [
     {
         "name": "send_clips",
         "description": "Send video of an event or a time: all cameras in one mosaic; "
-        "quality high or cameras: each camera's own video.",
+        "quality high or cameras: each camera's own video; whole: one video of the whole "
+        "time a person was there, from arriving to leaving.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -135,6 +142,7 @@ SPECS: list[dict[str, Any]] = [
                 "after": {"type": "integer", "description": "seconds after, default {after}"},
                 "cameras": {"type": "array", "items": {"type": "string"}},
                 "quality": {"type": "string", "enum": ["normal", "high"]},
+                "whole": {"type": "boolean", "description": "the whole stay, start to end"},
             },
         },
     },
@@ -192,6 +200,10 @@ def _seconds(value: object) -> float | None:
     if isinstance(value, str) and re.fullmatch(r"\s*\d+(\.\d+)?\s*", value):
         return float(value)
     return None
+
+
+def _hm(ts: float) -> str:
+    return datetime.fromtimestamp(ts).strftime("%H:%M")
 
 
 def hms(ts: float, *, now: float | None = None) -> str:
@@ -545,6 +557,8 @@ class Tools:
         return Result(data)
 
     async def send_clips(self, args: Mapping[str, Any]) -> Result:
+        if args.get("whole"):
+            return await self._send_whole(args)
         linked = await self._linked(args, restore=True)
         data = self._linked_data(linked)
         if linked.archive_error:
@@ -599,6 +613,71 @@ class Tools:
             media.append(Media(video.path, caption, size))
             sent.append(f"{name} {span}" + (" (made smaller)" if video.fitted else ""))
         data["video"] = "sent as recorded: " + "; ".join(sent)
+        return Result(data, media)
+
+    async def _stay_row(self, args: Mapping[str, Any]) -> EventRow:
+        """The event a whole stay is built around: the one asked for, else the event with
+        a person nearest the time asked for (any camera, within STAY_NEAR_S)."""
+        when = args.get("time")
+        if when in (None, "", CURRENT) or args.get("event_id"):
+            return await self._event(args.get("event_id"))
+        moment = parse_when(str(when), now=self._clock())
+        rows = await self.db.list_events(
+            since_ts=moment - STAY_NEAR_S - 3600, until_ts=moment + STAY_NEAR_S, limit=2000
+        )
+
+        def distance(row: EventRow) -> float:
+            ended = row.ended_at or row.started_at
+            return max(row.started_at - moment, moment - ended, 0.0)
+
+        near = [r for r in rows if has_person(r) and distance(r) <= STAY_NEAR_S]
+        if not near:
+            raise ToolError(t("tool.whole_nobody", time=hms(moment, now=self._clock())))
+        return min(near, key=distance)
+
+    async def _send_whole(self, args: Mapping[str, Any]) -> Result:
+        """One video of the whole time a person was there (ADR-0046): the alert camera's
+        chain of person events, other cameras only by the same face, gaps dark; its
+        consecutive parts when it is over Telegram's limit. `data["summary"]` is the one
+        message about it (cameras, span, what was not recorded)."""
+        row = await self._stay_row(args)
+        archive = self._archive() if self._archive is not None else None
+        linked, stay = await find_stay(row, self.config, self.db, archive=archive)
+        data = self._linked_data(linked)
+        try:
+            made = await whole(linked, self.config, now=self._clock())
+        except (MediaToolError, OSError, ValueError) as exc:
+            data["video"] = f"not made: {exc}"[:200]
+            return Result(data)
+        names = [self.camera_name(c) for c in made.cameras]
+        span = f"{_hm(linked.window.start)}–{_hm(linked.window.end)}"
+        lines = [t("whole.caption", cameras=", ".join(names), span=span)]
+        if stay.cut:
+            lines.append(t("whole.cut", minutes=int((made.end - made.start) // 60)))
+        gaps = [
+            (self.camera_name(camera) + " " if len(made.cameras) > 1 else "")
+            + f"{clock_text(a)}–{clock_text(b)}"
+            for camera in made.cameras
+            for a, b in unrecorded(linked, camera)
+        ]
+        if gaps:
+            lines.append(t("whole.gaps", spans=", ".join(gaps[:MAX_GAPS_SHOWN])))
+        if not made.sound:
+            lines.append(t("whole.silent"))
+        summary = "\n".join(lines)
+        total = len(made.files)
+        spans = made.spans or [(made.start, made.end)] * total
+        media = [
+            Media(
+                path,
+                t("whole.part", n=n, total=total, span=f"{_hm(a)}–{_hm(b)}") if total > 1
+                else t("whole.one", cameras=", ".join(names), span=span),
+                (made.width, made.height),
+            )
+            for n, (path, (a, b)) in enumerate(zip(made.files, spans, strict=True), start=1)
+        ]  # fmt: skip
+        data["video"] = f"sent the whole stay {span} in {total} part(s): {', '.join(names)}"
+        data["summary"] = summary
         return Result(data, media)
 
     async def mark_event(self, args: Mapping[str, Any]) -> Result:

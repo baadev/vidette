@@ -107,7 +107,8 @@ answers older than 48 hours, so a restart keeps them.
 The video is the part of the recording around what the judge saw (from `clip_pad`
 before the person is first seen to `clip_pad` after, as under an alert,
 [telegram.md](telegram.md#the-clip)), at most `review.clip_max` (15 s), re-encoded to
-H.264 with the short side at most 720 px and no sound: a few hundred kilobytes that
+H.264 with the short side at most 720 px, with the camera's sound when it recorded any
+([ADR-0046](architecture/adr/0046-sound-and-the-whole-stay.md)): a few hundred kilobytes that
 play inline on any phone, whatever the camera sent (a 4K H.265 stream copy would not).
 Excerpts are kept with the alert excerpts for three days.
 

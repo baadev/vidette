@@ -19,6 +19,13 @@ own camera included, and says what is known about each:
   (`cross_camera.lag_up_to`) may show a moment up to that long before its stamp. Such a
   camera's clips are searched that much later and marked approximate.
 
+The whole stay (ADR-0046): asked for "the whole video" of an alert, the window is not the
+fixed one around the moment but every event of the alert's camera with a person in it
+that follows the previous one within `STAY_GAP_S` (a person standing still stops the
+motion detector; the next movement starts a new event), from the first to the last, plus
+the clips of other cameras with the same face. Nothing here says the events show one
+person: they show a person, without a break longer than `STAY_GAP_S`.
+
 Found on demand from the clip folders, never stored: a clip that arrives after the event
 is found too. Read-only: the folders are not touched. A clip no longer here but in the
 archive is read back when the caller passes `archive` (ADR-0040): the bot does, and says
@@ -42,7 +49,7 @@ from vidette.collect.clips import load_meta
 from vidette.core.config import ClipFolderConfig, VidetteConfig
 from vidette.db import EventRow
 from vidette.ffmpeg import MediaToolError, binary, probe, run
-from vidette.stitch import Piece, Stitched, Tile, stitch
+from vidette.stitch import Piece, Stitched, Tile, stitch, stitch_whole
 from vidette.telegram.excerpt import cut
 from vidette.telegram.i18n import t
 
@@ -178,6 +185,31 @@ def tiles_for(linked: Linked) -> list[Tile]:
     return list(tiles.values())
 
 
+async def _sounded(piece: Piece) -> Piece:
+    try:
+        info = await probe(piece.path)
+    except MediaToolError:
+        return piece
+    return Piece(piece.path, piece.started_at, piece.ended_at, audio=info.audio is not None)
+
+
+async def with_sound(tiles: list[Tile]) -> list[Tile]:
+    """The same tiles, each piece marked with whether its clip has sound (ADR-0046):
+    clips recorded before sound was on have none."""
+    for tile in tiles:
+        tile.pieces = list(await asyncio.gather(*(_sounded(p) for p in tile.pieces)))
+    return tiles
+
+
+def sound_camera(tiles: list[Tile], first: str) -> str | None:
+    """Whose sound a video carries: camera `first` (the event's) when it recorded any,
+    else the first tile that did, else none."""
+    voiced = [t.camera for t in tiles if any(p.audio for p in t.pieces)]
+    if first in voiced:
+        return first
+    return voiced[0] if voiced else None
+
+
 def _faces(intent: Mapping[str, Any] | None) -> tuple[set[int], set[str]]:
     """Identity numbers and enrolled people's ids in an event's face report."""
     people = (intent or {}).get("people")
@@ -221,14 +253,16 @@ async def find_linked(
     before: float | None = None,
     after: float | None = None,
     archive: ArchiveSource | None = None,
+    window: Window | None = None,
 ) -> Linked:
     """Every clip-folder clip around the event's moment (or `at`), the event's own clip
     first. `cameras` limits the search to those cameras; `before`/`after` (seconds)
-    replace the configured window. `db` answers `get_event_by_source` (the event
-    database). With `archive`, clips gone from a folder but in the archive are read back
-    and count as that folder's."""
+    replace the configured window, `window` replaces it outright (the whole stay). `db`
+    answers `get_event_by_source` (the event database). With `archive`, clips gone from
+    a folder but in the archive are read back and count as that folder's."""
     moment = at if at is not None else moment_of(row)
-    window = window_around(moment, config, before=before, after=after)
+    if window is None:
+        window = window_around(moment, config, before=before, after=after)
     wanted = None if cameras is None else set(cameras)
     folders = [f for f in config.clip_folders if wanted is None or f.camera in wanted]
     own_path = Path(row.clip_path).resolve() if row.clip_path else None
@@ -393,9 +427,10 @@ async def mosaic(
     key = hashlib.sha256(f"{stamp}|{linked.window}".encode()).hexdigest()[:12]
     out = folder / f"{linked.event_id}-{key}.mp4"
     await asyncio.to_thread(_prune, folder, now if now is not None else time.time())
+    tiles = await with_sound(tiles)
     return await stitch(
         tiles, linked.window.start, linked.window.end, out,
-        max_mb=config.cross_camera.max_video_mb,
+        max_mb=config.cross_camera.max_video_mb, sound=sound_camera(tiles, linked.camera),
     )  # fmt: skip
 
 
@@ -487,3 +522,143 @@ async def originals(
             if len(made) >= ORIGINALS_MAX_FILES:
                 return made
     return made
+
+
+# --- the whole stay of a person (ADR-0046) ---------------------------------------------------
+# Asked for "the whole video, from start to end" (the bot once sent six pieces of one camera,
+# 09:12:26–09:15:26, for a person who stood at a window until 09:18). The window is the chain
+# of the alert camera's person events, each starting within STAY_GAP_S of the previous
+# one's end, padded, at most STAY_MAX_S; one continuous video (`stitch_whole`).
+STAY_GAP_S = 60.0  # a person event this soon after the last one continues the stay
+STAY_BEFORE_S = 5.0  # the video starts this long before the first person event
+STAY_AFTER_S = 30.0  # and ends this long after the last (someone standing still)
+STAY_MAX_S = 1200.0  # never a longer stay than this in one answer
+STAY_SEARCH_S = 3600.0  # person events are looked for this far on either side
+STAY_EVENTS = 5000  # at most this many events of one camera in that search
+GAP_MIN_S = 1.0  # a camera's unrecorded stretch shorter than this is not reported
+
+
+def has_person(row: EventRow) -> bool:
+    """The judge counted a person in the event, or saw one in a frame."""
+    _label, persons = _verdict(row.intent)
+    if persons:
+        return True
+    timeline = (row.intent or {}).get("timeline")
+    return isinstance(timeline, Mapping) and isinstance(timeline.get("person_seen"), int | float)
+
+
+@dataclass(frozen=True)
+class Stay:
+    start: float  # the first person event's start
+    end: float  # the last one's end
+    events: tuple[str, ...]  # their ids, in time order
+    cut: bool = False  # longer than the limit: only that much of it, around the event
+
+
+def stay_of(
+    row: EventRow,
+    rows: Iterable[EventRow],
+    *,
+    gap_s: float = STAY_GAP_S,
+    max_s: float = STAY_MAX_S,
+) -> Stay:
+    """The stretch of `row`'s camera with a person in view that holds `row`: its person
+    events chained while each starts within `gap_s` of the latest end so far. `row`
+    belongs to it whether or not it has a person (pure)."""
+    spans = {
+        (r.started_at, r.ended_at or r.started_at, r.id)
+        for r in rows
+        if r.camera == row.camera and r.id != row.id and has_person(r)
+    }
+    spans.add((row.started_at, row.ended_at or row.started_at, row.id))
+    chains: list[tuple[float, float, list[str]]] = []
+    for began, ended, event_id in sorted(spans):
+        if chains and began <= chains[-1][1] + gap_s:
+            first, last, ids = chains[-1]
+            chains[-1] = (first, max(last, ended), [*ids, event_id])
+        else:
+            chains.append((began, ended, [event_id]))
+    start, end, ids = next(c for c in chains if row.id in c[2])
+    cut = end - start > max_s
+    if cut:
+        start = max(start, min(row.started_at, end - max_s))
+        end = start + max_s
+    return Stay(start, end, tuple(ids), cut)
+
+
+class StaySource(EventSource, Protocol):
+    """The slice of `Database` the whole stay reads."""
+
+    async def list_events(
+        self,
+        *,
+        camera: str | None = None,
+        since_ts: float | None = None,
+        until_ts: float | None = None,
+        favorite_only: bool = False,
+        limit: int = 100,
+    ) -> list[EventRow]: ...
+
+
+async def find_stay(
+    row: EventRow,
+    config: VidetteConfig,
+    db: StaySource,
+    *,
+    archive: ArchiveSource | None = None,
+) -> tuple[Linked, Stay]:
+    """The clips of the whole stay around `row`: its camera's over the stay (padded),
+    and other cameras' clips only where the same face was seen (ADR-0014, ADR-0016)."""
+    rows = await db.list_events(
+        camera=row.camera, since_ts=row.started_at - STAY_SEARCH_S,
+        until_ts=(row.ended_at or row.started_at) + STAY_SEARCH_S, limit=STAY_EVENTS,
+    )  # fmt: skip
+    stay = stay_of(row, rows)
+    window = Window(moment_of(row), stay.start - STAY_BEFORE_S, stay.end + STAY_AFTER_S)
+    linked = await find_linked(row, config, db, window=window, archive=archive)
+    linked.clips = [c for c in linked.clips if c.camera == row.camera or c.same_person]
+    return linked, stay
+
+
+def unrecorded(
+    linked: Linked, camera: str, *, min_s: float = GAP_MIN_S
+) -> list[tuple[float, float]]:
+    """The stretches of the window `camera` recorded nothing of (asleep, or between its
+    clips), each at least `min_s` long."""
+    window = linked.window
+    spans = sorted(
+        (max(c.started_at, window.start), min(c.ended_at, window.end))
+        for c in linked.clips
+        if c.camera == camera and c.overlap(window) > 0
+    )
+    gaps: list[tuple[float, float]] = []
+    cursor = window.start
+    for began, ended in spans:
+        if began - cursor >= min_s:
+            gaps.append((cursor, began))
+        cursor = max(cursor, ended)
+    if window.end - cursor >= min_s:
+        gaps.append((cursor, window.end))
+    return gaps
+
+
+async def whole(
+    linked: Linked, config: VidetteConfig, *, now: float | None = None
+) -> Stitched:
+    """The whole stay as one continuous video (or its consecutive parts, each under
+    Telegram's limit), with the sound of the event's camera; made under
+    `media_dir/linked/` and removed a day later. Raises MediaToolError when ffmpeg is
+    missing or fails, ValueError when no camera recorded anything."""
+    import time
+
+    folder = config.storage.media_dir / MOSAIC_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(_prune, folder, now if now is not None else time.time())
+    stamp = "|".join(f"{c.path}:{c.started_at:.2f}:{c.ended_at:.2f}" for c in linked.clips)
+    key = hashlib.sha256(f"whole|{stamp}|{linked.window}".encode()).hexdigest()[:12]
+    out = folder / f"{linked.event_id or 'at'}-whole-{key}.mp4"
+    tiles = await with_sound(tiles_for(linked))
+    return await stitch_whole(
+        tiles, linked.window.start, linked.window.end, out, max_mb=UPLOAD_MAX_MB,
+        sound=sound_camera(tiles, linked.camera),
+    )  # fmt: skip

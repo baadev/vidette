@@ -66,7 +66,8 @@ SYSTEM = (
     "request is not about the cameras and events, say briefly what you can do: find "
     "events, send video from every camera, say where else a person was seen by face, the "
     "day's digest. For more seconds, other cameras or a video in high quality, call "
-    "send_clips with before, after, cameras or quality."
+    "send_clips with before, after, cameras or quality; for the whole time a person was "
+    "there (a full video, start to end), send_clips with whole."
 )
 # The commonest questions, answered without the model; English and Russian are both
 # understood whatever the bot's language.
@@ -74,6 +75,13 @@ _OTHER_CAMERAS = re.compile(
     r"друг\w*\s+камер|со?\s+всех\s+камер|все\s+камеры|остальн\w*\s+камер"
     r"|(больше|ещё|еще)\s+(видео|роликов|записей)|other\s+cameras|all\s+(the\s+)?cameras"
     r"|every\s+camera|more\s+(videos?|clips?|footage)"
+)
+# The whole stay (ADR-0046): "the full video, from start to end, with this person".
+_WHOLE = re.compile(
+    r"полн\w*\s+(видео|запис|ролик)|от\s+начала\s+(и\s+)?до\s+конца|целиком|полностью"
+    r"|вс[её]\s+время|весь\s+(путь|визит|ролик)|пока\s+(он|она|человек)\s+(был|стоял|ходил)"
+    r"|full\s+(video|recording|length)|whole\s+(video|time|visit|thing)"
+    r"|from\s+(the\s+)?start\s+to\s+(the\s+)?(end|finish)|entire\s+(video|visit|time)"
 )
 _WHERE_ELSE = re.compile(
     r"где\s+(ещё|еще)|(ещё|еще)\s+(встреча|был|приход|появля)|раньше\s+(был|видел|приход)"
@@ -371,6 +379,11 @@ class Assistant:
         if _HELP.search(lowered):
             return Reply(can_do(), fast=True)
         try:
+            if event_id and _WHOLE.search(lowered):
+                result = await self.tools.call("send_clips", {"event_id": CURRENT, "whole": True})
+                if result.media:  # one message: cameras, span, what was not recorded
+                    return Reply(str(result.data.get("summary") or ""), result.media, fast=True)
+                return Reply(self._clips_text(result), fast=True)
             if event_id and _OTHER_CAMERAS.search(lowered) and not _DETAILED.search(lowered):
                 result = await self.tools.call("send_clips", {"event_id": CURRENT})
                 if result.media:  # the caption under the video says it all

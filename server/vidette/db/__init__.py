@@ -691,10 +691,12 @@ class Database:
         *,
         camera: str | None = None,
         since_ts: float | None = None,
+        until_ts: float | None = None,
         favorite_only: bool = False,
         limit: int = 100,
     ) -> list[EventRow]:
-        """Newest first. `since_ts` keeps only events that started strictly after it."""
+        """Newest first. `since_ts` keeps only events that started strictly after it,
+        `until_ts` only those that started before it."""
         clauses: list[str] = []
         params: list[Any] = []
         if camera is not None:
@@ -703,6 +705,9 @@ class Database:
         if since_ts is not None:
             clauses.append("started_at > ?")
             params.append(since_ts)
+        if until_ts is not None:
+            clauses.append("started_at < ?")
+            params.append(until_ts)
         if favorite_only:
             clauses.append("favorite = 1")
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
