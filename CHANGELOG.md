@@ -21,9 +21,10 @@ released; no images published from it; the last release is v0.1.3.
   «от начала до конца», «целиком» in a reply to an alert, the bot sends one continuous
   video of the whole time a person was in view: the alert camera's person events chained
   while each starts within 60 s of the last, 5 s before to 30 s after, at most 20
-  minutes; other cameras only with the same face; 1080 pixels for one camera, dark where
-  nothing was recorded, consecutive parts under 49 MB with their spans, and one message
-  with the cameras, the span and the stretches not recorded. `send_clips` takes `whole`.
+  minutes; other cameras only with the same face; only what was recorded, back to back
+  (1080 pixels and a hard cut for one camera; a mosaic cuts what no camera recorded),
+  consecutive parts under 49 MB with the clock time each shows, and one message with the
+  cameras, the span and what was skipped. `send_clips` takes `whole`.
   Budgets: sound is under 0.3 MB a minute per camera; a whole stay is encoded on request
   (57 s for seven minutes of one 4K camera).
 - **Claude answers questions in the bot, and `/chat` chooses who answers**

@@ -187,7 +187,8 @@ EN: dict[str, str] = {
     "whole.caption": "📹 {cameras}, {span}: the whole time a person was in view, with no "
     "break longer than a minute",
     "whole.cut": "only {minutes} min of it, around the alert",
-    "whole.gaps": "not recorded (dark in the video): {spans}",
+    "whole.skipped": "skipped {spans}: the camera recorded nothing",
+    "whole.skipped_all": "skipped {spans}: no camera recorded anything",
     "whole.silent": "no sound: these clips were recorded without it",
     "whole.part": "Part {n}/{total}, {span}",
     "whole.one": "{cameras}, {span}",
@@ -755,7 +756,8 @@ RU: dict[str, str] = {
     "whole.caption": "📹 {cameras}, {span}: всё время, пока человек был в кадре, без "
     "перерывов дольше минуты",
     "whole.cut": "только {minutes} мин, вокруг тревоги",
-    "whole.gaps": "камера не записала (в видео тёмный экран): {spans}",
+    "whole.skipped": "пропущено {spans}, камера ничего не записала",
+    "whole.skipped_all": "пропущено {spans}, ни одна камера ничего не записала",
     "whole.silent": "без звука: эти записи сделаны без него",
     "whole.part": "Часть {n}/{total}, {span}",
     "whole.one": "{cameras}, {span}",

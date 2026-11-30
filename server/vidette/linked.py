@@ -535,7 +535,6 @@ STAY_AFTER_S = 30.0  # and ends this long after the last (someone standing still
 STAY_MAX_S = 1200.0  # never a longer stay than this in one answer
 STAY_SEARCH_S = 3600.0  # person events are looked for this far on either side
 STAY_EVENTS = 5000  # at most this many events of one camera in that search
-GAP_MIN_S = 1.0  # a camera's unrecorded stretch shorter than this is not reported
 
 
 def has_person(row: EventRow) -> bool:
@@ -618,28 +617,6 @@ async def find_stay(
     linked = await find_linked(row, config, db, window=window, archive=archive)
     linked.clips = [c for c in linked.clips if c.camera == row.camera or c.same_person]
     return linked, stay
-
-
-def unrecorded(
-    linked: Linked, camera: str, *, min_s: float = GAP_MIN_S
-) -> list[tuple[float, float]]:
-    """The stretches of the window `camera` recorded nothing of (asleep, or between its
-    clips), each at least `min_s` long."""
-    window = linked.window
-    spans = sorted(
-        (max(c.started_at, window.start), min(c.ended_at, window.end))
-        for c in linked.clips
-        if c.camera == camera and c.overlap(window) > 0
-    )
-    gaps: list[tuple[float, float]] = []
-    cursor = window.start
-    for began, ended in spans:
-        if began - cursor >= min_s:
-            gaps.append((cursor, began))
-        cursor = max(cursor, ended)
-    if window.end - cursor >= min_s:
-        gaps.append((cursor, window.end))
-    return gaps
 
 
 async def whole(

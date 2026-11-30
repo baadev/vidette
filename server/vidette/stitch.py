@@ -26,11 +26,13 @@ Sound (ADR-0046): one camera's, the one the caller names (the event's own camera
 the first that recorded any), silence where that camera recorded nothing or recorded
 without sound. Several cameras' sound mixed would be noise.
 
-The whole stay (`stitch_whole`, ADR-0046): the same mosaic over however long a person
-was there, larger (one camera alone is 1080 pixels tall, as the camera's own picture
-allows), with a key frame every six seconds, and never encoded again at a lower
-quality: too big for one message, it is cut into consecutive parts, each under the
-limit, each with its own time span.
+The whole stay (`stitch_whole`, ADR-0046): what was recorded over however long a person
+was there, back to back. One camera alone is 1080 pixels tall and its recorded pieces are
+joined with a hard cut: no filler frames, its own on-screen clock tells the time.
+Several cameras are a larger mosaic in which a camera that recorded nothing while
+another did is dark, and stretches no camera recorded are cut out. A key frame every
+six seconds; never encoded again at a lower quality: too big for one message, it is cut
+into consecutive parts, each under the limit, each with the span of time it shows.
 """
 
 from __future__ import annotations
@@ -129,6 +131,9 @@ class Stitched:
     # mosaic, whose parts are just "1 of 2"
     spans: list[tuple[float, float]] = field(default_factory=list)
     sound: bool = False  # it has a sound track
+    # stretches of [start, end] left out of a whole stay: nothing was recorded (one
+    # camera), or no camera recorded anything (several)
+    skipped: list[tuple[float, float]] = field(default_factory=list)
 
     def place(self, index: int) -> tuple[str, str]:
         """Where tile `index` is: (left|right|middle, top|bottom|full)."""
@@ -177,16 +182,28 @@ def plan(
     *,
     scale: float = 1.0,
     sound: str | None = None,
+    keep: bool = False,
+    join: bool = False,
 ) -> tuple[list[str], str, list[str], list[Cell], int, int]:
     """ffmpeg input arguments, the filter graph and the tile order, for a mosaic of
     `tiles` over [start, end] (pure: no ffmpeg runs here). Tiles with nothing in the
-    window are left out. With `sound` (a camera), the graph also has `[aout]`: that
-    camera's sound, silence where it has none."""
-    shown = [
-        t for t in tiles
-        if any(min(p.ended_at, end) - max(p.started_at, start) >= 0.2 for p in t.pieces)
-    ][:MAX_TILES]  # fmt: skip
+    window are left out, unless `keep` (every tile, dark when it has nothing: the
+    stretches of one mosaic must all have the same tiles). With `sound` (a camera), the
+    graph also has `[aout]`: that camera's sound, silence where it has none. `join` with a
+    single camera: its recorded pieces back to back, nothing between them (the output
+    lasts as long as they do, `recorded_length`)."""
+    shown = (
+        tiles[:MAX_TILES]
+        if keep
+        else [
+            t for t in tiles
+            if any(min(p.ended_at, end) - max(p.started_at, start) >= 0.2 for p in t.pieces)
+        ][:MAX_TILES]
+    )  # fmt: skip
     cells, width, height = arrange([t.portrait for t in shown], scale)
+    if join and len(shown) == 1:
+        joined_inputs, joined_graph = _joined(shown[0], cells[0], start, end, sound=sound)
+        return joined_inputs, joined_graph, [shown[0].camera], cells, width, height
     inputs: list[str] = []
     graph: list[str] = []
     voice: list[str] = []
@@ -244,6 +261,119 @@ def plan(
             f"{stacked}xstack=inputs={len(shown)}:layout={places}:fill={GAP_COLOUR}[out]"
         )
     return inputs, ";".join(graph), [t.camera for t in shown], cells, width, height
+
+
+def kept(tile: Tile, start: float, end: float) -> list[tuple[Piece, float, float]]:
+    """The tile's pieces over [start, end] as (piece, from, to) in epoch seconds, in time
+    order, each starting where the previous one ended when they overlap; pieces under
+    0.2 s are left out (pure)."""
+    found: list[tuple[Piece, float, float]] = []
+    cursor = start
+    for piece in sorted(tile.pieces, key=lambda p: p.started_at):
+        begin, finish = max(piece.started_at, cursor), min(piece.ended_at, end)
+        if finish - begin < 0.2:
+            continue
+        found.append((piece, begin, finish))
+        cursor = finish
+    return found
+
+
+def recorded_length(tile: Tile, start: float, end: float) -> float:
+    return sum(finish - begin for _piece, begin, finish in kept(tile, start, end))
+
+
+def _joined(
+    tile: Tile, cell: Cell, start: float, end: float, *, sound: str | None
+) -> tuple[list[str], str]:
+    """One camera's recorded pieces back to back: each piece's picture and sound go into
+    the concat together, so the sound stays with its picture across every cut."""
+    voiced = sound == tile.camera and any(p.audio for p in tile.pieces)
+    inputs: list[str] = []
+    graph: list[str] = []
+    pairs: list[str] = []
+    pieces = kept(tile, start, end)
+    for index, (piece, begin, finish) in enumerate(pieces):
+        inputs += [
+            "-ss", f"{begin - piece.started_at:.3f}", "-t", f"{finish - begin:.3f}",
+            "-i", str(piece.path),
+        ]  # fmt: skip
+        graph.append(f"[{index}:v]setpts=PTS-STARTPTS," + _cell(f"v{index}", cell))
+        pairs.append(f"[v{index}]")
+        if voiced:
+            graph.append(
+                _voice(index, finish - begin, f"a{index}")
+                if piece.audio
+                else _silence(finish - begin, f"a{index}")
+            )
+            pairs.append(f"[a{index}]")
+    count = len(pieces)
+    tail = f"concat=n={count}:v=1:a=1[out][aout]" if voiced else f"concat=n={count}:v=1:a=0[out]"
+    graph.append("".join(pairs) + tail)
+    return inputs, ";".join(graph)
+
+
+def covered(tiles: list[Tile], start: float, end: float) -> list[tuple[float, float]]:
+    """The stretches of [start, end] some tile recorded (pure): the union of their
+    pieces, in time order."""
+    spans = sorted(
+        (max(p.started_at, start), min(p.ended_at, end))
+        for t in tiles
+        for p in t.pieces
+        if min(p.ended_at, end) - max(p.started_at, start) >= 0.2
+    )
+    merged: list[tuple[float, float]] = []
+    for began, ended in spans:
+        if merged and began <= merged[-1][1] + 0.05:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], ended))
+        else:
+            merged.append((began, ended))
+    return merged
+
+
+def to_clock(stretches: list[tuple[float, float]], at: float) -> float:
+    """Where `at` seconds into a video of `stretches` played back to back is on the clock
+    (pure)."""
+    for began, ended in stretches:
+        if at <= ended - began:
+            return began + at
+        at -= ended - began
+    return stretches[-1][1] if stretches else at
+
+
+def _between(stretches: list[tuple[float, float]], start: float, end: float
+             ) -> list[tuple[float, float]]:  # fmt: skip
+    """What `stretches` leave out of [start, end]."""
+    out: list[tuple[float, float]] = []
+    cursor = start
+    for began, ended in stretches:
+        if began - cursor >= 0.05:
+            out.append((cursor, began))
+        cursor = max(cursor, ended)
+    if end - cursor >= 0.05:
+        out.append((cursor, end))
+    return out
+
+
+async def _concat(files: list[Path], out: Path) -> None:
+    """Join encoded videos with the same settings into one (stream copy)."""
+    listing = out.with_name(out.name + ".ffconcat")
+    lines = ["ffconcat version 1.0"] + [
+        "file '" + str(f.resolve()).replace("'", "'\\''") + "'" for f in files
+    ]
+    listing.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    try:
+        code, _out, err = await run(
+            [
+                binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
+                "-movflags", "+faststart", str(out),
+            ],
+            timeout=TIMEOUT_S,
+        )  # fmt: skip
+    finally:
+        listing.unlink(missing_ok=True)
+    if code != 0 or not out.is_file():
+        raise MediaToolError(f"ffmpeg could not join the stretches: {err.strip()[-300:]}")
 
 
 async def _encode(
@@ -335,35 +465,64 @@ async def stitch_whole(
     max_mb: float,
     sound: str | None = None,
 ) -> Stitched:
-    """The whole stay as one continuous video over [start, end] (no MAX_SECONDS): one
-    camera at 1080 pixels, several as a larger mosaic, with the sound of camera `sound`.
-    Over `max_mb` it is cut into consecutive parts under the limit (never encoded again
-    smaller), each with its span in `spans`. Raises MediaToolError when ffmpeg is missing
-    or fails, ValueError when nothing to show."""
+    """The whole stay over [start, end] (no MAX_SECONDS), only what was recorded: one
+    camera at 1080 pixels, its pieces back to back; several as a larger mosaic over the
+    stretches some camera recorded, dark only for a camera with nothing while another
+    has something. With the sound of camera `sound`. Over `max_mb` it is cut into
+    consecutive parts under the limit (never encoded again smaller), each with the span
+    of time it shows in `spans`; what was left out is in `skipped`. Raises MediaToolError
+    when ffmpeg is missing or fails, ValueError when nothing to show."""
     shown = [
         t for t in tiles
         if any(min(p.ended_at, end) - max(p.started_at, start) >= 0.2 for p in t.pieces)
-    ]  # fmt: skip
-    scale = WHOLE_ONE_SCALE if len(shown) == 1 else WHOLE_MOSAIC_SCALE
-    inputs, graph, cameras, cells, width, height = plan(
-        tiles, start, end, scale=scale, sound=sound
-    )
-    if not cameras:
+    ][:MAX_TILES]  # fmt: skip
+    if not shown:
         raise ValueError("no camera recorded anything in that window")
     out.parent.mkdir(parents=True, exist_ok=True)
-    duration = end - start
-    await _encode(
-        inputs, graph, out, crf=WHOLE_CRF, duration=duration,
-        key_every=int(FPS * WHOLE_KEY_S), timeout=max(TIMEOUT_S, duration * 1.5),
-    )  # fmt: skip
+    key_every = int(FPS * WHOLE_KEY_S)
+    if len(shown) == 1:
+        stretches = [(b, f) for _p, b, f in kept(shown[0], start, end)]
+        inputs, graph, cameras, cells, width, height = plan(
+            shown, start, end, scale=WHOLE_ONE_SCALE, sound=sound, join=True
+        )
+        length = sum(f - b for b, f in stretches)
+        await _encode(
+            inputs, graph, out, crf=WHOLE_CRF, duration=length, key_every=key_every,
+            timeout=max(TIMEOUT_S, length * 1.5),
+        )  # fmt: skip
+    else:
+        stretches = covered(shown, start, end)
+        length = sum(f - b for b, f in stretches)
+        pieces: list[Path] = []
+        graph = ""
+        cameras, cells, width, height = [], [], 0, 0
+        try:
+            for n, (began, ended) in enumerate(stretches):
+                inputs, graph, cameras, cells, width, height = plan(
+                    shown, began, ended, scale=WHOLE_MOSAIC_SCALE, sound=sound, keep=True
+                )
+                piece = out.with_name(f"{out.stem}.s{n}{out.suffix}")
+                await _encode(
+                    inputs, graph, piece, crf=WHOLE_CRF, duration=ended - began,
+                    key_every=key_every, timeout=max(TIMEOUT_S, (ended - began) * 1.5),
+                )  # fmt: skip
+                pieces.append(piece)
+            if len(pieces) == 1:
+                pieces[0].replace(out)
+            else:
+                await _concat(pieces, out)
+        finally:
+            for piece in pieces:
+                piece.unlink(missing_ok=True)
     size = out.stat().st_size / 1_000_000
-    files, spans = [out], [(start, end)]
+    files, spans = [out], [(stretches[0][0], stretches[-1][1])]
     if size > max_mb:
-        files, spans = await _split_fitting(out, start, duration, size, max_mb)
+        files, offsets = await _split_fitting(out, 0.0, length, size, max_mb)
+        spans = [(to_clock(stretches, a), to_clock(stretches, b)) for a, b in offsets]
         out.unlink(missing_ok=True)
     return Stitched(
         files, start, end, cameras, cells, width, height, round(size, 1), spans=spans,
-        sound="[aout]" in graph,
+        sound="[aout]" in graph, skipped=_between(stretches, start, end),
     )  # fmt: skip
 
 

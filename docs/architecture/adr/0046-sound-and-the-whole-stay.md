@@ -44,14 +44,21 @@ Two causes:
    join only with the same face (ADR-0014, ADR-0016); a person at the same time is not
    the same person. Nothing says the chain is one person: the message says "the whole
    time a person was in view, with no break longer than a minute".
-4. **One continuous video:** one camera alone at 1080 pixels (1920×1080, 608×1080 on its
-   side), several as a mosaic at 1.5 times its size, 15 frames a second, H.264 CRF 27, a
-   key frame every 6 s (every 2 s made the same seven minutes 143 MB instead of 108 MB), the
-   alert camera's sound, dark where nothing was recorded. Over
-   49 MB (Telegram's limit for a bot) it is cut into consecutive parts of equal length,
-   each under the limit, never encoded again smaller; each part's caption says «часть
-   1/3, 09:12–09:14». One message says which cameras, the span, the stretches no camera
-   recorded, and "no sound" when there is none.
+4. **One video of what was recorded, back to back:** one camera alone at 1080 pixels
+   (1920×1080, 608×1080 on its side), its recorded pieces joined with a hard cut and no
+   filler between them: the camera's own on-screen clock tells the time across a cut, and
+   each piece's sound goes into the join with its picture, so they stay together. Several
+   cameras are a mosaic at 1.5 times its size, in which a camera with nothing while
+   another records is dark (the video never stalls), and stretches no camera recorded are
+   cut out. 15 frames a second, H.264 CRF 27, a key frame every 6 s (every 2 s made the
+   same seven minutes 143 MB instead of 108 MB), the alert camera's sound. Over 49 MB
+   (Telegram's limit for a bot) it is cut into consecutive parts of equal length, each
+   under the limit, never encoded again smaller; each part's caption says «часть 1/3,
+   09:12–09:14», the clock time it shows. One message says which cameras, the span, what
+   was skipped when longer than 2 s («пропущено 09:12:58–09:13:17, камера ничего не
+   записала»), and "no sound" when there is none. (The first version, the same day, filled
+   the stretches with dark frames and silence; the owner did not want a video that
+   alternates between picture and grey.)
 
 ## Consequences
 

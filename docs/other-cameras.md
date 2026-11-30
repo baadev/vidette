@@ -98,16 +98,19 @@ end: a person who stands still stops the motion detector, and the next movement 
 new event. It runs from 5 s before the first to 30 s after the last, at most 20 minutes
 around the alert. Other cameras join only where the same face was seen.
 
-One camera alone is sent at 1080 pixels (1920×1080, or 608×1080 for a camera on its
-side), several as a mosaic one and a half times the usual size; 15 frames a second, the
-alert camera's sound, dark where nothing was recorded. Over 49 MB it comes in consecutive
-parts, each under Telegram's limit, each captioned with its span («Часть 1/3,
-09:12–09:14»). One message says which cameras, the span, the stretches the camera did not
-record, and when there is no sound:
+Only what was recorded is in it, back to back. One camera alone is sent at 1080 pixels
+(1920×1080, or 608×1080 for a camera on its side), its pieces joined with a hard cut and
+nothing between them; the camera's own on-screen clock tells the time across a cut.
+Several cameras are a mosaic one and a half times the usual size: a camera with nothing
+while another records is dark, and stretches no camera recorded are cut out. 15 frames a
+second, the alert camera's sound. Over 49 MB it comes in consecutive parts, each under
+Telegram's limit, each captioned with the clock time it shows («Часть 1/3, 09:12–09:14»).
+One message says which cameras, the span, what was skipped when longer than 2 s, and when
+there is no sound:
 
 ```
 📹 Front door, 09:12–09:19: the whole time a person was in view, with no break longer than a minute
-not recorded (dark in the video): 09:12:00–09:12:06, 09:12:58–09:13:17
+skipped 09:12:01–09:12:06, 09:12:21–09:12:24, 09:12:58–09:13:17: the camera recorded nothing
 ```
 
 Nothing here says the chain is one person; with the same face on two cameras the message

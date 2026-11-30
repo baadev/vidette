@@ -42,7 +42,6 @@ from vidette.linked import (
     moment_of,
     mosaic,
     originals,
-    unrecorded,
     whole,
 )
 from vidette.people.identities import IdentityStore
@@ -53,7 +52,8 @@ from vidette.telegram.routing import alerting_verdict, said
 MAX_EVENTS = 12
 MAX_SIGHTINGS = 12
 STAY_NEAR_S = 60.0  # a whole stay asked for by time: a person event at most this far from it
-MAX_GAPS_SHOWN = 8  # unrecorded stretches listed in the whole stay's message, at most
+MAX_GAPS_SHOWN = 8  # skipped stretches listed in the whole stay's message, at most
+SKIP_NOTED_S = 2.0  # a stretch left out of the whole stay is listed when it is longer
 CURRENT = "current"  # an event id meaning "the event this conversation is about"
 
 MarkCallback = Callable[[str, str, str | None], Awaitable[str]]
@@ -654,14 +654,12 @@ class Tools:
         lines = [t("whole.caption", cameras=", ".join(names), span=span)]
         if stay.cut:
             lines.append(t("whole.cut", minutes=int((made.end - made.start) // 60)))
-        gaps = [
-            (self.camera_name(camera) + " " if len(made.cameras) > 1 else "")
-            + f"{clock_text(a)}–{clock_text(b)}"
-            for camera in made.cameras
-            for a, b in unrecorded(linked, camera)
+        skipped = [
+            f"{clock_text(a)}–{clock_text(b)}" for a, b in made.skipped if b - a > SKIP_NOTED_S
         ]
-        if gaps:
-            lines.append(t("whole.gaps", spans=", ".join(gaps[:MAX_GAPS_SHOWN])))
+        if skipped:
+            key = "whole.skipped" if len(made.cameras) == 1 else "whole.skipped_all"
+            lines.append(t(key, spans=", ".join(skipped[:MAX_GAPS_SHOWN])))
         if not made.sound:
             lines.append(t("whole.silent"))
         summary = "\n".join(lines)
