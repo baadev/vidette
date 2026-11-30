@@ -14,7 +14,7 @@
   before the disk exists waits for it, then falls back to a ring in its dataset folder with
   a warning, and moves the ring to the disk as soon as it appears.
 
-  Size: 1400 MB holds two 4K cameras and one 1080p camera with 300, 250 and 100 MB rings
+  Size: 1400 MB holds two 4K cameras and one 1080p camera with 400, 350 and 100 MB rings
   and three clips being cut at once. The memory is used as the disk fills and comes back
   only when it is ejected: hdiutil detach /Volumes/VidetteRAM
   Logs: ~/Library/Logs/vidette-ramdisk.log

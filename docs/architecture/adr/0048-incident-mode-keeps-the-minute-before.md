@@ -45,8 +45,8 @@ lets a taken-back early alert end the mode it alone started (ADR-0038).
   clip's start on the front cameras: an early alert (seconds) always, an alert on a long
   clip judged after a queue not always. Covering the worst case seen (a 2 min clip judged
   2 min later, the minute before it 5 min old) needs about 350 MB for the front door and
-  400 MB for the street ring, 200 MB more of the 1.4 GB RAM disk, which has 835 MB free:
-  proposed, not done.
+  400 MB for the street ring, 200 MB more of the 1.4 GB RAM disk, which had 835 MB free:
+  the household agreed, and the two rings were raised the same day (about 7 and 6 min).
 - Storage: at most a minute more per camera per incident (about 50 to 65 MB on the front
   cameras), pruned like any clip.
 - Compute: a stream copy out of the ring, as for every clip.

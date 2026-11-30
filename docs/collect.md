@@ -456,14 +456,14 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.vidette.ramdisk.plis
 #   tmpfs /mnt/vidette-ring tmpfs size=1400m,mode=0700,uid=vidette 0 0
 
 uv run vidette collect ~/vidette-data/street --camera street --continuous \
-  --ring-dir /Volumes/VidetteRAM --ring-size 300MB …
+  --ring-dir /Volumes/VidetteRAM --ring-size 400MB …
 ```
 
 | | |
 |---|---|
-| Size of each ring | `--ring-size` is the cap there (`--ring-min-age` does not apply: the cameras share the disk, and one ring must not grow into another's room). At 4 GB an hour (a 4K camera), 300 MB is about 5 minutes: enough for the pre-roll, the early window and a clip up to `--max` |
+| Size of each ring | `--ring-size` is the cap there (`--ring-min-age` does not apply: the cameras share the disk, and one ring must not grow into another's room). At 4 GB an hour (a 4K camera), 300 MB is about 5 minutes: enough for the pre-roll, the early window and a clip up to `--max`. Incident mode also takes the minute before an alert out of it ([ADR-0048](architecture/adr/0048-incident-mode-keeps-the-minute-before.md)): a camera at 8.8 Mbit/s needs about 400 MB for an alert that comes 5 minutes after its clip began |
 | The disk's floor | `--ring-min-free` (64 MB): the ring shrinks before it would take the last of the disk, and a clip that would not fit there is cut in the dataset's `.partial/` as before |
-| Size of the RAM disk | every camera's `--ring-size`, plus a clip being cut per camera (at most `--max` of video, about 130 MB for 2 minutes of 4K), plus a tenth. 1400 MB for rings of 300, 250 and 100 MB. A RAM disk gives its memory back only when it is ejected, so count all of it as used |
+| Size of the RAM disk | every camera's `--ring-size`, plus a clip being cut per camera (at most `--max` of video, about 130 MB for 2 minutes of 4K), plus a tenth. 1400 MB for rings of 400, 350 and 100 MB (about 1250 MB by that count). A RAM disk gives its memory back only when it is ejected, so count all of it as used |
 | Missing at start | the collector waits `--ring-wait` (30 s) for it (the RAM disk is created at login, alongside the collectors), then keeps the ring in the dataset with a `WARNING`, looks for the directory every minute and moves the ring there when it appears (one reconnect, a few seconds) |
 | Same disk as the dataset | used, with a warning: on Linux an unmounted tmpfs leaves an empty directory on the root disk |
 | A restart | everything in the ring is gone, which costs nothing: it is a lookback. A clip that was being cut when the collector was killed (not the machine) is adopted from `.partial/` there on the next start |
