@@ -6,9 +6,11 @@ self-signed one, so it is not verified by default (`verify=True` for a camera be
 proper certificate). The password and the token are never put in an error message or a
 log line.
 
-The calls used: `GetAiState` (the onboard detector right now), `GetDevInfo`, and for
+The calls used: `GetAiState` (the onboard detector right now), `GetDevInfo`, for
 `vidette camera setup-reolink`: `GetNetPort` / `SetNetPort`, `GetZoomFocus`,
-`StartZoomFocus`, `SetAutoFocus`.
+`StartZoomFocus`, `SetAutoFocus`, and for the alarm (vidette.alarm, ADR-0047):
+`GetAbility`, `GetWhiteLed` / `SetWhiteLed` (the spotlight) and `AudioAlarmPlay` (the
+siren, in its manual mode: on until switched off).
 """
 
 from __future__ import annotations
@@ -146,3 +148,54 @@ class ReolinkApi:
     async def device_info(self) -> dict[str, Any]:
         info = (await self.call("GetDevInfo", {}, action=0)).get("DevInfo")
         return info if isinstance(info, dict) else {}
+
+
+    # --- the alarm (ADR-0047) ----------------------------------------------------------------
+
+    async def abilities(self, channel: int = 0) -> tuple[bool, bool]:
+        """(siren, spotlight): whether this camera has them, from `GetAbility` (a read)."""
+        value = await self.call(
+            "GetAbility", {"User": {"userName": self._credentials.username}}, action=0
+        )
+        ability = value.get("Ability") if isinstance(value.get("Ability"), dict) else {}
+        assert isinstance(ability, dict)
+        channels = ability.get("abilityChn")
+        own = channels[channel] if isinstance(channels, list) and len(channels) > channel else {}
+        merged = {**ability, **(own if isinstance(own, dict) else {})}
+
+        def permit(*names: str) -> bool:
+            for name in names:
+                entry = merged.get(name)
+                if isinstance(entry, dict) and int(entry.get("permit") or 0) > 0:
+                    return True
+            return False
+
+        return (
+            permit("supportAudioAlarm", "alarmAudio"),
+            permit("ledControl", "floodLight", "supportFLightCtrl"),
+        )
+
+    async def white_led(self, channel: int = 0) -> dict[str, Any]:
+        """The spotlight's settings (`mode`, `state`, `bright`, …), a read."""
+        led = (await self.call("GetWhiteLed", {"channel": channel}, action=0)).get("WhiteLed")
+        return led if isinstance(led, dict) else {}
+
+    async def set_white_led(
+        self, *, state: int, channel: int = 0, mode: int | None = None, bright: int | None = None
+    ) -> None:
+        """The spotlight on (`state=1`) or off; `mode`/`bright` when given."""
+        led: dict[str, Any] = {"channel": channel, "state": state}
+        if mode is not None:
+            led["mode"] = mode
+        if bright is not None:
+            led["bright"] = bright
+        await self.call("SetWhiteLed", {"WhiteLed": led})
+
+    async def siren(self, on: bool, channel: int = 0) -> None:
+        """The siren in its manual mode: on until it is switched off (`on=False`)."""
+        await self.call(
+            "AudioAlarmPlay",
+            # "manul" is how the camera spells it
+            {"alarm_mode": "manul", "manual_switch": 1 if on else 0, "channel": channel},
+            action=0,
+        )

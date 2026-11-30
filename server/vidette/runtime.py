@@ -39,6 +39,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from vidette.alarm import Alarm
 from vidette.archive.worker import ArchiveWorker
 from vidette.auth.service import AuthService
 from vidette.calibration.service import Calibrator
@@ -229,8 +230,11 @@ class AppRuntime:
             second_look=self._make_second_look(),
         )
         self.telegram: TelegramService | None = None
+        # the cameras' sirens and spotlights, switched from the bot (ADR-0047)
+        self.alarm: Alarm | None = None
         telegram = config.notifications.telegram
         if telegram is not None and telegram.enabled:
+            self.alarm = Alarm.from_config(config, self.db)
             self.telegram = TelegramService(
                 config,
                 self.db,
@@ -248,6 +252,7 @@ class AppRuntime:
                 config_path=config_path,
                 test_mode=self.test_mode,
                 ledger=self.vlm_ledger,  # the assistant's cloud spend counts in the judge's day
+                alarm=self.alarm,
             )
         self.deep: DeepWorker | None = None
         if config.understanding.deep.enabled:
@@ -633,6 +638,8 @@ class AppRuntime:
             stops.append(("frigate source", self.frigate_source.stop))
         if self.telegram is not None:
             stops.append(("telegram", self.telegram.stop))
+        if self.alarm is not None:
+            stops.append(("alarm", self.alarm.aclose))
         if self.incidents is not None:
             stops.append(("incidents", self.incidents.stop))
         stops += [

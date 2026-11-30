@@ -1549,6 +1549,35 @@ class CrossCameraConfig(StrictModel):
         return 0.0 if lag is None else _duration(lag, camera)
 
 
+class AlarmConfig(StrictModel):
+    """The alarm (ADR-0047, docs/telegram.md#the-alarm): the siren and the spotlight of
+    these cameras switched on together from the bot, and left on until someone switches
+    them off. Each camera must be listed under `understanding.camera_ai.cameras` (its
+    address and credentials file); a camera without a siren or a spotlight (its
+    `GetAbility`) is left out. Empty: no alarm buttons."""
+
+    cameras: list[str] = Field(default_factory=list)
+    remind_every: str = "5m"  # while on, both recipients are reminded this often
+    keep_on_every: str = "1m"  # while on, the cameras are told again this often
+
+    @model_validator(mode="after")
+    def _check(self) -> AlarmConfig:
+        _check_camera_names(self.cameras, "alarm.cameras")
+        if _duration(self.remind_every, "alarm.remind_every") < 60:
+            raise ValueError("alarm.remind_every must be at least 1m")
+        if _duration(self.keep_on_every, "alarm.keep_on_every") < 10:
+            raise ValueError("alarm.keep_on_every must be at least 10s")
+        return self
+
+    @property
+    def remind_every_s(self) -> float:
+        return _duration(self.remind_every, "remind_every")
+
+    @property
+    def keep_on_every_s(self) -> float:
+        return _duration(self.keep_on_every, "keep_on_every")
+
+
 class IncidentConfig(StrictModel):
     """What happened across cameras (ADR-0022, docs/incidents.md).
 
@@ -1788,6 +1817,7 @@ class VidetteConfig(StrictModel):
     notifications: NotificationsConfig = NotificationsConfig()
     cross_camera: CrossCameraConfig = Field(default_factory=CrossCameraConfig)
     incident: IncidentConfig = Field(default_factory=IncidentConfig)
+    alarm: AlarmConfig = Field(default_factory=AlarmConfig)
     archive: ArchiveConfig = Field(default_factory=ArchiveConfig)
     assistant: AssistantConfig = Field(default_factory=AssistantConfig)
     integrations: IntegrationsConfig = IntegrationsConfig()
@@ -1843,6 +1873,14 @@ class VidetteConfig(StrictModel):
                     raise ValueError(
                         f"notification rule '{rule.when}' references unknown channel '{channel}'"
                     )
+        unreachable = [
+            c for c in self.alarm.cameras if c not in self.understanding.camera_ai.cameras
+        ]
+        if unreachable:
+            raise ValueError(
+                f"alarm.cameras names {unreachable}, which understanding.camera_ai.cameras "
+                "does not list; the alarm reaches a camera by its address and credentials there"
+            )
         telegram = self.notifications.telegram
         # free text a model writes follows the bot's language unless set on its own
         if self.understanding.vlm.language is None and telegram and telegram.language != "en":

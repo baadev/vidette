@@ -517,6 +517,37 @@ the camera (a base station that buffers a weak link delivered one camera's video
 2 s to 2 min late, judged by its on-screen clock, different from one wake to the next);
 no stage here can see that lag.
 
+## The alarm
+
+`alarm.cameras` ([ADR-0047](architecture/adr/0047-the-alarm-from-the-bot.md)) adds one
+button under every alert and in `/status`: «🚨 Включить тревогу». A tap asks first, in a
+message of its own («Включить сирену и свет на камерах Входная дверь, Улица? ✅ Да, включить /
+Отмена»), so a phone in a pocket cannot set it off. ✅ switches the siren and the spotlight
+of every alarm camera on at once and leaves them on until someone taps «⏹ Выключить
+тревогу»: there is no timer.
+
+- The confirmation becomes the status: who switched it on and when, the cameras, and any
+  camera that did not answer («⚠️ Улица: камера не отвечает»; the others go on). Every
+  other recipient gets the same message. Each one is pinned, with ⏹.
+- While it is on, the cameras are told again every `alarm.keep_on_every` (1 m): a firmware
+  that stops a manual siren after a while starts it again. Every `alarm.remind_every`
+  (5 m) both recipients get a quiet reminder with ⏹.
+- ⏹ works from any of those messages, the status and every reminder: the sirens stop
+  first, then each spotlight is put back as it was before (its mode, state and
+  brightness). Every message with ⏹ is edited to say who switched it off and when, and
+  unpinned; the other recipient is told in a new message.
+- Anyone the bot answers can switch it, both ways. The state is in the database: a
+  restart of the service finds the alarm on, tells the cameras again and sends the status
+  with ⏹ anew, so a siren never sounds without an off button in the chat. The last 50
+  switches (who, when, what each camera did) are kept in the database (`alarm.log`);
+  the system events `alarm.on` / `alarm.off` carry the chat and the cameras, no names.
+
+A camera joins the alarm through its entry under `understanding.camera_ai.cameras` (its
+address and credentials file, [camera-ai.md](camera-ai.md)); what it has is asked once
+(`GetAbility`): a camera without a siren only lights up, one without a spotlight only
+sounds. The siren is the camera's own (`AudioAlarmPlay` in its manual mode), at the volume
+set in the camera.
+
 ## Limits and failures
 
 - **Only allowed chats.** Anything from another chat is ignored without an answer.

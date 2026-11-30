@@ -60,6 +60,12 @@ alert happened.
 - storage: a few hundred bytes per event;
 - latency: none added; the evidence is read from memory when the clip arrives.
 
+## The alarm
+
+A camera listed here can also be in `alarm.cameras`: its siren and spotlight are switched
+from the bot ([telegram.md](telegram.md#the-alarm), ADR-0047), with the same address and
+credentials file. The account in that file needs the right to switch them.
+
 ## Setting up a new Reolink camera
 
 ```bash

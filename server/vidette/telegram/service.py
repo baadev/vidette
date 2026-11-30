@@ -17,6 +17,8 @@
         /label                        drafts reviewed one clip at a time (review.py)
         /test                         15 or 60 minutes when the household counts as
                                       strangers (vidette.testmode); its end said once
+        🚨 the alarm                  under every alert and in /status: confirmed, the
+                                      sirens and spotlights on until ⏹ (ADR-0047)
         button presses                👍 useful, 👎 not useful (one tap why), "Who is it?",
                                       ↩️ correct: the event's feedback and rating, a
                                       reviewed label in the clip's dataset, people confirm;
@@ -54,6 +56,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import ValidationError
 
 from vidette import testmode
+from vidette.alarm import Alarm, Outcome
 from vidette.archive import status as archive_status
 from vidette.archive.restore import Restorer, plain_error
 from vidette.archive.target import ArchiveError
@@ -164,6 +167,8 @@ VACATION_WORDS = frozenset({"vacation", "отпуск"})  # /vacation, and typed
 VACATION_ON_WORDS = frozenset({"on", "вкл", "да"})
 QUIET_OFF_WORDS = frozenset({"off", "stop", "выкл", "стоп"})  # /quiet off, in any language
 TEST_END_SAY_S = 3600.0  # a test that ended while the service was down: said this late at most
+ALARM_TICK_S = 10.0  # while the alarm is on, its timers are looked at this often
+ALARM_MESSAGES_KEPT = 20  # messages with ⏹ per chat edited when the alarm goes off
 UNJUDGED_REASONS = (  # what a verdict's summary says → `unjudged.<key>` in the catalog
     ("context size", "context"),
     ("timeout", "timeout"),
@@ -281,12 +286,14 @@ class TelegramService:
         config_path: Path | None = None,
         test_mode: testmode.TestMode | None = None,
         ledger: UsageLedger | None = None,
+        alarm: Alarm | None = None,
     ) -> None:
         telegram = config.notifications.telegram
         if telegram is None:
             raise ValueError("notifications.telegram is not configured")
         self.config = config
         self.tg: TelegramConfig = telegram
+        self.alarm = alarm  # the cameras' sirens and spotlights (ADR-0047)
         i18n.use(telegram.language)  # every phrase the bot sends, from here on
         self.db = db
         self.bus = bus
@@ -377,6 +384,8 @@ class TelegramService:
             asyncio.create_task(self.review.offer_loop(), name="telegram:review-offer"),
             asyncio.create_task(self._test_mode_loop(), name="telegram:test-mode"),
         ]
+        if self.alarm is not None:
+            self._tasks.append(asyncio.create_task(self._alarm_loop(), name="telegram:alarm"))
 
     async def stop(self) -> None:
         tasks, self._tasks = [*self._tasks, *self._work], []
@@ -1513,7 +1522,7 @@ class TelegramService:
                 second.append(button(t("kb.back"), "back"))
             rows = [[button(t("kb.useful"), "ok"), button(t("kb.not_useful"), "no")]]
             rows += [second] if second else []
-            return {"inline_keyboard": rows + ([extra] if extra else [])}
+            return {"inline_keyboard": rows + ([extra] if extra else []) + self._alarm_rows()}
         line: list[dict[str, str]] = []
         if say.rated(data):
             line.append(button(t("kb.fix"), "fix"))
@@ -1525,7 +1534,15 @@ class TelegramService:
             line.append(button(f"👤 {word}", f"u:{number}"))
         if not decided and answered and self._can_say_ours(row):
             line.append(button(t("kb.who"), "own"))
-        return {"inline_keyboard": [line] + ([extra] if extra else [])}
+        return {"inline_keyboard": [line] + ([extra] if extra else []) + self._alarm_rows()}
+
+    def _alarm_rows(self) -> list[list[dict[str, str]]]:
+        """The alarm's button under an alert: switch it on (asked again first), or off."""
+        if self.alarm is None:
+            return []
+        if self.alarm.on:
+            return [[{"text": t("kb.alarm_off"), "callback_data": "al:off"}]]
+        return [[{"text": t("kb.alarm_on"), "callback_data": "al:ask"}]]
 
     def _extra_buttons(
         self, row_id: int, row: EventRow, data: Mapping[str, Any] | None = None
@@ -1658,7 +1675,12 @@ class TelegramService:
         command = word.split("@", 1)[0].lower()
         now = self._clock()
         if command == "status":
-            await self.api.send_message(chat, await self.status_text(), thread_id=thread)
+            text = await self.status_text()
+            markup = None
+            if self.alarm is not None:
+                text += "\n" + self._alarm_line()
+                markup = {"inline_keyboard": self._alarm_rows()}
+            await self.api.send_message(chat, text, thread_id=thread, reply_markup=markup)
             if self.cloud is not None and self.cloud.off is not None:
                 at = self.cloud.off.get("at")
                 when = hhmm(float(at), now) if isinstance(at, int | float) else "?"
@@ -1731,6 +1753,11 @@ class TelegramService:
             await self.api.answer_callback_query(
                 callback_id, await self.chat_button(parts[1], message)
             )
+            return
+        if len(parts) == 2 and parts[0] == "al" and parts[1] in ("ask", "yes", "no", "off"):
+            assert isinstance(chat, int)  # allowed() said so
+            said = await self.alarm_button(parts[1], chat, message, callback.get("from"))
+            await self.api.answer_callback_query(callback_id, said)
             return
         if len(parts) == 2 and parts[0] == "v" and parts[1] in ("on", "off"):
             await self.api.answer_callback_query(
@@ -3053,6 +3080,270 @@ class TelegramService:
             except TelegramError as exc:  # the choice is stored; only the words did not change
                 await self._failed("chat button", exc)
         return done
+
+    # --- the alarm (ADR-0047) ----------------------------------------------------------------
+
+    def _alarm_cameras(self) -> str:
+        assert self.alarm is not None
+        return ", ".join(self.camera_name(c) for c in self.alarm.cameras)
+
+    def _alarm_who(self, who: str) -> str:
+        return escape(who) if who else t("alarm.someone")
+
+    def _alarm_line(self) -> str:
+        """The alarm in /status."""
+        assert self.alarm is not None
+        state = self.alarm.state
+        if state.on:
+            return t(
+                "status.alarm_on", time=say.clock(state.since, now=self._clock()),
+                who=self._alarm_who(state.by),
+            )  # fmt: skip
+        return t("status.alarm_off", cameras=self._alarm_cameras())
+
+    def _alarm_failures(self, outcomes: list[Outcome]) -> list[str]:
+        return [
+            t("alarm.camera_failed", camera=self.camera_name(o.camera), why=o.error)
+            for o in outcomes
+            if o.error
+        ]
+
+    def _alarm_on_text(self, outcomes: list[Outcome]) -> str:
+        assert self.alarm is not None
+        state = self.alarm.state
+        lines = [
+            t(
+                "alarm.on",
+                who=self._alarm_who(state.by),
+                time=say.clock(state.since, now=self._clock()),
+                cameras=self._alarm_cameras(),
+            )
+        ]
+        lines += self._alarm_failures(outcomes)
+        if outcomes and not any(o.siren or o.light for o in outcomes):
+            lines.append(t("alarm.nothing_worked"))
+        return "\n".join(lines)
+
+    def _alarm_off_text(self, outcomes: list[Outcome]) -> str:
+        assert self.alarm is not None
+        state = self.alarm.state
+        minutes = max(1, round((state.off_at - state.since) / 60))
+        lines = [
+            t(
+                "alarm.off",
+                who=self._alarm_who(state.off_by),
+                time=say.clock(state.off_at, now=self._clock()),
+                minutes=minutes,
+            )
+        ]
+        lines += self._alarm_failures(outcomes)
+        return "\n".join(lines)
+
+    @staticmethod
+    def _alarm_off_markup() -> dict[str, Any]:
+        return {"inline_keyboard": [[{"text": t("kb.alarm_off"), "callback_data": "al:off"}]]}
+
+    def _alarm_chats(self, also: int | None = None) -> list[int]:
+        chats = list(self.tg.recipient_chats)
+        if also is not None and also not in chats:
+            chats.append(also)
+        return chats
+
+    def _alarm_keep(self, chat: int, message_id: int) -> None:
+        """A message with the off button, edited when the alarm goes off."""
+        assert self.alarm is not None
+        kept = self.alarm.state.messages.setdefault(str(chat), [])
+        if message_id not in kept:
+            kept.append(message_id)
+        del kept[:-ALARM_MESSAGES_KEPT]
+
+    async def _alarm_pin(self, chat: int, message_id: int) -> None:
+        try:
+            await self.api.pin_message(chat, message_id)
+        except TelegramError as exc:  # the message and its button are there anyway
+            await self._failed("alarm pin", exc)
+
+    async def alarm_button(
+        self, action: str, chat: int, message: Mapping[str, Any], sender: object
+    ) -> str:
+        """🚨 under an alert or in /status: asks first (✅ yes / cancel); ✅ switches the
+        sirens and spotlights on, shows who and when to every recipient with ⏹ pinned; ⏹
+        switches them off from any of those messages."""
+        if self.alarm is None:
+            return t("toast.gone")
+        who = ""
+        if isinstance(sender, Mapping) and isinstance(sender.get("first_name"), str):
+            who = str(sender["first_name"])[:64]
+        thread = message.get("message_thread_id")
+        thread = thread if isinstance(thread, int) else None
+        message_id = message.get("message_id")
+        message_id = message_id if isinstance(message_id, int) else None
+        if action == "ask":
+            if self.alarm.on:
+                sent = await self.api.send_message(
+                    chat, self._alarm_on_text([]), thread_id=thread, reply_to=message_id,
+                    reply_markup=self._alarm_off_markup(),
+                )  # fmt: skip
+                if isinstance(sent.get("message_id"), int):
+                    self._alarm_keep(chat, int(sent["message_id"]))
+                    await self.alarm.save()
+                return t("alarm.toast_already_on")
+            confirm = {"inline_keyboard": [[
+                {"text": t("kb.alarm_yes"), "callback_data": "al:yes"},
+                {"text": t("kb.alarm_cancel"), "callback_data": "al:no"},
+            ]]}  # fmt: skip
+            await self.api.send_message(
+                chat, t("alarm.confirm", cameras=self._alarm_cameras()), thread_id=thread,
+                reply_to=message_id, reply_markup=confirm,
+            )  # fmt: skip
+            return t("alarm.toast_confirm")
+        if action == "no":
+            if message_id is not None:
+                with contextlib.suppress(TelegramError):
+                    await self.api.edit_message_text(chat, message_id, t("alarm.cancelled"))
+            return t("alarm.cancelled")
+        if action == "yes":
+            outcomes = await self.alarm.switch_on(who, chat)
+            if outcomes is None:  # someone else was quicker
+                if message_id is not None:
+                    with contextlib.suppress(TelegramError):
+                        await self.api.edit_message_text(
+                            chat, message_id, self._alarm_on_text([]),
+                            reply_markup=self._alarm_off_markup(),
+                        )  # fmt: skip
+                    self._alarm_keep(chat, message_id)
+                    await self.alarm.save()
+                return t("alarm.toast_already_on")
+            await self._alarm_announce(chat, message_id, outcomes)
+            report = self._alarm_report(outcomes)
+            with contextlib.suppress(Exception):
+                await self._emit("alarm.on", {"chat": chat, "cameras": report})
+            worked = any(o.siren or o.light for o in outcomes)
+            return t("alarm.toast_on") if worked else t("alarm.toast_failed")
+        # off
+        outcomes = await self.alarm.switch_off(who, chat)
+        if outcomes is None:
+            return t("alarm.toast_already_off")
+        await self._alarm_settle(chat, outcomes)
+        with contextlib.suppress(Exception):
+            await self._emit("alarm.off", {"chat": chat, "cameras": self._alarm_report(outcomes)})
+        return t("alarm.toast_off")
+
+    @staticmethod
+    def _alarm_report(outcomes: list[Outcome]) -> list[dict[str, Any]]:
+        return [
+            {"camera": o.camera, "siren": o.siren, "light": o.light, "error": o.error}
+            for o in outcomes
+        ]
+
+    async def _alarm_announce(
+        self, chat: int, message_id: int | None, outcomes: list[Outcome]
+    ) -> None:
+        """The alarm is on: the confirmation becomes the status, and every other recipient
+        gets it too; each pinned, with ⏹."""
+        assert self.alarm is not None
+        text, markup = self._alarm_on_text(outcomes), self._alarm_off_markup()
+        shown = False
+        if message_id is not None:
+            try:
+                await self.api.edit_message_text(chat, message_id, text, reply_markup=markup)
+                self._alarm_keep(chat, message_id)
+                await self._alarm_pin(chat, message_id)
+                shown = True
+            except TelegramError as exc:
+                await self._failed("alarm status", exc)
+        for other in self._alarm_chats(chat):
+            if other == chat and shown:
+                continue
+            try:
+                sent = await self.api.send_message(
+                    other, text, thread_id=self._thread(other, "alerts"), reply_markup=markup
+                )
+            except TelegramError as exc:
+                await self._failed("alarm status", exc)
+                continue
+            if isinstance(sent.get("message_id"), int):
+                self._alarm_keep(other, int(sent["message_id"]))
+                await self._alarm_pin(other, int(sent["message_id"]))
+        await self.alarm.save()
+
+    async def _alarm_settle(self, chat: int, outcomes: list[Outcome]) -> None:
+        """The alarm is off: every message with ⏹ says so (the button goes, the pin too),
+        and the other recipients are told in a new message."""
+        assert self.alarm is not None
+        text = self._alarm_off_text(outcomes)
+        for key, ids in self.alarm.state.messages.items():
+            for message_id in ids:
+                with contextlib.suppress(TelegramError, ValueError):
+                    await self.api.edit_message_text(int(key), message_id, text)
+                    await self.api.unpin_message(int(key), message_id)
+        for other in self._alarm_chats(chat):
+            if other == chat:
+                continue
+            try:
+                await self.api.send_message(other, text, thread_id=self._thread(other, "alerts"))
+            except TelegramError as exc:
+                await self._failed("alarm off", exc)
+        self.alarm.state.messages = {}
+        await self.alarm.save()
+
+    async def _alarm_remind(self, *, restarted: bool = False) -> None:
+        """While on: every recipient, with ⏹ (quietly; after a restart, with a sound)."""
+        assert self.alarm is not None
+        state = self.alarm.state
+        now = self._clock()
+        minutes = max(1, round((now - state.since) / 60))
+        text = t(
+            "alarm.restarted" if restarted else "alarm.remind",
+            time=say.clock(state.since, now=now), who=self._alarm_who(state.by), minutes=minutes,
+        )  # fmt: skip
+        for chat in self._alarm_chats(state.chat):
+            try:
+                sent = await self.api.send_message(
+                    chat, text, thread_id=self._thread(chat, "alerts"),
+                    reply_markup=self._alarm_off_markup(), silent=not restarted,
+                )  # fmt: skip
+            except TelegramError as exc:
+                await self._failed("alarm reminder", exc)
+                continue
+            if isinstance(sent.get("message_id"), int):
+                self._alarm_keep(chat, int(sent["message_id"]))
+        state.reminded_at = now
+        await self.alarm.save()
+
+    async def alarm_tick(self) -> None:
+        """While on: the cameras told again every `alarm.keep_on_every`, the reminder every
+        `alarm.remind_every`."""
+        alarm = self.alarm
+        if alarm is None or not alarm.on:
+            return
+        now = self._clock()
+        if now - alarm.state.kept_at >= self.config.alarm.keep_on_every_s:
+            await alarm.keep_on()
+        if now - alarm.state.reminded_at >= self.config.alarm.remind_every_s:
+            await self._alarm_remind()
+
+    async def alarm_resume(self) -> None:
+        """At start: an alarm left on is on again on the cameras, and said so with ⏹."""
+        alarm = self.alarm
+        if alarm is None:
+            return
+        await alarm.load()
+        if alarm.on:
+            await alarm.keep_on()
+            await self._alarm_remind(restarted=True)
+
+    async def _alarm_loop(self) -> None:
+        try:
+            await self.alarm_resume()
+        except Exception as exc:  # the loop survives anything
+            await self._failed("alarm", exc)
+        while True:
+            await self._sleep(ALARM_TICK_S)
+            try:
+                await self.alarm_tick()
+            except Exception as exc:
+                await self._failed("alarm", exc)
 
     # --- vacation (ADR-0035) ----------------------------------------------------------------
 

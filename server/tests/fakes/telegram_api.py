@@ -117,7 +117,8 @@ class FakeTelegram:
             result = [self._message(params) for _ in items]
         elif method in (
             "editMessageText", "editMessageCaption", "editMessageReplyMarkup",
-            "answerCallbackQuery", "setMyCommands", "deleteMessage",
+            "answerCallbackQuery", "setMyCommands", "deleteMessage", "pinChatMessage",
+            "unpinChatMessage",
         ):  # fmt: skip
             result = True
         elif method == "editMessageMedia":

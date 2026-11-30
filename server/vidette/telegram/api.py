@@ -537,6 +537,16 @@ class TelegramApi:
                 {"chat_id": chat_id, "action": action, "message_thread_id": thread_id},
             )
 
+    async def pin_message(self, chat_id: int, message_id: int) -> None:
+        """Pinned without a notification of its own (the message itself made one)."""
+        await self.call(
+            "pinChatMessage",
+            {"chat_id": chat_id, "message_id": message_id, "disable_notification": True},
+        )
+
+    async def unpin_message(self, chat_id: int, message_id: int) -> None:
+        await self.call("unpinChatMessage", {"chat_id": chat_id, "message_id": message_id})
+
     async def delete_message(self, chat_id: int, message_id: int) -> None:
         await self.call("deleteMessage", {"chat_id": chat_id, "message_id": message_id})
 

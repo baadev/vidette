@@ -11,6 +11,18 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **The alarm: the cameras' sirens and spotlights from the bot**
+  ([ADR-0047](docs/architecture/adr/0047-the-alarm-from-the-bot.md),
+  [docs/telegram.md](docs/telegram.md#the-alarm)). With `alarm.cameras`, «🚨 Включить
+  тревогу» under every alert and in `/status` asks once and then switches the siren (the
+  camera's own, in its manual mode) and the spotlight of every alarm camera on, until
+  someone taps «⏹ Выключить тревогу»: no timer. A camera that does not answer is named and
+  the others go on; the status with ⏹ is pinned for every recipient; the cameras are told
+  again every minute and both recipients reminded every five; the siren stops first and
+  each spotlight is put back as it was. The state survives a restart (the cameras are told
+  again and ⏹ is sent anew); who switched it and when is kept in `alarm.log`. Reolink
+  cameras through `understanding.camera_ai.cameras`. Tested against stubs only; the
+  cameras' read calls were checked live, their siren and light were never switched.
 - **Sound, and a person's whole stay as one video**
   ([ADR-0046](docs/architecture/adr/0046-sound-and-the-whole-stay.md),
   [docs/other-cameras.md](docs/other-cameras.md#the-whole-stay)). The collector asks the

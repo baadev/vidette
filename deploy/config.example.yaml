@@ -199,6 +199,14 @@ cross_camera:
 #   look_min_person: 0.65    # ...only between two sure people, and only when the judge's
 #   look_confirm_timeout: 90s  # model, shown both, answers "yes" within this long
 
+# The alarm (docs/telegram.md#the-alarm, ADR-0047): «🚨 Включить тревогу» under every
+# alert and in /status switches the siren and the spotlight of these cameras on, after a
+# confirmation, until someone taps ⏹. Each one must be under understanding.camera_ai.
+# alarm:
+#   cameras: [front_door]
+#   remind_every: 5m         # while on, every recipient is reminded this often
+#   keep_on_every: 1m        # while on, the cameras are told again this often
+
 # Encrypted copies of the clips elsewhere, at night (docs/archive.md). Only ciphertext
 # leaves: the private key stays here. `vidette archive keygen` makes the key pair.
 archive:

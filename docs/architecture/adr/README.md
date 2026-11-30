@@ -55,3 +55,4 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0044](0044-claude-answers-the-chat.md) | Claude answers the chat, and the local model when it cannot | accepted, amends 0017, 0028 and 0029 |
 | [0045](0045-an-early-alert-about-a-car-waits-for-its-clip.md) | An early alert about a car waits for its whole clip | accepted, amends 0017, 0038 and 0041 |
 | [0046](0046-sound-and-the-whole-stay.md) | Clips keep the camera's sound, and the bot sends a person's whole stay as one video | accepted, amends 0017 and 0035 |
+| [0047](0047-the-alarm-from-the-bot.md) | The alarm: the cameras' sirens and spotlights from the bot, on until switched off | accepted |
