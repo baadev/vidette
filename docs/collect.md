@@ -172,6 +172,7 @@ sidecar carries its [stream health](#stream-health) either way.
 ```
 ~/vidette-data/front-door/
   clips/20261114-210304.mp4       the wake period, stream-copied, with the camera's sound
+                                  (picture only when the sound came first, see below)
   clips/20261114-210304.json      when, how long, codec, size, why it stopped
   frames/20261114-210304/1.jpg    4 to 8 key frames spread over the clip (≤ 1280 px)
   .partial/…                      the recording in progress (adopted on the next start
@@ -192,6 +193,14 @@ that does, with that frame's time ([ADR-0043](architecture/adr/0043-a-clip-whose
 The collector then logs "no frame decodes from 8.23 s to the end; the last one before it,
 at 8.11 s".
 
+A camera waking behind a battery base station sends its sound at once and its first key
+frame seconds later. When a recording's sound starts more than 0.5 s before its picture,
+the clip keeps its picture alone, a stream copy from its first frame, and the clip's time
+moves to that frame; the early window is cut from that copy. Such a camera's clips have
+no sound; a camera whose sound and picture start together keeps both
+([ADR-0049](architecture/adr/0049-sound-before-the-picture.md)). Every frame is taken
+from the video stream, whichever stream comes first in the file.
+
 The clip id is the local time the video started. No file contains the camera's address
 or credentials.
 
@@ -202,8 +211,12 @@ how many frames, how many pauses longer than 0.5 s and the time they cover, the 
 one and where it starts, the share of frames that came in a heap after a pause
 (`burst_share`), and the longest pauses as `[start, end]` seconds into the clip. A clip
 with a pause of 2 s or more, or pauses covering a tenth of it, counts as interrupted: the
-judge is told where the video stalled, and the bot says "the recording paused". Sound is not recorded: the judge does not use it, and recording
-conversations is a legal minefield in many places.
+judge is told where the video stalled, and the bot says "the recording paused". Health
+counts video packets only, and the judge sees only the picture. The camera's sound is kept
+when it sends any ([ADR-0046](architecture/adr/0046-sound-and-the-whole-stay.md)); a
+camera with a microphone records conversations, which the law restricts in many places:
+switch the microphone off in the camera's own app where that matters, and the camera
+records without sound.
 
 ## Disk limits
 

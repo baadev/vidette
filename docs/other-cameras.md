@@ -85,7 +85,8 @@ nothing … the camera slept or nothing moved"): battery cameras record only whi
 The video has one camera's sound
 ([ADR-0046](architecture/adr/0046-sound-and-the-whole-stay.md)): the event's camera when it
 recorded any, else the first camera that did, silence where it recorded nothing. Clips
-recorded before the collector kept sound have none.
+recorded before the collector kept sound have none, nor do a battery camera's that sent
+its sound before its picture ([ADR-0049](architecture/adr/0049-sound-before-the-picture.md)).
 
 ### The whole stay
 

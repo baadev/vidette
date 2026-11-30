@@ -236,6 +236,9 @@ The whole recording stays on the event. **🎞 Whole clip · 1:58** under the al
 when an excerpt went) sends it as a reply, or the link (or "watch in Vidette") when it is
 over `max_video_mb`. The same person's clips from other cameras ([incidents.md](incidents.md))
 are cut the same way, around their own person. `clip_max: 0s` sends whole recordings again.
+A reply to an alert asking for "the full video" («полное видео», «от начала до конца»)
+sends the whole time the person was in view, across the camera's events, as one video
+([other-cameras.md](other-cameras.md#the-whole-stay)).
 
 ### Early alerts: before the clip ends
 
