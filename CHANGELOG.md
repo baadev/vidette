@@ -797,6 +797,13 @@ released; no images published from it; the last release is v0.1.3.
   Setup pages. Dependencies `numpy` and `onnxruntime`.
 
 ### Fixed
+- **A waking camera's clips: frames from the picture, not the sound** ([ADR-0049](docs/architecture/adr/0049-sound-before-the-picture.md)). With sound
+  recorded (ADR-0046), a camera behind a base station sends sound seconds before its first
+  key frame; its clips began with sound only, and an early window of the first seconds had
+  no picture at all, so frame extraction, the face check and the pre-filter failed on it
+  ("Output file does not contain any stream"). Such a recording now keeps its picture
+  alone, from its first frame, with the clip's time moved to it; every frame extraction
+  maps the video stream explicitly.
 - **A clip whose end does not decode lost its last key frame**
   ([ADR-0043](docs/architecture/adr/0043-a-clip-whose-end-does-not-decode-keeps-its-last-frame.md)):
   frames lost on the way from the camera right after a key frame leave the rest of that

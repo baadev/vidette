@@ -448,7 +448,7 @@ async def _seek_frame(
         lambda hw: [
             ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
             *hw, *no_autorotate, "-ss", f"{max(0.0, at_s):.3f}", "-i", str(video),
-            "-frames:v", "1", "-vf", filters, "-q:v", "3", str(out),
+            "-map", "0:v:0", "-an", "-frames:v", "1", "-vf", filters, "-q:v", "3", str(out),
         ],
         timeout=30,
     )  # fmt: skip
@@ -497,7 +497,8 @@ async def sample_frames(
     rc, _, stderr = await run_decode(
         lambda hw: [
             ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-            *hw, "-i", str(video), "-vf", f"fps={rate:.4f},{scale_filter(max_side)}",
+            *hw, "-i", str(video), "-map", "0:v:0", "-an",
+            "-vf", f"fps={rate:.4f},{scale_filter(max_side)}",
             "-frames:v", str(max_frames), "-q:v", "2", str(out_dir / "%03d.jpg"),
         ],
         timeout=120,
@@ -506,6 +507,56 @@ async def sample_frames(
     if rc != 0 and not frames:
         raise MediaToolError(f"cannot sample frames from {video.name}: {stderr.strip()[-200:]}")
     return frames
+
+
+LEAD_S = 0.5  # sound this much before the first picture is cut off a recording (ADR-0049)
+
+
+async def video_lead(path: Path) -> float:
+    """Seconds of `path` before its first picture: sound a waking camera sent before its
+    first key frame (a base station's camera: 18 s on 30.11). 0 when the picture starts
+    the file, or when it has no picture or no sound."""
+    rc, stdout, stderr = await run(
+        [
+            binary("ffprobe"), "-v", "error", "-print_format", "json",
+            "-show_entries", "stream=codec_type,start_time", str(path),
+        ],
+        timeout=30,
+    )  # fmt: skip
+    if rc != 0:
+        raise MediaToolError(f"ffprobe cannot read {path.name}: {stderr.strip()[-200:]}")
+    starts: dict[str, float] = {}
+    for stream in json.loads(stdout or b"{}").get("streams", []):
+        kind = stream.get("codec_type")
+        try:
+            at = float(stream.get("start_time"))
+        except (TypeError, ValueError):
+            continue
+        if kind in ("video", "audio") and math.isfinite(at) and kind not in starts:
+            starts[kind] = at
+    if "video" not in starts or "audio" not in starts:
+        return 0.0
+    return max(0.0, starts["video"] - starts["audio"])
+
+
+async def picture_only(src: Path, dst: Path) -> None:
+    """`src` as Matroska with its picture alone, starting at its first frame: for a
+    recording whose sound came before its picture (a waking camera, ADR-0049). Trimming
+    the sound to the picture is not reliable there: such a camera's sound timestamps jump
+    (on 30.11 a trimmed copy's sound began 20 s after its picture)."""
+    rc, _, stderr = await run(
+        [
+            binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(src), "-map", "0:v:0", "-c", "copy", "-avoid_negative_ts", "make_zero",
+            "-f", "matroska", str(dst),
+        ],
+        timeout=120,
+    )  # fmt: skip
+    if rc != 0 or not dst.is_file():
+        dst.unlink(missing_ok=True)
+        raise MediaToolError(
+            f"cannot keep the picture of {src.name} alone: {stderr.strip()[-200:]}"
+        )
 
 
 async def remux_mp4(src: Path, dst: Path, *, hevc: bool, rotation: int = 0) -> bool:
@@ -578,7 +629,8 @@ async def jpeg(src: Path, *, max_side: int) -> bytes:
     rc, stdout, stderr = await run(
         [
             binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error",
-            "-i", str(src), "-frames:v", "1", "-vf", scale_filter(max_side),
+            "-i", str(src), "-map", "0:v:0", "-an", "-frames:v", "1",
+            "-vf", scale_filter(max_side),
             "-q:v", "4", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1",
         ],
         timeout=30,
@@ -596,7 +648,7 @@ async def rgb_tile(sources: list[Path], *, width: int, height: int) -> bytes:
         rc, stdout, stderr = await run(
             [
                 binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error",
-                "-i", str(src), "-frames:v", "1",
+                "-i", str(src), "-map", "0:v:0", "-an", "-frames:v", "1",
                 "-vf", (
                     f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
                     f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x1b1f27"

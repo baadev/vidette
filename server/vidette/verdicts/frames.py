@@ -224,9 +224,10 @@ async def _thumbs(video: Path, *, every: int | None, expected: int) -> list[byte
     """Tiny grey frames: every key frame (`every` None), or every `every`-th frame."""
     scale = f"scale={THUMB_W}:{THUMB_H},format=gray"
     if every is None:
-        args = ["-skip_frame", "nokey", "-i", str(video), "-vf", scale]
+        args = ["-skip_frame", "nokey", "-i", str(video), "-map", "0:v:0", "-an", "-vf", scale]
     else:
-        args = ["-i", str(video), "-vf", f"select='not(mod(n\\,{every}))',{scale}"]
+        args = ["-i", str(video), "-map", "0:v:0", "-an",
+                "-vf", f"select='not(mod(n\\,{every}))',{scale}"]  # fmt: skip
     ffmpeg = binary("ffmpeg")
     rc, stdout, stderr = await run_decode(
         lambda hw: [

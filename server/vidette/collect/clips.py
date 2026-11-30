@@ -34,12 +34,15 @@ from pydantic import BaseModel, Field
 
 from vidette import __version__
 from vidette.ffmpeg import (
+    LEAD_S,
     MediaToolError,
     cut_head,
     extract_frames,
     frame_times,
+    picture_only,
     probe,
     remux_mp4,
+    video_lead,
 )
 from vidette.streamhealth import measure_file
 
@@ -161,14 +164,25 @@ async def write_early(
     early.mkdir(parents=True, exist_ok=True)
     _prune_early(early)
     video = early / f"{entry_id}.mp4"
+    source, picture = part, early / f"{entry_id}.picture.mkv"
     try:
         info = await probe(part)
+        # a waking camera's sound can come before its picture: the window starts at the
+        # picture (ADR-0049), or there is nothing to look at in it
+        lead = await video_lead(part)
+        lead = lead if lead > LEAD_S else 0.0
+        if lead:
+            await picture_only(part, picture)
+            source = picture
         await cut_head(
-            part, video, window_s, hevc=info.codec in ("hevc", "h265"), rotation=rotation
+            source, video, window_s, hevc=info.codec in ("hevc", "h265"), rotation=rotation
         )
     except MediaToolError as exc:
         logger.warning("no early window for %s: %s", entry_id, exc)
         return None
+    finally:
+        picture.unlink(missing_ok=True)
+    started_at += lead
     stages = {**(timeline or {}), "early": time.time()}
     meta = EarlyMeta(
         id=entry_id,
@@ -237,6 +251,22 @@ async def finalize(
         logger.warning("dropping an unreadable recording (%s)", exc)
         part.unlink(missing_ok=True)
         return None
+    # sound before the first picture (a waking camera, ADR-0049): the clip keeps its
+    # picture alone, from its first frame, and its times are the picture's; if that
+    # fails, the recording is kept as it is
+    try:
+        lead = await video_lead(part) if info.codec is not None else 0.0
+        if lead > LEAD_S:
+            trimmed = part.with_name(part.name + ".picture.mkv")
+            await picture_only(part, trimmed)
+            trimmed.replace(part)
+            info = await probe(part)
+            if ended_at is None:
+                started_at += lead
+            logger.info("%.1f s of sound before the first picture: the clip keeps the "
+                        "picture alone", lead)  # fmt: skip
+    except MediaToolError as exc:
+        logger.warning("kept with the sound before its first picture: %s", exc)
     if info.duration_s < min_seconds or info.codec is None:
         logger.info(
             "dropping a %.1f s recording (shorter than --min %.0f s)", info.duration_s, min_seconds

@@ -407,7 +407,8 @@ async def _ffmpeg_frames(
     rc, _, stderr = await run_decode(  # the machine's video decoder when there is one
         lambda hw: [
             ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *hw, *seek,
-            "-i", str(video), "-vf", f"fps={rate:.4f},{scale_filter(max_side)}",
+            "-i", str(video), "-map", "0:v:0", "-an",
+            "-vf", f"fps={rate:.4f},{scale_filter(max_side)}",
             "-frames:v", str(count), "-q:v", "2", str(out_dir / f"{prefix}%03d.jpg"),
         ],
         timeout=120,
