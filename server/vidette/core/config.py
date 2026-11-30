@@ -1589,6 +1589,9 @@ class IncidentConfig(StrictModel):
 
     enabled: bool = True
     keep_for: str = "10m"  # incident mode after an alert; "0s": off
+    # and from this long before the alert's clip, out of the cameras' rings (ADR-0048):
+    # a stay has no hole where nothing moved the motion gate before the alert
+    keep_before: str = "1m"
     link_within: str = "3m"  # other cameras' events this close to the alert are looked at
     # Cameras a person can walk between in that time, camera → its neighbours (either
     # direction counts). Empty: every camera is every other's neighbour (one house).
@@ -1615,6 +1618,8 @@ class IncidentConfig(StrictModel):
     @model_validator(mode="after")
     def _check(self) -> IncidentConfig:
         _duration(self.keep_for, "incident.keep_for")
+        if _duration(self.keep_before, "incident.keep_before") > 600:
+            raise ValueError("incident.keep_before is at most 10m (a ring holds minutes)")
         _duration(self.link_within, "incident.link_within")
         if _duration(self.look_confirm_timeout, "incident.look_confirm_timeout") <= 0:
             raise ValueError("incident.look_confirm_timeout must be more than 0")
@@ -1624,7 +1629,9 @@ class IncidentConfig(StrictModel):
             self.mode_file = self.mode_file.expanduser()
         return self
 
-    def seconds(self, key: Literal["keep_for", "link_within", "look_confirm_timeout"]) -> float:
+    def seconds(
+        self, key: Literal["keep_for", "keep_before", "link_within", "look_confirm_timeout"]
+    ) -> float:
         return _duration(getattr(self, key), key)
 
     def neighbours_of(self, a: str, b: str) -> bool:

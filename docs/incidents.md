@@ -83,7 +83,12 @@ An alert (not one a [calibration](calibration.md) step sent to the digest) makes
 
 - every collector started with `--serve-config` (or `--incident-file`) keeps every woken
   stream whole, however short, and a continuous camera keeps the stretches its motion gate
-  did not cut, in 30 s pieces ([collect.md](collect.md#incident-mode));
+  did not cut, in 30 s pieces ([collect.md](collect.md#incident-mode)), from
+  `incident.keep_before` (1 min) before the alert's clip: that minute comes out of the
+  camera's ring, as far as the ring still holds it, so a person who stood still before
+  the alert leaves no hole ([ADR-0048](architecture/adr/0048-incident-mode-keeps-the-minute-before.md)).
+  A clip from that minute says "before the alert, from the ring", and "the ring held it
+  only from 09:12:40" when it no longer held all of it;
 - the [pre-filter](prefilter.md) skips nothing: what it would skip or leave for an idle
   slot is judged right after the clips with people;
 - the judge is told, in one line, that a camera alerted minutes before, and to judge only
@@ -131,6 +136,7 @@ past.
 incident:
   enabled: true
   keep_for: 10m            # incident mode after an alert; 0s: off
+  keep_before: 1m          # and from this long before the alert's clip, out of the rings
   link_within: 3m
   neighbours: {}           # camera → [cameras a person can walk to]; empty: all
   look: false              # the clothing cue (above)

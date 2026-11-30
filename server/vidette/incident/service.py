@@ -183,10 +183,15 @@ class IncidentService:
         mode = self.active(at)
         if mode is None:
             return None
-        minutes = max(0, round((at - mode.since) / 60))
         when = datetime.fromtimestamp(mode.since).strftime("%H:%M")
         what = f" ({mode.label})" if mode.label else ""
         where = "this camera" if mode.camera == camera else f"camera {mode.camera}"
+        if at < mode.since:  # a clip from before the alert (ADR-0048, kept from the ring)
+            return (
+                f"Context: shortly after this clip began, at {when}, {where} alerted{what}."
+                " Judge only what these frames show."
+            )
+        minutes = max(0, round((at - mode.since) / 60))
         return (
             f"Context: about {minutes} min before this clip, at {when}, {where} alerted{what}."
             " Judge only what these frames show."
@@ -204,6 +209,7 @@ class IncidentService:
             IncidentMode(
                 since=min(now, row.started_at), until=now + keep, event_id=row.id,
                 camera=row.camera, level=verdict.get("level"), label=verdict.get("label"),
+                record_from=min(now, row.started_at) - self.config.incident.seconds("keep_before"),
             ),
             now=now,
         )  # fmt: skip

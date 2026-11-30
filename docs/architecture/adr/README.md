@@ -30,7 +30,7 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0019](0019-deep-analysis.md) | Deep analysis: a second look at the day's clips, on one shared slot, inside serve | accepted, amends 0013 and 0017; amended by 0021 |
 | [0020](0020-calibration-from-marks.md) | Calibration: 👍/👎 move a scenario on a camera a step quieter, never past a floor | accepted, amends 0013; amended by 0033 |
 | [0021](0021-pre-filter-before-the-judge.md) | A pre-filter before the live judge: a local detector decides what waits for the model | accepted, amends 0019; amended by 0022 and 0026 |
-| [0022](0022-incidents-across-cameras.md) | Incidents across cameras: nothing woken is dropped, long clips are judged around the person, an alert names the other cameras | accepted, amends 0011, 0013, 0014, 0017 and 0021; amended by 0023 and 0038 |
+| [0022](0022-incidents-across-cameras.md) | Incidents across cameras: nothing woken is dropped, long clips are judged around the person, an alert names the other cameras | accepted, amends 0011, 0013, 0014, 0017 and 0021; amended by 0023, 0038 and 0048 |
 | [0023](0023-same-person-by-look-needs-a-person-and-a-second-opinion.md) | "Probably the same person" by clothes needs two sure people, a plausible gap and the model's yes | accepted, amends 0022 |
 | [0024](0024-camera-onboard-ai-as-evidence.md) | A camera's own detector is evidence for the pre-filter, never a verdict | accepted, amends 0021 |
 | [0025](0025-cameras-managed-from-the-web-app.md) | Cameras added from the web app; the server supervises their recorders | proposed |
@@ -56,3 +56,4 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0045](0045-an-early-alert-about-a-car-waits-for-its-clip.md) | An early alert about a car waits for its whole clip | accepted, amends 0017, 0038 and 0041 |
 | [0046](0046-sound-and-the-whole-stay.md) | Clips keep the camera's sound, and the bot sends a person's whole stay as one video | accepted, amends 0017 and 0035 |
 | [0047](0047-the-alarm-from-the-bot.md) | The alarm: the cameras' sirens and spotlights from the bot, on until switched off | accepted |
+| [0048](0048-incident-mode-keeps-the-minute-before.md) | Incident mode keeps the minute before the alert, out of the rings | accepted, amends 0022 |

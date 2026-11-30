@@ -11,6 +11,14 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **Incident mode keeps the minute before the alert**
+  ([ADR-0048](docs/architecture/adr/0048-incident-mode-keeps-the-minute-before.md),
+  [docs/incidents.md](docs/incidents.md#incident-mode)). An alert writes `record_from`
+  (its clip start − `incident.keep_before`, 1 min) beside `since`; the collectors keep the
+  stretches before the alert out of their rings as clips of their own ("before the alert,
+  from the ring", and "the ring held it only from …" when it no longer held all of it).
+  `since`, the judge's line and the merge of two alerts are unchanged. A whole stay then
+  starts where the person was first recorded.
 - **The alarm: the cameras' sirens and spotlights from the bot**
   ([ADR-0047](docs/architecture/adr/0047-the-alarm-from-the-bot.md),
   [docs/telegram.md](docs/telegram.md#the-alarm)). With `alarm.cameras`, «🚨 Включить

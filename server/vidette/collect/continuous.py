@@ -93,6 +93,11 @@ logger = logging.getLogger(__name__)
 
 CLIP_RESERVE_BYTES = 512 * MB  # the ring leaves this much above the floor for clips
 MIN_RING_SEGMENTS = 3
+# a stretch from before the alert kept out of the ring (ADR-0048), and how late its first
+# frame may be before the clip says the ring no longer held all of it
+BEFORE_ALERT = "incident mode: before the alert, from the ring"
+INCIDENT_KEPT = "incident mode: everything is kept"
+PARTIAL_SAY_S = 2.0
 _TICK_S = 1.0
 _STDERR_LINES = 12
 _LONG_SESSION_S = 60.0  # a stream that ran this long ended normally; reconnect quickly
@@ -202,6 +207,37 @@ def clip_window(
     if end - start < min_s:
         end = start + min_s
     return start, min(end, start + max_s)
+
+
+def incident_spans(
+    cursor: float,
+    end: float,
+    windows: list[tuple[float, float]],
+    *,
+    since: float,
+    chunk_s: float,
+) -> list[tuple[float, float, str]]:
+    """The stretches of [cursor, end] no clip covers, in pieces of `chunk_s`, each with
+    why it is kept: before the alert's moment `since` it came out of the ring (ADR-0048),
+    a stretch across `since` is cut there (pure)."""
+    found: list[tuple[float, float, str]] = []
+    for low, high in uncovered(cursor, end, windows, min_s=INCIDENT_MIN_S):
+        parts = [(low, high)]
+        if low < since < high:
+            parts = [(low, since), (since, high)]
+        for a, b in parts:
+            reason = BEFORE_ALERT if b <= since else INCIDENT_KEPT
+            found += [(start, stop, reason) for start, stop in chunks(a, b, chunk_s)]
+    return found
+
+
+def held_reason(reason: str, asked: float, first_frame: float) -> str:
+    """A clip from before the alert whose ring no longer held its start says from when
+    it did (pure)."""
+    if reason != BEFORE_ALERT or first_frame - asked <= PARTIAL_SAY_S:
+        return reason
+    held = datetime.fromtimestamp(first_frame).strftime("%H:%M:%S")
+    return f"{BEFORE_ALERT}; the ring held it only from {held}"
 
 
 @dataclass
@@ -682,14 +718,18 @@ class ContinuousCollector(Collector):
             return  # the motion clip in progress covers this
         cursor = self._incident_cursor
         if cursor is None:
-            cursor = max(first - self.cont.preroll_s, mode.since - self.cont.preroll_s)
+            # from `record_from` (ADR-0048): the minute before the alert, out of the ring
+            cursor = max(first - self.cont.preroll_s, mode.keep_from - self.cont.preroll_s)
         end = last + 0.5
         if not final and end - cursor < self.cont.incident_chunk_s:
             return
-        for low, high in uncovered(cursor, end, self._session_windows, min_s=INCIDENT_MIN_S):
-            for start, stop in chunks(low, high, self.cont.incident_chunk_s):
-                self._queue_span(start, stop, "incident mode: everything is kept")
-                self.counters.incident += 1
+        spans = incident_spans(
+            cursor, end, self._session_windows, since=mode.since,
+            chunk_s=self.cont.incident_chunk_s,
+        )  # fmt: skip
+        for start, stop, reason in spans:
+            self._queue_span(start, stop, reason)
+            self.counters.incident += 1
         self._incident_cursor = end
 
     def _maybe_early(self) -> None:
@@ -844,8 +884,14 @@ class ContinuousCollector(Collector):
         moment = datetime.fromtimestamp(pending.event.start).strftime("%H:%M:%S")
         pieces = plan_cut(segments, pending.start, pending.end)
         if not pieces:
+            if pending.reason == BEFORE_ALERT:
+                logger.info("before the alert, %s: the ring no longer holds it", moment)
+                return
             self._drop(f"motion at {moment} not kept: the ring holds no video for it")
             return
+        reason = held_reason(pending.reason, pending.start, pieces[0].wall_start)
+        if reason != pending.reason:
+            logger.info("before the alert, %s: %s", moment, reason.split("; ", 1)[-1])
         need = 2 * sum(piece.estimated_bytes for piece in pieces) + FRAMES_RESERVE_BYTES
         disk = await self._prune(
             measure(settings.dataset, settings.limits, skip=(RING_DIR,)),
@@ -880,7 +926,7 @@ class ContinuousCollector(Collector):
             camera=settings.camera,
             started_at=pieces[0].wall_start,
             ended_at=pieces[-1].wall_end,
-            stop_reason=pending.reason,
+            stop_reason=reason,
             min_seconds=self.min_keep_s() if pending.min_s is None else pending.min_s,
             rotation=settings.rotation,
             trigger=pending.trigger,

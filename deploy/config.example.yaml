@@ -194,6 +194,7 @@ cross_camera:
 # An alert's links to the other cameras, and incident mode after it (docs/incidents.md).
 # incident:
 #   keep_for: 10m            # every camera keeps everything this long after an alert
+#   keep_before: 1m          # ...and from this long before it, out of the rings (ADR-0048)
 #   link_within: 3m
 #   look: false              # opt-in: clothing colours for "probably the same person"
 #   look_min_person: 0.65    # ...only between two sure people, and only when the judge's

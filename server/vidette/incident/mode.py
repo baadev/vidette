@@ -1,9 +1,11 @@
 """Incident mode (ADR-0022): after an alert, every camera of the site keeps what it sees.
 
-    vidette serve: an alert ─▶ incident-mode.json {since, until, event, camera, level}
+    vidette serve: an alert ─▶ incident-mode.json {since, until, event, camera, level,
+        record_from}
     vidette collect (every camera): reads it ─▶ until `until`, every woken stream is kept
         whole as clips (no motion gate, no minimum length), and a continuous camera keeps
-        the stretches its motion gate did not cut
+        the stretches its motion gate did not cut, from `record_from` (`incident.keep_before`
+        before the alert, ADR-0048) as far as its ring still holds them
     vidette serve: the pre-filter never skips a clip from those minutes, and the judge is
         told what the alert was
     vidette serve: an early alert the whole clip dismissed ─▶ the mode it alone started
@@ -37,6 +39,13 @@ class IncidentMode:
     camera: str
     level: str | None = None
     label: str | None = None  # the alert's scenario
+    # what the cameras keep from (ADR-0048): before `since`, out of their rings. Only the
+    # collectors read it; `since` stays the alert's moment for the judge and the merge.
+    record_from: float | None = None
+
+    @property
+    def keep_from(self) -> float:
+        return self.since if self.record_from is None else min(self.since, self.record_from)
 
     def active(self, now: float) -> bool:
         return now < self.until
@@ -51,6 +60,7 @@ class IncidentMode:
             camera=other.camera,
             level=other.level,
             label=other.label,
+            record_from=min(self.keep_from, other.keep_from),
         )
 
 
@@ -69,6 +79,7 @@ def read_incident(path: Path) -> IncidentMode | None:
             camera=str(data["camera"]),
             level=None if data.get("level") is None else str(data["level"]),
             label=None if data.get("label") is None else str(data["label"]),
+            record_from=None if data.get("record_from") is None else float(data["record_from"]),
         )
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -105,7 +116,7 @@ def end_incident(path: Path, event_id: str, started_at: float, *, now: float) ->
         return False
     ended = IncidentMode(
         since=current.since, until=now, event_id=current.event_id, camera=current.camera,
-        level=current.level, label=current.label,
+        level=current.level, label=current.label, record_from=current.record_from,
     )  # fmt: skip
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(asdict(ended)) + "\n", encoding="utf-8")
