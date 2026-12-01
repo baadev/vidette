@@ -38,6 +38,7 @@ from vidette.ffmpeg import (
     MediaToolError,
     cut_head,
     extract_frames,
+    first_packet_s,
     frame_times,
     picture_only,
     probe,
@@ -177,6 +178,12 @@ async def write_early(
         await cut_head(
             source, video, window_s, hevc=info.codec in ("hevc", "h265"), rotation=rotation
         )
+        # a window with a video track but no frame in it (cut out of a stream whose
+        # picture is stamped far from its sound, ADR-0050) is no window: nothing in it
+        # can be checked, and the clip follows anyway
+        if await first_packet_s(video, "v:0") is None:
+            video.unlink(missing_ok=True)
+            raise MediaToolError("no picture in its first seconds")
     except MediaToolError as exc:
         logger.warning("no early window for %s: %s", entry_id, exc)
         return None

@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from vidette.collect.clips import finalize, write_early
-from vidette.ffmpeg import extract_frame_at, probe, sample_frames, video_lead
+from vidette.ffmpeg import extract_frame_at, first_packet_s, probe, sample_frames, video_lead
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 LEAD = 3.0
@@ -79,3 +79,48 @@ async def test_an_early_window_starts_at_the_picture_not_in_the_sound(tmp_path: 
     frame = await extract_frame_at(early, 0.5, tmp_path / "e.jpg")
     assert frame.path.is_file()
     assert meta.started_at.timestamp() == pytest.approx(1000.0 + LEAD, abs=0.1)
+
+
+# --- a base station's ring: sound and picture stamped minutes apart (ADR-0050) ---------
+
+
+@needs_ffmpeg
+async def test_the_lead_is_read_from_the_first_packets(tmp_path: Path) -> None:
+    clip = tmp_path / "part.mkv"
+    await audio_first(clip)
+    assert await first_packet_s(clip, "v:0") == pytest.approx(LEAD, abs=0.1)
+    assert await first_packet_s(clip, "a:0") == pytest.approx(0.0, abs=0.1)
+    silent = tmp_path / "picture.mkv"
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+        "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10", "-t", "2",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "matroska", str(silent),
+    )  # fmt: skip
+    assert await proc.wait() == 0
+    assert await first_packet_s(silent, "a:0") is None
+    assert await video_lead(silent) == 0.0
+
+
+@needs_ffmpeg
+async def test_an_early_window_cut_before_the_picture_is_not_written(tmp_path: Path) -> None:
+    """The yard on 1.12: the ring was cut by the sound's time while the picture was stamped
+    minutes later, so the early window kept a video track with no frame in it, and every
+    check on it failed. Such a window is now not written; the clip follows as usual."""
+    segment = tmp_path / "segment.mkv"
+    await audio_first(segment, seconds=10.0, lead=6.0)
+    listing = tmp_path / "cut.ffconcat"
+    listing.write_text(f"ffconcat version 1.0\nfile '{segment}'\ninpoint 0.000\noutpoint 3.000\n")
+    part = tmp_path / "early.mkv"
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+        "-f", "concat", "-safe", "0", "-i", str(listing),
+        "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-avoid_negative_ts", "make_zero",
+        "-f", "matroska", str(part),
+    )  # fmt: skip
+    assert await proc.wait() == 0
+    dataset = tmp_path / "cam"
+    meta = await write_early(
+        part, dataset, entry_id="e2", camera="yard", started_at=1000.0, window_s=2.0
+    )
+    assert meta is None
+    assert not list((dataset / ".early").glob("e2.*"))

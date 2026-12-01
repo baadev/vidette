@@ -57,4 +57,5 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0046](0046-sound-and-the-whole-stay.md) | Clips keep the camera's sound, and the bot sends a person's whole stay as one video | accepted, amends 0017 and 0035; amended by 0049 |
 | [0047](0047-the-alarm-from-the-bot.md) | The alarm: the cameras' sirens and spotlights from the bot, on until switched off | accepted |
 | [0048](0048-incident-mode-keeps-the-minute-before.md) | Incident mode keeps the minute before the alert, out of the rings | accepted, amends 0022 |
-| [0049](0049-sound-before-the-picture.md) | A recording whose sound came before its picture keeps the picture alone | accepted, amends 0046 |
+| [0049](0049-sound-before-the-picture.md) | A recording whose sound came before its picture keeps the picture alone | accepted, amends 0046; amended by 0050 |
+| [0050](0050-a-base-stations-ring-keeps-the-picture-alone.md) | A base station's camera records its picture alone in continuous mode | accepted, amends 0046 and 0049 |

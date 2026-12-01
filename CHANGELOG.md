@@ -797,6 +797,14 @@ released; no images published from it; the last release is v0.1.3.
   Setup pages. Dependencies `numpy` and `onnxruntime`.
 
 ### Fixed
+- **A base station's camera: early windows with a picture, clips from the right stretch**
+  ([ADR-0050](docs/architecture/adr/0050-a-base-stations-ring-keeps-the-picture-alone.md)).
+  Its sound and picture are stamped on clocks that drift apart (the yard: 137 s → 146 s in
+  half an hour), and the ring was cut by the sound's time: early windows kept no frame
+  and their checks failed, clips kept a picture from another stretch. With `--base-station`
+  the continuous ring now records the picture alone; the lead of ADR-0049 is measured on
+  the first packets, not the streams' `start_time`; an early window without a frame is
+  not written.
 - **A waking camera's clips: frames from the picture, not the sound** ([ADR-0049](docs/architecture/adr/0049-sound-before-the-picture.md)). With sound
   recorded (ADR-0046), a camera behind a base station sends sound seconds before its first
   key frame; its clips began with sound only, and an early window of the first seconds had

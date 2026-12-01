@@ -146,10 +146,13 @@ def continuous_command(
     motion: MotionSettings | None,
     hwaccel: str | None,
     wallclock: bool = False,
+    sound: bool = True,
 ) -> list[str]:
     """One input, two outputs: the ring (stream copy) and the motion branch (raw grey
     difference frames on stdout). Without `motion` (a separate detection stream, see
-    `detect_command`) only the ring: nothing is decoded."""
+    `detect_command`) only the ring: nothing is decoded. Without `sound` the ring holds
+    the picture alone: a base station's camera, whose sound clock drifts from its
+    picture's (ADR-0050)."""
     hw = ["-hwaccel", hwaccel] if hwaccel and motion is not None else []
     branch = (
         []
@@ -162,12 +165,13 @@ def continuous_command(
         *hw,
         "-rtsp_transport", "tcp",
         "-timeout", str(int(silence_s * 1_000_000)),
-        # the camera's sound too, when it sends any (ADR-0046): copied like the picture
-        "-allowed_media_types", "video+audio",
+        # the camera's sound too, when it sends any (ADR-0046): copied like the picture;
+        # not a base station's camera's (ADR-0050)
+        "-allowed_media_types", "video+audio" if sound else "video",
         "-analyzeduration", str(PROBE_US), "-probesize", str(PROBE_US),
         *timestamp_input(wallclock),
         "-i", url,
-        "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+        "-map", "0:v:0", *(["-map", "0:a:0?"] if sound else []), "-c", "copy",
         "-f", "segment", "-segment_time", f"{segment_s:g}", "-segment_format", "matroska",
         # the open segment is readable up to its last half second: early windows and
         # clips are cut from it without waiting for it to finish
@@ -508,6 +512,11 @@ class ContinuousCollector(Collector):
             motion=cont.motion if self.detect is None else None,
             hwaccel=cont.hwaccel,
             wallclock=settings.wallclock_timestamps,
+            # a base station's camera stamps its sound on a clock that drifts from its
+            # picture's (yard, 1.12: 137 s → 146 s in half an hour); cut by the sound's
+            # time, the ring gave clips a picture from minutes earlier and early windows
+            # none at all (ADR-0050)
+            sound=not settings.base_station,
         )
         proc = await asyncio.create_subprocess_exec(
             *command,

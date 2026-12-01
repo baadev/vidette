@@ -716,6 +716,19 @@ def test_command_is_one_session_with_a_copied_ring_and_a_tiny_grey_branch() -> N
     assert "-use_wallclock_as_timestamps" not in joined
 
 
+def test_a_base_station_ring_holds_the_picture_alone() -> None:
+    """ADR-0050: a base station's camera stamps its sound on a clock that drifts from its
+    picture's; its ring keeps the picture only, other cameras keep their sound."""
+    common = {"segment_s": 60, "silence_s": 8, "motion": None, "hwaccel": None}
+    with_sound = " ".join(continuous_command("ffmpeg", "rtsp://x", Path("/d/ring"), **common))
+    assert "-allowed_media_types video+audio" in with_sound and "-map 0:a:0?" in with_sound
+    picture = continuous_command("ffmpeg", "rtsp://x", Path("/d/ring"), **common, sound=False)
+    joined = " ".join(picture)
+    assert "0:a:0" not in joined and "audio" not in joined
+    assert picture[picture.index("-allowed_media_types") + 1] == "video"
+    assert "-map 0:v:0 -c copy" in joined
+
+
 def test_with_a_detection_stream_the_main_one_is_only_copied() -> None:
     record = continuous_command(
         "ffmpeg", "rtsp://main", Path("/d/ring"), segment_s=60, silence_s=8,

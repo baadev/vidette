@@ -512,31 +512,46 @@ async def sample_frames(
 LEAD_S = 0.5  # sound this much before the first picture is cut off a recording (ADR-0049)
 
 
-async def video_lead(path: Path) -> float:
-    """Seconds of `path` before its first picture: sound a waking camera sent before its
-    first key frame (a base station's camera: 18 s on 30.11). 0 when the picture starts
-    the file, or when it has no picture or no sound."""
+async def first_packet_s(path: Path, stream: str) -> float | None:
+    """Time of the first packet of `stream` ("v:0", "a:0") in `path`; None when that
+    stream has no packet (or no such stream). The container's start_time is not enough:
+    a ring segment of a base station's camera says 0 for both streams while its first
+    picture is stamped 140 s after its first sound (ADR-0050)."""
     rc, stdout, stderr = await run(
         [
-            binary("ffprobe"), "-v", "error", "-print_format", "json",
-            "-show_entries", "stream=codec_type,start_time", str(path),
+            binary("ffprobe"), "-v", "error", "-select_streams", stream,
+            "-read_intervals", "%+#1", "-show_entries", "packet=pts_time,dts_time",
+            "-print_format", "json", str(path),
         ],
         timeout=30,
     )  # fmt: skip
-    if rc != 0:
+    try:
+        packets = json.loads(stdout or b"{}").get("packets", [])
+    except ValueError:
+        packets = []
+    for packet in packets:
+        for key in ("pts_time", "dts_time"):
+            try:
+                at = float(packet.get(key))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(at):
+                return at
+    if rc != 0:  # a damaged cluster further on does not hide a packet already read
         raise MediaToolError(f"ffprobe cannot read {path.name}: {stderr.strip()[-200:]}")
-    starts: dict[str, float] = {}
-    for stream in json.loads(stdout or b"{}").get("streams", []):
-        kind = stream.get("codec_type")
-        try:
-            at = float(stream.get("start_time"))
-        except (TypeError, ValueError):
-            continue
-        if kind in ("video", "audio") and math.isfinite(at) and kind not in starts:
-            starts[kind] = at
-    if "video" not in starts or "audio" not in starts:
+    return None
+
+
+async def video_lead(path: Path) -> float:
+    """Seconds of `path` before its first picture: sound a waking camera sent before its
+    first key frame (a base station's camera: 18 s on 30.11). 0 when the picture starts
+    the file, or when it has no picture or no sound. Measured on the first packets, not
+    the streams' start_time (ADR-0050)."""
+    video = await first_packet_s(path, "v:0")
+    audio = await first_packet_s(path, "a:0")
+    if video is None or audio is None:
         return 0.0
-    return max(0.0, starts["video"] - starts["audio"])
+    return max(0.0, video - audio)
 
 
 async def picture_only(src: Path, dst: Path) -> None:

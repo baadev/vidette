@@ -199,7 +199,10 @@ the clip keeps its picture alone, a stream copy from its first frame, and the cl
 moves to that frame; the early window is cut from that copy. Such a camera's clips have
 no sound; a camera whose sound and picture start together keeps both
 ([ADR-0049](architecture/adr/0049-sound-before-the-picture.md)). Every frame is taken
-from the video stream, whichever stream comes first in the file.
+from the video stream, whichever stream comes first in the file. In continuous mode a
+camera behind a base station records its picture alone: its sound clock drifts minutes
+away from its picture's, and a ring cut by the sound's time lost the picture of early
+windows ([ADR-0050](architecture/adr/0050-a-base-stations-ring-keeps-the-picture-alone.md)).
 
 The clip id is the local time the video started. No file contains the camera's address
 or credentials.
