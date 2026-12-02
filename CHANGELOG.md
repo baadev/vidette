@@ -11,6 +11,10 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **A landing page** in `site/` ([site/README.md](site/README.md)): five screens, one
+  static page with no scripts, web fonts or requests to other origins (a CSP says so),
+  drawn illustrations only, the first measured precision with its dataset size, and a
+  `pages.yml` workflow that publishes it from `v0.2` once Pages is switched on.
 - **Incident mode keeps the minute before the alert**
   ([ADR-0048](docs/architecture/adr/0048-incident-mode-keeps-the-minute-before.md),
   [docs/incidents.md](docs/incidents.md#incident-mode)). An alert writes `record_from`
