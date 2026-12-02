@@ -13,9 +13,9 @@ What it refuses, and what it lets through so the existing examples stay valid:
 2. **Private addresses** (10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16) outside the
    documentation ranges above: a real LAN address says where someone's cameras are.
 3. **Images, video and model files** outside the folders allowed to hold them
-   (`docs/`, `web/`, `datasets/synthetic-sample/`, `server/tests/fixtures/`), and anywhere
-   under a `faces/`, `people/` or `identities/` folder. Model weights (`.onnx`, `.pt`,
-   `.npy`, …) never.
+   (`docs/`, `web/`, `site/img/`, `datasets/synthetic-sample/`, `server/tests/fixtures/`),
+   and anywhere under a `faces/`, `people/` or `identities/` folder. Model weights
+   (`.onnx`, `.pt`, `.npy`, …) never.
 4. **Email addresses** other than the project's own contact and example/no-reply ones.
 
 A line can opt out with `privacy-check: allow` in a comment on it; use that only for an
@@ -65,7 +65,13 @@ MEDIA = {
     ".avif", ".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".ts",
 }  # fmt: skip
 WEIGHTS = {".onnx", ".pt", ".pth", ".npy", ".npz", ".tflite", ".pb", ".safetensors", ".bin"}
-MEDIA_ALLOWED = ("docs/", "web/", "datasets/synthetic-sample/", "server/tests/fixtures/")
+MEDIA_ALLOWED = (
+    "docs/",
+    "web/",
+    "site/img/",  # the landing page's generated camera frames (site/README.md lists each prompt)
+    "datasets/synthetic-sample/",
+    "server/tests/fixtures/",
+)
 NEVER_UNDER = {"faces", "people", "identities"}
 SKIP_TEXT = {"server/uv.lock", "web/package-lock.json"}
 TS_SOURCE = {"web/src", "server"}  # .ts is TypeScript there, not a video

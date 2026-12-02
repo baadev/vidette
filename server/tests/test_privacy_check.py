@@ -72,6 +72,8 @@ def test_it_lets_examples_through(check: ModuleType, line: str) -> None:
     [
         ("datasets/synthetic-sample/frames/cat-night/1.jpg", False),
         ("docs/img/sheet.png", False),
+        ("site/img/porch-person-640.jpg", False),
+        ("site/clip.mp4", True),
         ("web/public/favicon.svg", False),
         ("server/tests/fixtures/frigate/api/snapshot.jpg", False),
         ("web/src/api.ts", False),
