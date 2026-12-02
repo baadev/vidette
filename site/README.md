@@ -36,7 +36,7 @@ The full-size originals are not in the repository.
 
 | File | How it was made |
 |---|---|
-| `porch-person` | Text to image, from an exploratory batch whose exact prompt was not kept: a night infrared fisheye frame of a front porch from a camera above the door, overlay "FRONT DOOR" and "02:14:07", a person in a hood with a backpack, seen from behind, at the door handle, no face visible. It is the reference image for every frame below. |
+| `porch-person` | Text to image, Nano Banana Pro (`gemini-3-pro-image-preview`), 16:9, exploratory batch of 02.12.2026. Prompt: "Photorealistic still frame from a home security camera at night, infrared night vision, monochrome cool grey, camera mounted above a front porch, wide-angle lens with slight fisheye distortion, real CCTV sensor noise. A person in a dark hooded jacket stands at the front door with one hand on the handle, seen from behind and slightly to the side, face not visible. The porch light is off. A tiny on-screen overlay reads 'FRONT DOOR' at top left and '02:14:07' at top right in a small white monospace font. No other text. Tense, quiet, realistic." It is the reference image for every frame below. |
 | `porch-moth`, `porch-cat`, `porch-headlights`, `porch-spider`, `porch-rain` | Image edit with `porch-person` as the reference and the prompt *Common* plus the change below. |
 | `driveway-camera`, `office-shelf` | Image edit with `porch-person` as the reference for the look; prompts below. |
 
