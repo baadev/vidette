@@ -1,19 +1,22 @@
-"""`vidette telegram check | try | label`: is the bot set up, one real alert end to end,
-and a labelling session started from here.
+"""`vidette telegram chats | check | try | label`: the chat ids to allow, is the bot set
+up, one real alert end to end, and a labelling session started from here.
 
+    vidette telegram --env-file …/telegram.env chats       # before the config exists
     vidette telegram check --config ~/.config/vidette/vidette.yaml --env-file …/telegram.env
     vidette telegram try ~/vidette-data/porch/clips/20260115-101500.mp4 --config … \
         --env-file …/telegram.env
     vidette telegram --config … --env-file …/telegram.env label     # what /label does
 
-`check` asks Telegram who the bot is and prints the chats and topics it will use (counts,
-never ids or the token). `try` runs one clip through the live path (event row, face
-check, the configured judge) and sends the result as a test alert with buttons to the
-recipients' alerts topic, whatever the routing would have done; the note in the message
-says where it would have gone. `label` sends the first clip of a review session to the
-first reviewing chat's alerts topic, as /label would (docs/label.md, In Telegram). The
-buttons are answered by the running `vidette serve`, which shares the database. Docs:
-docs/telegram.md.
+`chats` reads the updates Telegram holds for the bot (without confirming them) and
+prints the chats and topics that wrote to it, for VIDETTE_TELEGRAM_ALLOWED_CHATS; it
+needs only the token, so it works before the config does. `check` asks Telegram who the
+bot is and prints the chats and topics it will use (counts, never ids or the token).
+`try` runs one clip through the live path (event row, face check, the configured judge)
+and sends the result as a test alert with buttons to the recipients' alerts topic,
+whatever the routing would have done; the note in the message says where it would have
+gone. `label` sends the first clip of a review session to the first reviewing chat's
+alerts topic, as /label would (docs/label.md, In Telegram). The buttons are answered by
+the running `vidette serve`, which shares the database. Docs: docs/telegram.md.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import math
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -48,6 +52,9 @@ from vidette.vlm.clients import make_client
 from vidette.vlm.endpoint import BACKEND_META_KEY, effective_backend, endpoint_for, parse_choice
 from vidette.vlm.setup import cli_config
 
+TOKEN_VAR = "VIDETTE_TELEGRAM_BOT_TOKEN"
+DEFAULT_API_URL = "https://api.telegram.org"
+
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", type=Path, default=None, help="vidette config (as serve)")
@@ -60,6 +67,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     actions = parser.add_subparsers(dest="telegram_command", required=True)
     actions.add_parser("check", help="ask Telegram who the bot is; print chats and topics")
+    chats = actions.add_parser(
+        "chats",
+        help="print the ids of the chats and topics that wrote to the bot (setup; needs "
+        "only VIDETTE_TELEGRAM_BOT_TOKEN, not the config)",
+    )
+    chats.add_argument(
+        "--api-url", default=DEFAULT_API_URL, help="Bot API base (a self-hosted Bot API server)"
+    )
     attempt = actions.add_parser(
         "try", help="judge one clip and send it as a test alert with buttons"
     )
@@ -80,6 +95,18 @@ def load_env_files(paths: list[Path]) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
+    if args.telegram_command == "chats":
+        try:
+            load_env_files(args.env_file)
+        except EnvFileError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        token = os.environ.get(TOKEN_VAR, "").strip()
+        if not token:
+            print(f"error: {TOKEN_VAR} is not set: put it in the env file (--env-file)",
+                  file=sys.stderr)  # fmt: skip
+            return 2
+        return asyncio.run(_chats(token, args.api_url))
     try:
         load_env_files(args.env_file)
         config, source = cli_config(args.config)
@@ -119,6 +146,46 @@ async def _label(config: VidetteConfig, batch: int | None) -> int:
         return 0
     print(f"sent the first of {count} clip(s); `vidette serve` answers the buttons and sends "
           "the next")  # fmt: skip
+    return 0
+
+
+async def _chats(token: str, api_url: str) -> int:
+    """The chats and topics in the updates Telegram still holds (up to 24 h), without
+    confirming them: a later `vidette serve` still gets these messages."""
+    api = TelegramApi(token, base_url=api_url)
+    try:
+        me = await api.get_me()
+        updates = await api.get_updates(None, timeout=0)
+    except TelegramError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        if exc.code == 409:
+            print("another process reads this bot's updates (a running `vidette serve`, or "
+                  "a webhook): stop it and run this again", file=sys.stderr)  # fmt: skip
+        return 1
+    finally:
+        await api.aclose()
+    print(f"bot      @{me.get('username')}")
+    found: dict[int, tuple[str, str, set[int]]] = {}  # chat id → (type, name, topic ids)
+    for update in updates:
+        message = update.get("message") or (update.get("callback_query") or {}).get("message")
+        chat = (message or {}).get("chat") or {}
+        if not isinstance(chat.get("id"), int):
+            continue
+        name = chat.get("title") or chat.get("first_name") or chat.get("username") or ""
+        topics = found.setdefault(chat["id"], (str(chat.get("type", "")), name, set()))[2]
+        thread = message.get("message_thread_id") if message else None
+        if isinstance(thread, int) and message and message.get("is_topic_message"):
+            topics.add(thread)
+    if not found:
+        print("nobody wrote to the bot in the last 24 hours: send it a message from each "
+              "chat that should get alerts (in a group, mention the bot), then run this "
+              "again")  # fmt: skip
+        return 0
+    print("chats    that wrote to the bot (id, type, name, topics seen):")
+    for chat_id, (kind, name, topics) in found.items():
+        seen = ", ".join(str(t) for t in sorted(topics)) or "-"
+        print(f"  {chat_id}  {kind}  {name}  topics: {seen}")
+    print(f"For the env file: VIDETTE_TELEGRAM_ALLOWED_CHATS={','.join(map(str, found))}")
     return 0
 
 

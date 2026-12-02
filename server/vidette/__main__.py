@@ -9,9 +9,16 @@ from pathlib import Path
 from vidette import __version__
 
 
-def _cmd_validate(path: Path) -> int:
+def _cmd_validate(path: Path, env_files: list[Path]) -> int:
     from vidette.core.config import validate_config_text
+    from vidette.envfile import EnvFileError
+    from vidette.telegram.cli import load_env_files
 
+    try:
+        load_env_files(env_files)
+    except EnvFileError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -86,6 +93,13 @@ def main(argv: list[str] | None = None) -> int:
 
     validate = subparsers.add_parser("validate", help="validate a config file")
     validate.add_argument("config", type=Path)
+    validate.add_argument(
+        "--env-file",
+        type=Path,
+        action="append",
+        default=[],
+        help="KEY=VALUE file for ${VAR}s in the config, as serve reads it (repeatable)",
+    )
 
     frigate = subparsers.add_parser("frigate", help="inspect a Frigate install (docs/frigate.md)")
     frigate_cmds = frigate.add_subparsers(dest="frigate_command", required=True)
@@ -313,7 +327,7 @@ def main(argv: list[str] | None = None) -> int:
             ),
         )
     if args.command == "validate":
-        return _cmd_validate(args.config)
+        return _cmd_validate(args.config, args.env_file)
     if args.command == "frigate":
         from vidette.frigate import cli as frigate_cli
 

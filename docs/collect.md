@@ -29,8 +29,9 @@ continuous camera and run against a real camera behind a base station
 
    ```bash
    mkdir -p ~/.config/vidette
-   printf '%s\n' 'rtsp://USER:PASSWORD@192.0.2.50/live0' > ~/.config/vidette/rtsp-url
-   chmod 600 ~/.config/vidette/rtsp-url
+   touch ~/.config/vidette/rtsp-url && chmod 600 ~/.config/vidette/rtsp-url
+   ${EDITOR:-nano} ~/.config/vidette/rtsp-url     # not on the command line: history
+   #   rtsp://USER:PASSWORD@192.0.2.50/live0
    ```
 
    Or export `VIDETTE_RTSP_URL` (it wins over the file); `--url-file` points elsewhere.
@@ -38,7 +39,7 @@ continuous camera and run against a real camera behind a base station
 3. **Check without touching the camera's RTSP server:**
 
    ```bash
-   cd ~/development/vidette/server
+   cd vidette/server               # in your checkout
    uv run vidette collect ~/vidette-data/front-door --camera front_door --check
    # camera   rtsp://***@192.0.2.50:554/live0  (from /Users/you/.config/vidette/rtsp-url)
    # port     closed or silent: asleep, or the address is wrong

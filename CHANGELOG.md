@@ -11,6 +11,21 @@ of clips ([ADR-0009](docs/architecture/adr/0009-intent-layer-over-frigate.md)). 
 released; no images published from it; the last release is v0.1.3.
 
 ### Added
+- **Set up with a coding agent:** [skills/vidette-setup/SKILL.md](skills/vidette-setup/SKILL.md),
+  linked from the README's quickstart. It walks Claude Code, Codex or another agent through
+  the command-line install (tools, checkout, judge, camera address, bot, `serve.yaml`
+  written from the household's own words, first test alert) and keeps every secret with
+  the user: the camera's address, the bot token and API keys go into files the user fills
+  in an editor, and the agent only runs Vidette's own commands, which scrub what they
+  print. No network scan, no cloud judge, service or large download without the user's
+  yes.
+- **`vidette telegram chats`** prints the ids of the chats and topics that wrote to the
+  bot and a ready `VIDETTE_TELEGRAM_ALLOWED_CHATS=` line. It needs only the token from
+  the env file, works before the config does, and leaves the updates unconfirmed, so a
+  later `vidette serve` still gets them. It replaces opening `getUpdates` in a browser,
+  which left the token in the browser's history.
+- **`vidette validate --env-file`**, as `serve` reads it: a config whose secrets are
+  `${VAR}`s now checks out without exporting them into the shell.
 - **A landing page** in `site/` ([site/README.md](site/README.md)): five screens, one
   static page with no scripts, web fonts or requests to other origins (a CSP says so),
   the first measured precision with its dataset size, and a `pages.yml` workflow that
@@ -805,6 +820,12 @@ released; no images published from it; the last release is v0.1.3.
   Setup pages. Dependencies `numpy` and `onnxruntime`.
 
 ### Fixed
+- **The install docs, for people and for agents:** `docs/getting-started.md` clones the
+  `v0.2` branch like the README; the launchd templates read `telegram.env` like every doc
+  (they said `vidette.env`) and are filled in from the checkout's root instead of a fixed
+  `~/development/vidette`; the docs `cd` into "your checkout"; the README names Node.js 20;
+  the camera's address and the bot token are typed into an editor rather than on a command
+  line the shell's history keeps.
 - **A base station's camera: early windows with a picture, clips from the right stretch**
   ([ADR-0050](docs/architecture/adr/0050-a-base-stations-ring-keeps-the-picture-alone.md)).
   Its sound and picture are stamped on clocks that drift apart (the yard: 137 s → 146 s in

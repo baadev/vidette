@@ -40,7 +40,7 @@ labelled clips and `vidette eval --people`.
 ## Set up
 
 ```bash
-cd ~/development/vidette/server
+cd vidette/server               # in your checkout
 uv sync --extra people          # or: pip install 'vidette[people]'  (OpenCV, numpy)
 uv run vidette people models    # once: YuNet (MIT) + SFace (Apache-2.0), 39 MB, sha256-checked
 ```

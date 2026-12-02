@@ -18,21 +18,40 @@ clips, which the buttons now help collect.
 1. **Create a bot** with [@BotFather](https://t.me/BotFather) and keep its token out of
    the config. If you want topics ("Alerts", "Digest") in a private chat, turn on topics
    for the bot in BotFather and create them in the chat.
-2. **Find the chat ids** of the people who may use the bot (each person writes to the
-   bot once; `getUpdates` shows `chat.id`), and the topic ids (`message_thread_id`).
-3. **A `KEY=VALUE` file, readable by you only:**
+2. **A `KEY=VALUE` file, readable by you only**, with the token for now. Open it in an
+   editor rather than pasting the token into a command line, where the shell's history
+   keeps it:
 
    ```bash
-   cat > ~/.config/vidette/telegram.env <<'EOF'
-   VIDETTE_TELEGRAM_BOT_TOKEN=<token from BotFather>
-   VIDETTE_TELEGRAM_ALLOWED_CHATS=111111111,222222222
-   VIDETTE_TELEGRAM_TOPICS=111111111:alerts=2,digest=3;222222222:alerts=2,digest=3
-   EOF
-   chmod 600 ~/.config/vidette/telegram.env
+   mkdir -p ~/.config/vidette
+   touch ~/.config/vidette/telegram.env && chmod 600 ~/.config/vidette/telegram.env
+   ${EDITOR:-nano} ~/.config/vidette/telegram.env
+   #   VIDETTE_TELEGRAM_BOT_TOKEN=<token from BotFather>
    ```
 
    `vidette serve --env-file` reads it as plain assignments, not shell: `;` and `$` in a
    value are kept as they are. Variables already set in the environment win.
+3. **The chat ids.** Everyone who may use the bot writes to it once (in a group, mention
+   the bot; in a chat with topics, write in each topic the bot should use). Then, while
+   no `vidette serve` runs for this bot:
+
+   ```bash
+   cd vidette/server               # in your checkout
+   uv run vidette telegram --env-file ~/.config/vidette/telegram.env chats
+   #   bot      @your_bot
+   #   chats    that wrote to the bot (id, type, name, topics seen):
+   #     111111111  private  Sam  topics: 2, 3
+   #   For the env file: VIDETTE_TELEGRAM_ALLOWED_CHATS=111111111
+   ```
+
+   It reads the messages Telegram keeps for a bot (up to 24 hours) without confirming
+   them, and needs only the token. Add the ids, and the topic ids if you use topics, to
+   the same file:
+
+   ```
+   VIDETTE_TELEGRAM_ALLOWED_CHATS=111111111,222222222
+   VIDETTE_TELEGRAM_TOPICS=111111111:alerts=2,digest=3;222222222:alerts=2,digest=3
+   ```
 4. **The config.** Keep the service's config in its own file (here
    `~/.config/vidette/serve.yaml`): the command-line tools read
    `~/.config/vidette/vidette.yaml` by default, and a `${VAR}` they cannot resolve stops
@@ -55,7 +74,7 @@ clips, which the buttons now help collect.
    put it):
 
    ```bash
-   cd ~/development/vidette/server
+   cd vidette/server               # in your checkout
    uv run vidette telegram --config ~/.config/vidette/serve.yaml \
      --env-file ~/.config/vidette/telegram.env check
    #   bot      @your_bot

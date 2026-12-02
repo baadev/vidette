@@ -17,7 +17,7 @@ clips, the bot's review on a test deployment.
 ## The loop
 
 ```bash
-cd ~/development/vidette/server
+cd vidette/server               # in your checkout
 
 # 1. Draft every clip under clips/ that has no entry yet (default backend: see vlm.md)
 uv run vidette label draft ~/vidette-data/front-door

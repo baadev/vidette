@@ -179,6 +179,11 @@ precision · recall · false alarms/day · cost"]
 
 You need [uv](https://docs.astral.sh/uv/) and a checkout of the `v0.2` branch.
 
+> **Or with a coding agent:** [skills/vidette-setup](skills/vidette-setup/SKILL.md) walks
+> Claude Code, Codex or another agent through the steps below, checking each one. You
+> type the camera's password, the bot's token and any API key into the files yourself;
+> the agent never sees them.
+
 ### Without a camera, in five minutes
 
 ```bash
@@ -199,18 +204,24 @@ synthetic set. Its numbers mean nothing; it shows the format.
 
 Also needed: ffmpeg, an RTSP camera, a vision model behind an OpenAI-compatible API (for
 example `ollama pull qwen2.5vl:7b`), a Telegram bot from
-[@BotFather](https://t.me/BotFather) and Node.js for the web app.
+[@BotFather](https://t.me/BotFather) and Node.js 20 or newer for the web app.
 
-1. **The camera's address**, readable by you only:
+1. **The camera's address**, readable by you only. Type it in an editor rather than on
+   the command line, where the shell's history would keep the password:
 
    ```bash
    mkdir -p ~/.config/vidette
-   printf '%s\n' 'rtsp://USER:PASSWORD@192.0.2.10:554/live0' > ~/.config/vidette/rtsp-url
-   chmod 600 ~/.config/vidette/rtsp-url
+   touch ~/.config/vidette/rtsp-url && chmod 600 ~/.config/vidette/rtsp-url
+   ${EDITOR:-nano} ~/.config/vidette/rtsp-url
+   #   rtsp://USER:PASSWORD@192.0.2.10:554/live0
    ```
 
-2. **The bot's token and your chat id** ([how to find it](docs/telegram.md#set-up)) in
-   `~/.config/vidette/telegram.env` (`chmod 600`):
+   Where a camera's RTSP address comes from: [collect.md](docs/collect.md#setup-macos-a-battery-camera-with-nas-rtsp).
+
+2. **The bot's token and your chat id** in `~/.config/vidette/telegram.env`
+   (`chmod 600`). Put the token in first, write to the bot once, and
+   `uv run vidette telegram --env-file ~/.config/vidette/telegram.env chats` (from
+   `vidette/server`) prints your chat id ([details](docs/telegram.md#set-up)):
 
    ```
    VIDETTE_TELEGRAM_BOT_TOKEN=<token from BotFather>
@@ -266,6 +277,8 @@ example `ollama pull qwen2.5vl:7b`), a Telegram bot from
 
    ```bash
    (cd ../web && npm ci && npm run build)
+   uv run vidette validate ~/.config/vidette/serve.yaml \
+       --env-file ~/.config/vidette/telegram.env
    uv run vidette telegram --config ~/.config/vidette/serve.yaml \
        --env-file ~/.config/vidette/telegram.env check
    VIDETTE_WEB_DIST="$PWD/../web/dist" uv run vidette serve --host 127.0.0.1 \

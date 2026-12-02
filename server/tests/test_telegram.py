@@ -1475,6 +1475,60 @@ def test_check_prints_counts_not_ids(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert str(OWNER) not in out and TOKEN not in out
 
 
+def _run_chats(tmp_path: Path, url: str) -> int:
+    env = tmp_path / "telegram.env"
+    env.write_text(f"VIDETTE_TELEGRAM_BOT_TOKEN={TOKEN}\n")
+    env.chmod(0o600)
+    os.environ.pop("VIDETTE_TELEGRAM_BOT_TOKEN", None)
+    try:
+        return main(["telegram", "--env-file", str(env), "chats", "--api-url", url])
+    finally:
+        os.environ.pop("VIDETTE_TELEGRAM_BOT_TOKEN", None)
+
+
+def test_chats_prints_the_ids_to_allow_without_a_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeTelegram()
+    group = -1001234567890
+    sam = {"id": OWNER, "type": "private", "first_name": "Sam"}
+    home = {"id": group, "type": "supergroup", "title": "Home"}
+    fake.updates = [
+        {"update_id": 1, "message": {"message_id": 1, "text": "hi", "chat": sam}},
+        {"update_id": 2, "message": {"message_id": 2, "text": "@fake_vidette_bot hi",
+                                     "message_thread_id": 3, "is_topic_message": True,
+                                     "chat": home}},
+        {"update_id": 3, "message": {"message_id": 3, "text": "again", "chat": sam}},
+    ]  # fmt: skip
+    with fake.serve() as url:
+        assert _run_chats(tmp_path, url) == 0
+    out = capsys.readouterr().out
+    assert "@fake_vidette_bot" in out and TOKEN not in out
+    assert f"{OWNER}  private  Sam  topics: -" in out
+    assert f"{group}  supergroup  Home  topics: 3" in out
+    assert f"VIDETTE_TELEGRAM_ALLOWED_CHATS={OWNER},{group}" in out
+    assert not fake.last("getUpdates").params.get("offset")  # nothing confirmed
+
+
+def test_chats_explains_an_empty_inbox_and_a_running_service(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeTelegram()
+    with fake.serve() as url:
+        assert _run_chats(tmp_path, url) == 0
+        assert "nobody wrote to the bot" in capsys.readouterr().out
+        fake.fail("getUpdates", 409, "Conflict: terminated by other getUpdates request")
+        assert _run_chats(tmp_path, url) == 1
+    err = capsys.readouterr().err
+    assert "a running `vidette serve`" in err and TOKEN not in err
+
+
+def test_chats_needs_the_token(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    os.environ.pop("VIDETTE_TELEGRAM_BOT_TOKEN", None)
+    assert main(["telegram", "chats"]) == 2
+    assert "VIDETTE_TELEGRAM_BOT_TOKEN is not set" in capsys.readouterr().err
+
+
 def test_verdict_type_carries_level_and_persons() -> None:
     verdict = Verdict(alert=True, label="x", level="critical", persons=2)
     assert verdict.model_dump()["level"] == "critical"

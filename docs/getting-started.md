@@ -15,7 +15,7 @@ camera.
 Needs [uv](https://docs.astral.sh/uv/) and a checkout:
 
 ```bash
-git clone https://github.com/baadev/vidette && cd vidette/server
+git clone -b v0.2 https://github.com/baadev/vidette && cd vidette/server
 uv sync --locked
 uv run vidette eval ../datasets/synthetic-sample
 ```
