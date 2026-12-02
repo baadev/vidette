@@ -18,124 +18,11 @@
 
 <svg class="sprite" aria-hidden="true" focusable="false">
   <defs>
-    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="1.6"/></filter>
-    <filter id="glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="3"/></filter>
-    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#f4f7f8" stop-opacity=".55"/>
-      <stop offset="1" stop-color="#f4f7f8" stop-opacity="0"/>
-    </linearGradient>
-
     <!-- the Vidette mark, as in the web app -->
     <symbol id="mark" viewBox="0 0 64 64">
       <rect width="64" height="64" rx="14" fill="#0B0E14"/>
       <path d="M14 24 L32 46 L50 24" fill="none" stroke="#F0A63C" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
       <circle cx="32" cy="26" r="5" fill="#F0A63C"/>
-    </symbol>
-
-    <!-- a generic camera app icon for the notification pile -->
-    <symbol id="i-app" viewBox="0 0 24 24">
-      <rect x="3" y="7" width="13" height="10" rx="2.5" fill="#e9eef2"/>
-      <path d="M16 11l5-3v8l-5-3z" fill="#e9eef2"/>
-    </symbol>
-
-    <!-- thumbnails: what the camera saw, drawn in infrared grey -->
-    <symbol id="t-moth" viewBox="0 0 48 48">
-      <rect width="48" height="48" fill="#3a4347"/>
-      <rect y="32" width="48" height="16" fill="#2a3135"/>
-      <g filter="url(#soft)" fill="#eef2f3" opacity=".9">
-        <ellipse cx="16" cy="19" rx="13" ry="8" transform="rotate(-28 16 19)"/>
-        <ellipse cx="32" cy="19" rx="13" ry="8" transform="rotate(28 32 19)"/>
-        <ellipse cx="24" cy="23" rx="3" ry="10"/>
-      </g>
-    </symbol>
-    <symbol id="t-cat" viewBox="0 0 48 48">
-      <rect width="48" height="48" fill="#1c2124"/>
-      <rect y="37" width="48" height="11" fill="#262c30"/>
-      <g fill="#5d686e">
-        <ellipse cx="24" cy="32" rx="8" ry="8.5"/>
-        <circle cx="24" cy="20" r="6"/>
-        <path d="M18.4 18.2 L18.8 11.6 L22.6 15.6 Z M29.6 18.2 L29.2 11.6 L25.4 15.6 Z"/>
-      </g>
-      <path d="M31 37 C38 38 38 31 35 28" fill="none" stroke="#5d686e" stroke-width="2.4" stroke-linecap="round"/>
-      <circle cx="21.8" cy="20.2" r="1.4" fill="#f6fafb"/>
-      <circle cx="26.2" cy="20.2" r="1.4" fill="#f6fafb"/>
-    </symbol>
-    <symbol id="t-lights" viewBox="0 0 48 48">
-      <rect width="48" height="48" fill="#15191b"/>
-      <rect y="34" width="48" height="14" fill="#1d2225"/>
-      <polygon points="6,27 48,12 48,44" fill="url(#beam)"/>
-      <g filter="url(#glow)" fill="#ffffff"><circle cx="8" cy="27" r="5"/><circle cx="20" cy="28" r="5"/></g>
-      <circle cx="8" cy="27" r="3" fill="#ffffff"/><circle cx="20" cy="28" r="3" fill="#ffffff"/>
-    </symbol>
-    <symbol id="t-person" viewBox="0 0 48 48">
-      <rect width="48" height="48" fill="#2c3337"/>
-      <rect x="27" y="9" width="14" height="29" fill="#1b2023"/>
-      <rect y="38" width="48" height="10" fill="#202528"/>
-      <g fill="#7a8489">
-        <circle cx="21" cy="18" r="3.2"/>
-        <path d="M17.6 22.5h6.8l1 9.5h-8.8z"/>
-        <path d="M17.8 31.6h3.2v6.4h-3.2zM21.6 31.6h3.2v6.4h-3.2z"/>
-        <path d="M24 23.5l4.2 3.2-.9 1.2-4.2-2.8z"/>
-      </g>
-    </symbol>
-    <symbol id="t-spider" viewBox="0 0 48 48">
-      <rect width="48" height="48" fill="#343c40"/>
-      <rect y="34" width="48" height="14" fill="#283034"/>
-      <g fill="none" stroke="#dfe6e8" stroke-width=".8" opacity=".75">
-        <path d="M30 14L2 2M30 14L48 0M30 14L48 30M30 14L10 48M30 14L0 22M30 14L36 48"/>
-        <path d="M18 9 Q23 18 25 24 Q32 21 40 21 Q37 13 40 6 Q33 9 26 4 Q24 8 18 9Z"/>
-        <path d="M8 6 Q18 20 21 34 Q34 28 48 26"/>
-      </g>
-      <g filter="url(#soft)" fill="#eef2f3"><circle cx="30" cy="14" r="4"/></g>
-      <g stroke="#eef2f3" stroke-width="1.2" opacity=".9">
-        <path d="M26 10l-4-4M34 10l4-4M26 18l-4 4M34 18l4 4M25 14h-5M35 14h5"/>
-      </g>
-    </symbol>
-    <symbol id="t-branch" viewBox="0 0 48 48">
-      <rect width="48" height="48" fill="#1e2427"/>
-      <rect y="36" width="48" height="12" fill="#23292c"/>
-      <g filter="url(#soft)" opacity=".8">
-        <path d="M-2 8 Q18 18 46 6" stroke="#a9b4b9" stroke-width="2.5" fill="none"/>
-        <g fill="#a9b4b9">
-          <ellipse cx="10" cy="16" rx="5" ry="2.5" transform="rotate(30 10 16)"/>
-          <ellipse cx="20" cy="18" rx="5" ry="2.5" transform="rotate(-20 20 18)"/>
-          <ellipse cx="30" cy="16" rx="5" ry="2.5" transform="rotate(25 30 16)"/>
-          <ellipse cx="38" cy="12" rx="5" ry="2.5" transform="rotate(-30 38 12)"/>
-          <ellipse cx="25" cy="23" rx="4" ry="2" transform="rotate(10 25 23)"/>
-        </g>
-      </g>
-    </symbol>
-
-    <!-- objects for "how it works" and "what you need" -->
-    <symbol id="i-camera" viewBox="0 0 160 110">
-      <g fill="none" stroke="#c7d1d8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
-        <rect x="132" y="22" width="12" height="46" rx="3" fill="#1a2733"/>
-        <path d="M132 45h-14l-10 12"/>
-        <g transform="rotate(14 78 52)">
-          <path d="M30 30h84" />
-          <rect x="34" y="34" width="82" height="34" rx="11" fill="#1a2733"/>
-          <circle cx="47" cy="51" r="11" fill="#0d151d"/>
-          <circle cx="47" cy="51" r="4.5" fill="#2f4152" stroke="none"/>
-          <circle cx="44" cy="48" r="1.6" fill="#e9eef2" stroke="none"/>
-          <path d="M70 61h30" opacity=".5"/>
-        </g>
-      </g>
-    </symbol>
-    <symbol id="i-mac" viewBox="0 0 160 110">
-      <g stroke="#c7d1d8" stroke-width="2.5" stroke-linejoin="round">
-        <path d="M18 58 L80 38 L142 58 L80 78 Z" fill="#253241"/>
-        <path d="M18 58 V68 L80 88 V78 Z" fill="#1a2531"/>
-        <path d="M142 58 V68 L80 88 V78 Z" fill="#141e29"/>
-      </g>
-      <circle cx="120" cy="72.5" r="9" fill="#f0a63c" opacity=".55" filter="url(#glow)"/>
-      <circle cx="120" cy="72.5" r="3.2" fill="#f0a63c"/>
-    </symbol>
-    <symbol id="i-plane" viewBox="0 0 160 110">
-      <g stroke="#c7d1d8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
-        <path d="M28 58 L134 20 L108 90 L84 70 Z" fill="#253241"/>
-        <path d="M134 20 L84 70 L80 92 L96 78" fill="#1a2531"/>
-      </g>
-      <path d="M20 84 q14 -6 30 4" fill="none" stroke="#c7d1d8" stroke-width="2" stroke-dasharray="3 6" stroke-linecap="round" opacity=".6"/>
     </symbol>
   </defs>
 </svg>
@@ -157,98 +44,10 @@
 
   <div class="scene">
     <figure class="cam">
-      <svg class="cam__view" viewBox="0 0 640 360" role="img" aria-labelledby="cam-t">
-        <title id="cam-t">Drawing of a night camera view: a front door under a porch lamp, a hooded figure reaching for the handle, a cat by the fence.</title>
-        <defs>
-          <radialGradient id="lamp" cx="499" cy="82" r="320" gradientUnits="userSpaceOnUse">
-            <stop offset="0" stop-color="#f4f7f8" stop-opacity=".9"/>
-            <stop offset=".08" stop-color="#dfe6e9" stop-opacity=".55"/>
-            <stop offset=".35" stop-color="#a4afb5" stop-opacity=".16"/>
-            <stop offset="1" stop-color="#a4afb5" stop-opacity="0"/>
-          </radialGradient>
-          <radialGradient id="vig" cx="50%" cy="48%" r="72%">
-            <stop offset=".55" stop-color="#000" stop-opacity="0"/>
-            <stop offset="1" stop-color="#000" stop-opacity=".62"/>
-          </radialGradient>
-          <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#394146"/>
-            <stop offset="1" stop-color="#2b3236"/>
-          </linearGradient>
-          <linearGradient id="coat" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#a3adb2"/>
-            <stop offset=".5" stop-color="#7b868b"/>
-            <stop offset="1" stop-color="#576166"/>
-          </linearGradient>
-          <filter id="grain" x="0" y="0" width="100%" height="100%">
-            <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch"/>
-            <feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .9 -.38"/>
-          </filter>
-        </defs>
-
-        <rect width="640" height="360" fill="#15191c"/>
-        <!-- garden and fence -->
-        <g fill="#22282b">
-          <rect x="6" y="168" width="12" height="114"/><rect x="26" y="168" width="12" height="114"/>
-          <rect x="46" y="168" width="12" height="114"/><rect x="66" y="168" width="12" height="114"/>
-          <rect x="86" y="168" width="12" height="114"/><rect x="106" y="168" width="12" height="114"/>
-          <rect x="126" y="168" width="12" height="114"/>
-        </g>
-        <rect x="0" y="194" width="150" height="6" fill="#283034"/>
-        <ellipse cx="44" cy="276" rx="74" ry="32" fill="#1b2023"/>
-        <!-- the house -->
-        <rect x="150" y="0" width="490" height="282" fill="url(#wall)"/>
-        <rect x="150" y="0" width="9" height="282" fill="#454e53"/>
-        <g stroke="#2f363a" stroke-width="2">
-          <path d="M150 22H640M150 46H640M150 70H640M150 94H352M478 94H520M612 94H640M150 118H352M478 118H520M612 118H640M150 142H352M478 142H520M612 142H640M150 166H352M478 166H520M612 166H640M150 190H352M478 190H640M150 214H352M478 214H640M150 238H352M478 238H640M150 262H352M478 262H640"/>
-        </g>
-        <rect x="352" y="88" width="126" height="184" fill="#4b545a"/>
-        <rect x="362" y="98" width="106" height="174" fill="#1f2529"/>
-        <rect x="380" y="114" width="70" height="44" rx="2" fill="#13171a"/>
-        <path d="M415 114v44M380 136h70" stroke="#2b3236" stroke-width="3"/>
-        <rect x="370" y="184" width="16" height="5" rx="2" fill="#dde4e7"/>
-        <rect x="368" y="180" width="5" height="13" rx="2" fill="#aab4b9"/>
-        <rect x="520" y="92" width="92" height="108" fill="#4b545a"/>
-        <rect x="527" y="99" width="78" height="94" fill="#13171a"/>
-        <path d="M566 99v94M527 146h78" stroke="#394146" stroke-width="3"/>
-        <!-- porch lamp -->
-        <rect x="496" y="60" width="6" height="10" fill="#5b656b"/>
-        <rect x="493" y="70" width="12" height="20" rx="3" fill="#eef3f5"/>
-        <!-- porch and steps -->
-        <rect x="150" y="270" width="490" height="12" fill="#3b4348"/>
-        <rect x="0" y="282" width="640" height="78" fill="#1d2225"/>
-        <rect x="300" y="282" width="230" height="16" fill="#363d42"/>
-        <rect x="286" y="298" width="258" height="18" fill="#2d3438"/>
-        <rect x="272" y="316" width="286" height="22" fill="#262c30"/>
-        <!-- the person -->
-        <g>
-          <path d="M321 214 L336 214 L333 268 L320 268 Z M339 214 L354 214 L358 268 L345 268 Z" fill="#4a5358"/>
-          <ellipse cx="327" cy="270" rx="10" ry="3.5" fill="#3a4246"/>
-          <ellipse cx="353" cy="270" rx="10" ry="3.5" fill="#3a4246"/>
-          <path d="M321 163 Q337 153 352 162 L356 217 L317 217 Z" fill="url(#coat)"/>
-          <path d="M321 168 L317 206" fill="none" stroke="#5f696e" stroke-width="10" stroke-linecap="round"/>
-          <path d="M349 166 L360 178 L369 186" fill="none" stroke="#8d989d" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="371" cy="186.5" r="4.5" fill="#c3ccd0"/>
-          <path d="M322 149 Q316 127 333 121 Q351 117 354 138 L355 150 Q352 160 338 161 Q325 161 322 149 Z" fill="#717c84"/>
-          <path d="M345 128 Q354 132 354 142 L355 150 Q352 156 346 156 Q349 142 345 128 Z" fill="#c9d1d5"/>
-        </g>
-        <!-- the cat by the fence, eyes shining in infrared -->
-        <g fill="#3a4246">
-          <ellipse cx="102" cy="301" rx="11" ry="12"/>
-          <circle cx="102" cy="284" r="8"/>
-          <path d="M94.5 281 L95 272 L100 277 Z M109.5 281 L109 272 L104 277 Z"/>
-        </g>
-        <path d="M112 309 C122 311 122 300 118 296" fill="none" stroke="#3a4246" stroke-width="3" stroke-linecap="round"/>
-        <circle cx="99" cy="284" r="1.9" fill="#f6fafb"/>
-        <circle cx="105" cy="284" r="1.9" fill="#f6fafb"/>
-
-        <rect width="640" height="360" fill="url(#lamp)"/>
-        <rect width="640" height="360" filter="url(#grain)" opacity=".35"/>
-        <rect width="640" height="360" fill="url(#vig)"/>
-        <g class="cam__osd" fill="#eef2f4">
-          <text x="18" y="30">FRONT DOOR</text>
-          <text x="622" y="30" text-anchor="end">02:14:07</text>
-        </g>
-      </svg>
+      <picture>
+        <source type="image/avif" srcset="img/porch-person-640.avif 640w, img/porch-person-1024.avif 1024w, img/porch-person-1376.avif 1376w" sizes="(max-width: 640px) calc(100vw - 32px), (max-width: 900px) 66vw, 574px">
+        <img class="cam__view" src="img/porch-person-1024.jpg" srcset="img/porch-person-640.jpg 640w, img/porch-person-1024.jpg 1024w, img/porch-person-1376.jpg 1376w" sizes="(max-width: 640px) calc(100vw - 32px), (max-width: 900px) 66vw, 574px" width="1376" height="768" fetchpriority="high" decoding="async" alt="Generated image, not real footage: a night infrared camera frame labelled FRONT DOOR 02:14:07. A person in a hood with a backpack, seen from behind, holds the handle of the front door.">
+      </picture>
     </figure>
 
     <figure class="tg tg--hero" aria-label="Illustration of a Vidette alert in Telegram">
@@ -267,7 +66,7 @@
       </div>
     </figure>
   </div>
-  <p class="scene__note">A drawing with staged data, not a real alert.</p>
+  <p class="scene__note">Generated image, not real footage. The alert is a mock-up with staged data.</p>
 
   <div class="cta">
     <a class="cta__button" href="https://github.com/baadev/vidette/tree/v0.2">Get it on GitHub</a>
@@ -280,47 +79,57 @@
 <section class="screen noise" id="noise" aria-labelledby="noise-h">
   <div class="noise__text">
     <h2 id="noise-h" class="noise__title"><span>Motion detected.</span> <span>Motion detected.</span> <span>Motion detected.</span></h2>
-    <p>A moth on the lens. The neighbour’s cat. Headlights across the drive. To the camera it is all motion, so the phone buzzes for all of it, and within a week nobody looks.</p>
+    <p>A moth on the lens, a spider, rain, headlights from the street, a cat on the porch. To the camera it is all motion, so the phone buzzes for every one of them, and within a week nobody looks.</p>
     <p class="noise__kicker">One of these was someone trying the door.</p>
   </div>
 
-  <ol class="pile" aria-label="Illustration: one night of camera notifications">
-    <li class="note">
-      <svg class="note__app" aria-hidden="true"><use href="#i-app"/></svg>
-      <p class="note__text"><b>Garden</b><time>04:47</time><span>Motion detected</span></p>
-      <svg class="note__thumb" role="img" aria-label="a branch in the wind"><use href="#t-branch"/></svg>
-    </li>
-    <li class="note">
-      <svg class="note__app" aria-hidden="true"><use href="#i-app"/></svg>
-      <p class="note__text"><b>Front door</b><time>03:05</time><span>Motion detected</span></p>
-      <svg class="note__thumb" role="img" aria-label="a spider on the lens"><use href="#t-spider"/></svg>
-    </li>
-    <li class="note">
-      <svg class="note__app" aria-hidden="true"><use href="#i-app"/></svg>
-      <p class="note__text"><b>Front door</b><time>02:14</time><span>Motion detected</span></p>
-      <svg class="note__thumb" role="img" aria-label="a small figure at the door"><use href="#t-person"/></svg>
-    </li>
-    <li class="note">
-      <svg class="note__app" aria-hidden="true"><use href="#i-app"/></svg>
-      <p class="note__text"><b>Driveway</b><time>01:12</time><span>Motion detected</span></p>
-      <svg class="note__thumb" role="img" aria-label="headlights"><use href="#t-lights"/></svg>
-    </li>
-    <li class="note">
-      <svg class="note__app" aria-hidden="true"><use href="#i-app"/></svg>
-      <p class="note__text"><b>Garden</b><time>00:26</time><span>Motion detected</span></p>
-      <svg class="note__thumb" role="img" aria-label="a cat"><use href="#t-cat"/></svg>
-    </li>
-    <li class="note">
-      <svg class="note__app" aria-hidden="true"><use href="#i-app"/></svg>
-      <p class="note__text"><b>Driveway</b><time>23:58</time><span>Motion detected</span></p>
-      <svg class="note__thumb" role="img" aria-label="headlights"><use href="#t-lights"/></svg>
-    </li>
-    <li class="note">
-      <svg class="note__app" aria-hidden="true"><use href="#i-app"/></svg>
-      <p class="note__text"><b>Front door</b><time>23:41</time><span>Motion detected</span></p>
-      <svg class="note__thumb" role="img" aria-label="a moth on the lens"><use href="#t-moth"/></svg>
-    </li>
-  </ol>
+  <figure class="night">
+    <ol class="night__grid" aria-label="One night of the front door camera, newest first">
+      <li class="event">
+        <picture>
+          <source type="image/avif" srcset="img/porch-rain-320.avif 320w, img/porch-rain-640.avif 640w" sizes="(max-width: 860px) calc(50vw - 24px), 230px">
+          <img src="img/porch-rain-320.jpg" srcset="img/porch-rain-320.jpg 320w, img/porch-rain-640.jpg 640w" sizes="(max-width: 860px) calc(50vw - 24px), 230px" width="640" height="357" loading="lazy" decoding="async" alt="Generated frame of the front door camera at 04:47: rain on the lens and the porch.">
+        </picture>
+        <p><span>Motion detected</span><time>04:47</time></p>
+      </li>
+      <li class="event">
+        <picture>
+          <source type="image/avif" srcset="img/porch-spider-320.avif 320w, img/porch-spider-640.avif 640w" sizes="(max-width: 860px) calc(50vw - 24px), 230px">
+          <img src="img/porch-spider-320.jpg" srcset="img/porch-spider-320.jpg 320w, img/porch-spider-640.jpg 640w" sizes="(max-width: 860px) calc(50vw - 24px), 230px" width="640" height="357" loading="lazy" decoding="async" alt="Generated frame of the front door camera at 03:05: a spider right in front of the lens.">
+        </picture>
+        <p><span>Motion detected</span><time>03:05</time></p>
+      </li>
+      <li class="event">
+        <picture>
+          <source type="image/avif" srcset="img/porch-person-320.avif 320w, img/porch-person-640.avif 640w" sizes="(max-width: 860px) calc(50vw - 24px), 230px">
+          <img src="img/porch-person-320.jpg" srcset="img/porch-person-320.jpg 320w, img/porch-person-640.jpg 640w" sizes="(max-width: 860px) calc(50vw - 24px), 230px" width="640" height="357" loading="lazy" decoding="async" alt="Generated frame of the front door camera at 02:14: a person at the door, the same frame as above.">
+        </picture>
+        <p><span>Motion detected</span><time>02:14</time></p>
+      </li>
+      <li class="event">
+        <picture>
+          <source type="image/avif" srcset="img/porch-headlights-320.avif 320w, img/porch-headlights-640.avif 640w" sizes="(max-width: 860px) calc(50vw - 24px), 230px">
+          <img src="img/porch-headlights-320.jpg" srcset="img/porch-headlights-320.jpg 320w, img/porch-headlights-640.jpg 640w" sizes="(max-width: 860px) calc(50vw - 24px), 230px" width="640" height="357" loading="lazy" decoding="async" alt="Generated frame of the front door camera at 01:12: headlights from the street.">
+        </picture>
+        <p><span>Motion detected</span><time>01:12</time></p>
+      </li>
+      <li class="event">
+        <picture>
+          <source type="image/avif" srcset="img/porch-cat-320.avif 320w, img/porch-cat-640.avif 640w" sizes="(max-width: 860px) calc(50vw - 24px), 230px">
+          <img src="img/porch-cat-320.jpg" srcset="img/porch-cat-320.jpg 320w, img/porch-cat-640.jpg 640w" sizes="(max-width: 860px) calc(50vw - 24px), 230px" width="640" height="357" loading="lazy" decoding="async" alt="Generated frame of the front door camera at 00:26: a cat on the porch.">
+        </picture>
+        <p><span>Motion detected</span><time>00:26</time></p>
+      </li>
+      <li class="event">
+        <picture>
+          <source type="image/avif" srcset="img/porch-moth-320.avif 320w, img/porch-moth-640.avif 640w" sizes="(max-width: 860px) calc(50vw - 24px), 230px">
+          <img src="img/porch-moth-320.jpg" srcset="img/porch-moth-320.jpg 320w, img/porch-moth-640.jpg 640w" sizes="(max-width: 860px) calc(50vw - 24px), 230px" width="640" height="357" loading="lazy" decoding="async" alt="Generated frame of the front door camera at 23:41: a moth right in front of the lens.">
+        </picture>
+        <p><span>Motion detected</span><time>23:41</time></p>
+      </li>
+    </ol>
+    <figcaption class="frame__note">Generated images, not real footage.</figcaption>
+  </figure>
 </section>
 
 <!-- 3. How it works -->
@@ -328,7 +137,15 @@
   <h2 id="how-h" class="how__title">A camera, a rule in plain words, and Telegram.</h2>
   <ol class="steps">
     <li class="step">
-      <div class="step__obj"><svg class="step__icon" role="img" aria-label="A security camera on a wall"><use href="#i-camera"/></svg></div>
+      <div class="step__obj">
+        <figure class="shot">
+          <picture>
+            <source type="image/avif" srcset="img/driveway-camera-400.avif 400w, img/driveway-camera-800.avif 800w" sizes="(max-width: 860px) min(calc(100vw - 32px), 480px), 330px">
+            <img src="img/driveway-camera-400.jpg" srcset="img/driveway-camera-400.jpg 400w, img/driveway-camera-800.jpg 800w" sizes="(max-width: 860px) min(calc(100vw - 32px), 480px), 330px" width="800" height="447" loading="lazy" decoding="async" alt="Generated image, not real footage: a night infrared frame labelled DRIVEWAY 02:14:05. A small white security camera under the eave, the empty driveway and the porch beyond.">
+          </picture>
+          <figcaption class="frame__note">Generated image, not real footage.</figcaption>
+        </figure>
+      </div>
       <h3>Your camera</h3>
       <p>Vidette takes its clips over RTSP, the camera’s own video stream on your home network, and keeps them on your Mac.</p>
     </li>
@@ -404,23 +221,29 @@
 <!-- 5. What you need, whether it fits, privacy -->
 <section class="screen need" id="need" aria-labelledby="need-h">
   <h2 id="need-h" class="need__title">What you need</h2>
-  <ul class="kit">
-    <li>
-      <svg class="kit__icon" aria-hidden="true"><use href="#i-mac"/></svg>
-      <h3>A Mac that stays on</h3>
-      <p>It does the watching. With Apple silicon and memory to spare, the vision model runs on it too; otherwise you can switch on a cloud one.</p>
-    </li>
-    <li>
-      <svg class="kit__icon" aria-hidden="true"><use href="#i-camera"/></svg>
-      <h3>A camera with RTSP</h3>
-      <p>A local video stream. Many Reolink, Tapo and Eufy models have one; it is usually a setting in the camera’s app.</p>
-    </li>
-    <li>
-      <svg class="kit__icon" aria-hidden="true"><use href="#i-plane"/></svg>
-      <h3>Telegram</h3>
-      <p>Alerts come from a bot of your own, and only to the chats you allow.</p>
-    </li>
-  </ul>
+  <div class="need__grid">
+    <figure class="shot need__shot">
+      <picture>
+        <source type="image/avif" srcset="img/office-shelf-640.avif 640w, img/office-shelf-1200.avif 1200w" sizes="(max-width: 860px) calc(100vw - 32px), 600px">
+        <img src="img/office-shelf-640.jpg" srcset="img/office-shelf-640.jpg 640w, img/office-shelf-1200.jpg 1200w" sizes="(max-width: 860px) calc(100vw - 32px), 600px" width="1200" height="670" loading="lazy" decoding="async" alt="Generated image, not real footage: a night infrared frame labelled OFFICE 02:14:07. Two small computers and a Wi-Fi router on a shelf above an empty desk.">
+      </picture>
+      <figcaption class="frame__note">Generated image, not real footage.</figcaption>
+    </figure>
+    <ul class="kit">
+      <li>
+        <h3>A Mac that stays on</h3>
+        <p>It does the watching. With Apple silicon and memory to spare, the vision model runs on it too; otherwise you can switch on a cloud one.</p>
+      </li>
+      <li>
+        <h3>A camera with RTSP</h3>
+        <p>A local video stream. Many Reolink, Tapo and Eufy models have one; it is usually a setting in the camera’s app.</p>
+      </li>
+      <li>
+        <h3>Telegram</h3>
+        <p>Alerts come from a bot of your own, and only to the chats you allow.</p>
+      </li>
+    </ul>
+  </div>
 
   <div class="fine">
     <div class="fit">
