@@ -899,6 +899,7 @@ async def test_status_says_what_a_collector_lost(tmp_path: Path) -> None:
 
 async def test_status_and_the_digest(tmp_path: Path) -> None:
     b = await bot(tmp_path)
+    b.clock[0] = today_at(12)  # "today" must not cross midnight while the test runs
     now = b.clock[0]
     old = now - 1800
     [first] = await alert(b, await event(b, "20261114-170000", started=old))
@@ -913,7 +914,8 @@ async def test_status_and_the_digest(tmp_path: Path) -> None:
     b.clock[0] += 600  # past `collapse`: its own alert
     [second] = await alert(b, await event(b, "20260115-111500", started=now - 60))
 
-    await b.service.handle_update(command("/status", thread=ALERTS, age=-600))
+    age = time.time() - b.clock[0]  # the command is written "now" on the test's clock
+    await b.service.handle_update(command("/status", thread=ALERTS, age=age))
     status, digest = (c.params for c in b.fake.all("sendMessage")[-2:])
     assert "Дверь: 6 событий, тревог 3" in status["text"]
     assert "Последняя тревога" in status["text"] and "критично" in status["text"]
