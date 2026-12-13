@@ -29,6 +29,8 @@ from vidette.collect.continuous import (
     clip_window,
     continuous_command,
     detect_command,
+    event_note,
+    event_reason,
     uncovered,
 )
 from vidette.collect.disk import MB, DiskLimits
@@ -40,6 +42,7 @@ from vidette.collect.motion import (
     MotionEvent,
     MotionSettings,
     Region,
+    StormKind,
     parse_fraction,
 )
 from vidette.collect.ring import Ring, Segment, cut, name_time, output_pattern, plan_cut
@@ -112,11 +115,14 @@ def test_the_clock_alone_never_opens_an_event_but_would_without_the_mask() -> No
         scorer = FrameScorer(MotionSettings(masks=masks))
         detector = MotionDetector(settings, max_event_s=60)
         events = feed(detector, [scorer.area(diff) for diff in ticking])
-        assert len(events) == expected_events, masks
+        assert len([event for event in events if event.storm is None]) == expected_events, masks
         if expected_events:
             # Without the mask the clock is "motion" forever: one capped event, then the
-            # detector waits for a quiet that never comes.
+            # detector waits for a quiet that never comes. In that storm mode three frames
+            # in four change nothing, so the baseline is nothing and every tick is a spike:
+            # spike clips only (at most 12 an hour).
             assert events[0].capped
+            assert all(event.storm is StormKind.spike for event in events[1:])
 
 
 def test_blips_and_light_changes_are_not_events_real_motion_is() -> None:
@@ -148,6 +154,71 @@ def test_motion_longer_than_the_cap_gives_one_capped_event_then_waits_for_quiet(
     events = feed(detector, [0.02] * 4 * 60 + [0.0] * 12 + [0.02] * 8 + [0.0] * 12)
     assert [event.capped for event in events] == [True, False]
     assert events[0].duration_s == pytest.approx(10, abs=0.3)
+
+
+RAIN = 0.03  # changed area of a steady storm
+
+
+def test_a_steady_storm_keeps_only_a_sample_every_ten_minutes() -> None:
+    detector = MotionDetector(MotionSettings(), max_event_s=114)
+    events = feed(detector, [RAIN] * 4 * 60 * 35)  # 35 min of rain
+    assert [event.storm for event in events] == [None] + [StormKind.sample] * 3
+    capped, *samples = events
+    assert capped.capped and capped.end == pytest.approx(1114)
+    for n, sample in enumerate(samples, 1):
+        assert sample.end == pytest.approx(1114 + 600 * n), "10 min after the last clip"
+        assert sample.duration_s == pytest.approx(20) and not sample.capped
+        assert sample.peak_area == pytest.approx(RAIN)
+        assert event_reason(sample) == "storm sample"
+        assert event_note(sample) == " · storm sample"
+    assert detector.saturated
+    report = detector.storm_report()
+    assert report is not None and detector.storm_report() is None, "once a minute"
+    assert report.median == pytest.approx(RAIN) and report.p90 == pytest.approx(RAIN)
+    assert report.threshold == pytest.approx(2.5 * RAIN) and report.spikes == 0
+
+
+def test_a_burst_over_the_storm_gives_one_spike_clip_of_30_s_then_storm_mode_again() -> None:
+    detector = MotionDetector(MotionSettings(), max_event_s=114)
+    areas = (
+        [RAIN] * 4 * 150
+        + [3 * RAIN] * 4  # 1 s: shorter than 1.5 s, not a spike event
+        + [RAIN] * 4 * 30
+        + [2 * RAIN] * 4 * 5  # 5 s at twice the baseline: rain, not a spike
+        + [RAIN] * 4 * 25
+        + [3 * RAIN] * 8  # 2 s at three times the baseline: someone in the rain
+        + [RAIN] * 4 * 60
+    )
+    events = feed(detector, areas)
+    assert [event.storm for event in events] == [None, StormKind.spike]
+    spike = events[1]
+    assert spike.start == pytest.approx(1000 + 211), "from the burst's first frame"
+    assert spike.capped and spike.duration_s == pytest.approx(30)
+    assert spike.peak_area == pytest.approx(3 * RAIN)
+    assert event_reason(spike) == "storm spike"
+    assert event_note(spike) == " · storm spike, capped at 30 s"
+    assert detector.saturated and not detector.busy, "back to storm mode, not idle"
+    # quiet still ends storm mode, and the next motion is an ordinary event
+    events = feed(detector, [0.0] * 12 + [RAIN] * 8 + [0.0] * 12, start=1000 + len(areas) / 4)
+    assert [(event.storm, event.capped) for event in events] == [(None, False)]
+    assert not detector.saturated
+
+
+def test_at_most_12_spike_clips_an_hour_samples_aside() -> None:
+    settings = MotionSettings()
+    burst = [RAIN] * 4 * 58 + [3 * RAIN] * 8  # someone every minute
+    detector = MotionDetector(settings, max_event_s=114)
+    events = feed(detector, [RAIN] * 4 * 120 + burst * 75)  # 77 min
+    spikes = [event.start for event in events if event.storm is StormKind.spike]
+    assert spikes[11] - spikes[0] == pytest.approx(11 * 60), "the first 12, one a minute"
+    assert spikes[12] - spikes[0] >= 3600, "the 13th waits for the hour"
+    assert all(later - first >= 3600 for first, later in zip(spikes, spikes[12:], strict=False))
+    samples = [event.end for event in events if event.storm is StormKind.sample]
+    assert samples and all(spikes[11] < end < spikes[12] for end in samples)
+    # a reconnect (a new detector of the same camera) keeps the camera's hour
+    again = MotionDetector(settings, max_event_s=114, spike_times=detector.spike_times)
+    later = feed(again, [RAIN] * 4 * 120 + burst * 3, start=1000 + 78 * 60)
+    assert [event.storm for event in later] == [None], "only the capped event"
 
 
 def test_flush_closes_an_open_event_and_drops_a_candidate() -> None:

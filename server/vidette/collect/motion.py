@@ -19,8 +19,15 @@ From that changed area per frame to motion events:
 - **Gap.** An open event ends after `gap_s` (default 2 s) without an active frame, so a
   person pausing at the gate stays one event.
 - **Length cap.** An event longer than `max_event_s` is closed there (marked `capped`),
-  and the detector then waits for `gap_s` of quiet before it opens another. A tree in a
-  storm produces one capped clip, not one every two minutes.
+  and the detector is *saturated* until `gap_s` of quiet: a tree in a storm produces one
+  capped clip, not one every two minutes.
+- **Storm mode.** While saturated (heavy rain: motion in most frames for an hour) the
+  gate keeps the median changed area of the last minute as a baseline. A *spike*, a frame
+  between `max(min_area, 2.5 × baseline)` and `max_area`, that lasts 1.5 s (spike frames
+  with no break longer than `gap_s`) opens an event capped at 30 s ("storm spike"); it
+  closes back into saturated. At most 12 spikes an hour per camera. After 10 minutes
+  without a clip a 20 s "storm sample" of the last moments is kept anyway. Every minute
+  the baseline's median and 90th percentile are reported, for tuning the factor.
 - **Masks.** Regions as fractions of the frame the camera sends (before `--rotate`). The
   default masks the top-right strip where Eufy (and most cameras) burn in the date and
   time: the clock changes every second and would otherwise be "motion" forever.
@@ -32,10 +39,22 @@ boring clips (the VLM drafts and the person labelling discard them) than miss a 
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass, field
 from enum import StrEnum
 
 ANALYSIS_WIDTH, ANALYSIS_HEIGHT = 256, 144
+
+# Storm mode: what the gate does while saturated (after a capped event, until quiet).
+STORM_BASELINE_S = 60.0  # the baseline is the median changed area over this many seconds
+STORM_SPIKE_FACTOR = 2.5  # a spike frame changes at least this many times the baseline
+STORM_SPIKE_MIN_S = 1.5  # spike frames (no break longer than gap_s) that open a spike event
+STORM_SPIKE_EVENT_S = 30.0  # a spike event's length cap (instead of max_event_s)
+STORM_SPIKES_PER_HOUR = 12  # spike events per rolling hour per camera; samples not counted
+STORM_SPIKE_WINDOW_S = 3600.0  # the rolling hour of that limit
+STORM_SAMPLE_AFTER_S = 600.0  # no clip for this long while saturated: a storm sample
+STORM_SAMPLE_S = 20.0  # a storm sample: the last this many seconds
+STORM_REPORT_EVERY_S = 60.0  # the baseline's median and p90, for the log
 
 
 class MaskError(ValueError):
@@ -175,6 +194,13 @@ def _runs(mask: bytearray) -> list[tuple[int, int]]:
     return spans
 
 
+class StormKind(StrEnum):
+    """Why a saturated gate kept a clip; the value is the clip's reason."""
+
+    spike = "storm spike"  # a burst well above the storm's baseline
+    sample = "storm sample"  # no clip for a while: the last moments anyway
+
+
 @dataclass(frozen=True)
 class MotionEvent:
     start: float  # wall clock (epoch s) of the first active frame
@@ -182,6 +208,7 @@ class MotionEvent:
     active_s: float  # time covered by active frames
     peak_area: float
     capped: bool  # closed at the length cap while motion went on
+    storm: StormKind | None = None  # kept by storm mode (the gate was saturated)
 
     @property
     def duration_s(self) -> float:
@@ -192,7 +219,22 @@ class _Phase(StrEnum):
     idle = "idle"
     candidate = "candidate"  # active frames seen, not yet min_motion_s of them
     event = "event"
-    saturated = "saturated"  # after a capped event: wait for quiet
+    saturated = "saturated"  # after a capped event: wait for quiet (storm mode)
+    spike_candidate = "spike_candidate"  # saturated, spike frames seen, not yet enough
+    spike_event = "spike_event"  # saturated, a spike event open (capped at 30 s)
+
+
+_STORM_PHASES = (_Phase.saturated, _Phase.spike_candidate, _Phase.spike_event)
+
+
+@dataclass(frozen=True)
+class StormReport:
+    """The storm's changed area over the last `STORM_BASELINE_S` (fractions of the frame)."""
+
+    median: float  # the baseline
+    p90: float
+    threshold: float  # a frame from this area up to max_area is a spike
+    spikes: int  # spike events in the last hour (the limit is STORM_SPIKES_PER_HOUR)
 
 
 @dataclass
@@ -205,21 +247,41 @@ class _Track:
 
 @dataclass
 class MotionDetector:
-    """Turns per-frame changed areas into events. Pure: feed it areas and times."""
+    """Turns per-frame changed areas into events. Pure: feed it areas and times.
+
+    `spike_times` holds when the last hour's spike events opened; pass the same deque to
+    each new detector of a camera so the hourly limit holds across reconnects.
+    """
 
     settings: MotionSettings
     max_event_s: float
+    spike_times: deque[float] = field(default_factory=deque)
     frames: int = 0
     active_frames: int = 0
     light_frames: int = 0
     _phase: _Phase = _Phase.idle
     _track: _Track | None = None
     _last_active: float = field(default=0.0)
+    _recent: deque[tuple[float, float]] = field(default_factory=deque)  # (at, area)
+    _last_clip: float = 0.0  # the last event closed (storm samples count from it)
+    _next_report: float = 0.0
+    _report: StormReport | None = None
 
     @property
     def busy(self) -> bool:
         """An event is open (or about to be): its clip is not decided yet."""
-        return self._phase in (_Phase.candidate, _Phase.event)
+        return self._phase in (_Phase.candidate, _Phase.event, _Phase.spike_event)
+
+    @property
+    def saturated(self) -> bool:
+        """Storm mode: a capped event and no quiet since."""
+        return self._phase in _STORM_PHASES
+
+    def storm_report(self) -> StormReport | None:
+        """Once a minute while saturated: the baseline's statistics (then None until the
+        next minute)."""
+        report, self._report = self._report, None
+        return report
 
     @property
     def open_since(self) -> float | None:
@@ -237,13 +299,13 @@ class MotionDetector:
         if active:
             self.active_frames += 1
         step = 1 / settings.fps
+        recent = self._recent
+        recent.append((at, area))
+        while recent and recent[0][0] <= at - STORM_BASELINE_S:
+            recent.popleft()
 
-        if self._phase is _Phase.saturated:
-            if active:
-                self._last_active = at
-            elif at - self._last_active >= settings.gap_s:
-                self._phase = _Phase.idle
-            return None
+        if self._phase in _STORM_PHASES:
+            return self._feed_storm(area, at, active, step)
 
         if self._phase is _Phase.idle:
             if active:
@@ -262,7 +324,7 @@ class MotionDetector:
                 self._promote()
                 return None
             if at - track.start >= self.max_event_s:
-                self._phase, self._last_active = _Phase.saturated, at
+                self._saturate(at, last_active=at)
                 return self._close(capped=True)
             return None
         if at - track.last_active >= settings.gap_s:
@@ -272,9 +334,105 @@ class MotionDetector:
             self._phase = _Phase.idle
             return self._close(capped=False)
         if self._phase is _Phase.event and at - track.start >= self.max_event_s:
-            self._phase, self._last_active = _Phase.saturated, track.last_active
+            self._saturate(at, last_active=track.last_active)
             return self._close(capped=True)
         return None
+
+    def _saturate(self, at: float, *, last_active: float) -> None:
+        """Into storm mode (an event just closed at its cap, or a spike event did)."""
+        if self._phase not in _STORM_PHASES:
+            self._next_report = at  # the baseline at once, then every minute
+        self._phase, self._last_active, self._last_clip = _Phase.saturated, last_active, at
+
+    def _feed_storm(self, area: float, at: float, active: bool, step: float) -> MotionEvent | None:
+        """Saturated: spikes over the baseline, a sample now and then, quiet ends it."""
+        settings = self.settings
+        if self._phase is _Phase.spike_event:  # an ordinary event, capped at 30 s
+            track = self._track
+            assert track is not None
+            if active:
+                track.last_active = self._last_active = at
+                track.active_s += step
+                track.peak_area = max(track.peak_area, area)
+                if at - track.start >= STORM_SPIKE_EVENT_S:
+                    self._saturate(at, last_active=at)
+                    return self._close(capped=True, storm=StormKind.spike)
+                return None
+            if at - track.last_active >= settings.gap_s:  # quiet: the storm is over
+                self._phase, self._last_clip = _Phase.idle, at
+                return self._close(capped=False, storm=StormKind.spike)
+            if at - track.start >= STORM_SPIKE_EVENT_S:
+                self._saturate(at, last_active=track.last_active)
+                return self._close(capped=True, storm=StormKind.spike)
+            return None
+
+        if active:
+            self._last_active = at
+        elif at - self._last_active >= settings.gap_s:
+            self._phase, self._track = _Phase.idle, None  # quiet: the storm is over
+            return None
+
+        spikes = self.spike_times
+        while spikes and spikes[0] <= at - STORM_SPIKE_WINDOW_S:
+            spikes.popleft()
+        report = at >= self._next_report
+        if self._phase is _Phase.spike_candidate or len(spikes) < STORM_SPIKES_PER_HOUR or report:
+            areas = sorted(value for _, value in self._recent)
+            baseline = _quantile(areas, 0.5)
+            threshold = max(settings.min_area, STORM_SPIKE_FACTOR * baseline)
+            if report:
+                self._next_report = at + STORM_REPORT_EVERY_S
+                self._report = StormReport(
+                    median=baseline,
+                    p90=_quantile(areas, 0.9),
+                    threshold=threshold,
+                    spikes=len(spikes),
+                )
+            spike = threshold <= area <= settings.max_area
+            track = self._track
+            if self._phase is _Phase.spike_candidate:
+                assert track is not None
+                if spike:
+                    track.last_active = at
+                    track.active_s += step
+                    track.peak_area = max(track.peak_area, area)
+                elif at - track.last_active >= settings.gap_s:
+                    self._phase, self._track = _Phase.saturated, None  # a flicker of rain
+            elif spike and len(spikes) < STORM_SPIKES_PER_HOUR:
+                track = _Track(start=at, last_active=at, active_s=step, peak_area=area)
+                self._track = track
+                self._phase = _Phase.spike_candidate
+            if (
+                self._phase is _Phase.spike_candidate
+                and track is not None
+                and track.active_s >= STORM_SPIKE_MIN_S - 1e-9
+            ):
+                self._phase = _Phase.spike_event
+                spikes.append(at)
+                return None
+
+        if at - self._last_clip >= STORM_SAMPLE_AFTER_S:  # nothing kept for 10 minutes
+            self._last_clip = at
+            return self._sample(at, step)
+        return None
+
+    def _sample(self, at: float, step: float) -> MotionEvent:
+        """The last `STORM_SAMPLE_S` as an event (the ring still holds them)."""
+        settings = self.settings
+        since = at - STORM_SAMPLE_S
+        moving = [
+            area
+            for when, area in self._recent
+            if when > since and settings.min_area <= area <= settings.max_area
+        ]
+        return MotionEvent(
+            start=since,
+            end=at,
+            active_s=round(len(moving) * step, 2),
+            peak_area=round(max(moving, default=0.0), 4),
+            capped=False,
+            storm=StormKind.sample,
+        )
 
     def _promote(self) -> None:
         """A candidate with `min_motion_s` of active frames becomes an event."""
@@ -283,7 +441,7 @@ class MotionDetector:
         if track.active_s >= self.settings.min_motion_s - 1e-9:
             self._phase = _Phase.event
 
-    def _close(self, *, capped: bool) -> MotionEvent:
+    def _close(self, *, capped: bool, storm: StormKind | None = None) -> MotionEvent:
         track = self._track
         assert track is not None
         self._track = None
@@ -293,6 +451,7 @@ class MotionDetector:
             active_s=round(track.active_s, 2),
             peak_area=round(track.peak_area, 4),
             capped=capped,
+            storm=storm,
         )
 
     def flush(self) -> MotionEvent | None:
@@ -300,5 +459,14 @@ class MotionDetector:
         phase, self._phase = self._phase, _Phase.idle
         if phase is _Phase.event:
             return self._close(capped=False)
+        if phase is _Phase.spike_event:
+            return self._close(capped=False, storm=StormKind.spike)
         self._track = None
         return None
+
+
+def _quantile(ordered: list[float], q: float) -> float:
+    """The `q` quantile of sorted values (nearest rank; 0 for none)."""
+    if not ordered:
+        return 0.0
+    return ordered[min(len(ordered) - 1, int(q * len(ordered)))]

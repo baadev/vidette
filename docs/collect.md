@@ -409,8 +409,11 @@ flowchart LR
   pre-roll: a little more lead, never less) and gets key frames and a sidecar exactly like
   a wake-period clip, plus `"trigger": "motion"` and what the gate saw (`motion.active_s`,
   `motion.peak_area`). `vidette label` and the [clip-folder source](clip-folders.md) read
-  it unchanged. Motion longer than `--max` gives one clip of `--max`, then the gate waits
-  for 2 s of quiet before it opens another.
+  it unchanged. Motion longer than `--max` gives one clip of `--max`, then the gate is in
+  storm mode until 2 s of quiet: a burst at 2.5 times the last minute's median changed
+  area for 1.5 s gives a clip of at most 30 s ("storm spike", at most 12 an hour per
+  camera), and 10 minutes without a clip give a 20 s "storm sample". Once a minute the log
+  says the median and 90th percentile it measures, to tune the factor.
 
 ### Masks
 

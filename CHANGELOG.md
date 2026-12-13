@@ -826,6 +826,15 @@ released; no images published from it; the last release is v0.1.3.
   `~/development/vidette`; the docs `cd` into "your checkout"; the README names Node.js 20;
   the camera's address and the bot token are typed into an editor rather than on a command
   line the shell's history keeps.
+- **Continuous mode records in heavy rain (storm mode).** Motion in most frames (rain in
+  77 % of them) gave one capped clip and then nothing until 2 s of quiet: an hour without
+  a clip. While the gate waits for that quiet it now keeps the median changed area of the
+  last minute as a baseline; 1.5 s at 2.5 times it (and below `--motion-max-area`) gives a
+  clip of at most 30 s, "storm spike" (at most 12 an hour per camera, across reconnects),
+  and 10 minutes without a clip give a 20 s "storm sample". Once a minute the log has the
+  baseline's median and 90th percentile, to tune the factor. Storage: in a storm up to
+  about 10 minutes of clips an hour per camera instead of 2; compute: a sort of a minute's
+  areas per analysed frame while saturated.
 - **A base station's camera: early windows with a picture, clips from the right stretch**
   ([ADR-0050](docs/architecture/adr/0050-a-base-stations-ring-keeps-the-picture-alone.md)).
   Its sound and picture are stamped on clocks that drift apart (the yard: 137 s → 146 s in

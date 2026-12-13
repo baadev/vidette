@@ -66,7 +66,17 @@ from vidette.collect.collector import (
     backoff,
 )
 from vidette.collect.disk import FRAMES_RESERVE_BYTES, GB, MB, free_bytes, measure
-from vidette.collect.motion import FrameScorer, MotionDetector, MotionEvent, MotionSettings
+from vidette.collect.motion import (
+    STORM_BASELINE_S,
+    STORM_SPIKE_EVENT_S,
+    STORM_SPIKE_FACTOR,
+    STORM_SPIKES_PER_HOUR,
+    FrameScorer,
+    MotionDetector,
+    MotionEvent,
+    MotionSettings,
+    StormKind,
+)
 from vidette.collect.ring import (
     RING_DIR,
     Ring,
@@ -200,6 +210,23 @@ def detect_command(
         "-map", "0:v:0", "-vf", motion.filter_graph(),
         "-f", "rawvideo", "-pix_fmt", "gray", "-flush_packets", "1", "pipe:1",
     ]  # fmt: skip
+
+
+def event_reason(event: MotionEvent) -> str:
+    """Why a motion event's clip is kept (its sidecar's `stop_reason`)."""
+    if event.storm is not None:
+        return event.storm.value  # "storm spike" / "storm sample"
+    return "motion longer than --max" if event.capped else "motion"
+
+
+def event_note(event: MotionEvent) -> str:
+    """The end of a kept clip's log line: how the gate closed it, if not plainly."""
+    if event.storm is StormKind.spike:
+        capped = f", capped at {STORM_SPIKE_EVENT_S:g} s" if event.capped else ""
+        return f" · {StormKind.spike.value}{capped}"
+    if event.storm is StormKind.sample:
+        return f" · {StormKind.sample.value}"
+    return " · capped at --max" if event.capped else ""
 
 
 def clip_window(
@@ -350,6 +377,7 @@ class ContinuousCollector(Collector):
         self._free = free
         self._pending: list[PendingClip] = []
         self._detector: MotionDetector | None = None
+        self._storm_spikes: deque[float] = deque()  # storm spike events, the last hour
         self._ring_limited_logged = False
         self._clips_blocked: str | None = None
         self._next_status = time.monotonic() + continuous.status_every_s
@@ -552,7 +580,9 @@ class ContinuousCollector(Collector):
                 stderr_tail.append(prefix + text)
 
         scorer = FrameScorer(cont.motion)
-        detector = MotionDetector(cont.motion, max_event_s=self._max_event_s)
+        detector = MotionDetector(
+            cont.motion, max_event_s=self._max_event_s, spike_times=self._storm_spikes
+        )
         self._detector = detector
         frames = 0
         last_frame_mono: float | None = None
@@ -581,7 +611,15 @@ class ContinuousCollector(Collector):
                     self._session_peak = max(self._session_peak, area)
                 event = detector.feed(area, at)
                 if event is not None:
-                    self._queue(event, "motion longer than --max" if event.capped else "motion")
+                    self._queue(event, event_reason(event))
+                if (storm := detector.storm_report()) is not None:
+                    logger.info(
+                        "storm: changed area over the last %.0f s median %.2f%%, p90 %.2f%%; "
+                        "a spike from %.2f%% (%g × median); %d of %d spike clips this hour",
+                        STORM_BASELINE_S, storm.median * 100, storm.p90 * 100,
+                        storm.threshold * 100, STORM_SPIKE_FACTOR, storm.spikes,
+                        STORM_SPIKES_PER_HOUR,
+                    )  # fmt: skip
 
         stderr_tasks = [
             asyncio.create_task(drain_stderr(one, "" if one is proc else "detect: "))
@@ -971,7 +1009,7 @@ class ContinuousCollector(Collector):
                 len(meta.frames),
                 format_duration(event.active_s),
                 event.peak_area * 100,
-                " · capped at --max" if event.capped else "",
+                event_note(event),
             )
         with contextlib.suppress(OSError):
             self.save_state()
