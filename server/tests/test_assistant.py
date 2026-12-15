@@ -412,3 +412,66 @@ async def test_a_video_asked_for_in_detail_goes_to_the_model(
     assert [c.camera for c in asked[0].clips] == ["yard"], "only the camera asked for"
     assert "send_clips with before, after, cameras or quality" in seen[0]["messages"][0]["content"]
     await db.close()
+
+
+async def test_a_time_with_no_clip_is_not_a_time_nobody_was_there(tmp_path: Path) -> None:
+    """15.12: a man stood still by a fence between two street clips; asked for that minute,
+    the bot said the camera registered nothing. A gap says there is no clip, why someone
+    may still have been there, and the nearest clips on either side."""
+    cfg = model_config(tmp_path)
+    db = Database(cfg.storage.database)
+    await db.connect()
+    clip_at(tmp_path / "b", "street", 100)  # 12:01:40–12:01:48: he walks in
+    clip_at(tmp_path / "b", "street", 200)  # 12:03:20–12:03:28: someone walks past him
+    clip_at(tmp_path / "c", "yard", 150)  # another camera recorded something then
+    tools = Tools(cfg, db, camera_name=str.upper, clock=lambda: NOW)
+    asked = {"time": "12:02:30", "cameras": ["street"]}
+    around = (await tools.call("clips_at", asked)).data
+    assert around["clips"] == []
+    said = around["no_clip"]
+    assert said.startswith("STREET: записи за 12:02:15–12:03:15 нет")
+    assert "неподвижно стоящий человек запись не запускает" in said
+    assert "STREET — до: 12:01:40–12:01:48, после: 12:03:20–12:03:28" in said
+    sent = await tools.call("send_clips", asked)
+    assert sent.media == [] and sent.data["video"].startswith("nothing to send")
+    assert sent.data["no_clip"] == said
+    everyone = (await tools.call("clips_at", {"time": "12:02:30"})).data
+    assert [c["cam"] for c in everyone["clips"]] == ["YARD"]
+    assert everyone["no_clip"].startswith("DOOR, STREET: записи за")
+    nowhere = "DOOR — до: нет в пределах двух часов, после: нет в пределах двух часов"
+    assert nowhere in everyone["no_clip"]
+    await db.close()
+
+
+async def test_around_an_event_a_silent_camera_gets_no_gap_line(tmp_path: Path) -> None:
+    db, cfg, event_id = await setup(tmp_path)
+    tools = Tools(cfg, db, camera_name=str.upper, clock=lambda: NOW)
+    tools.current = event_id
+    around = (await tools.call("clips_at", {"time": "current"})).data
+    assert "no_clip" not in around and around["nothing_from"] == ["DOOR"]
+    await db.close()
+
+
+async def test_the_model_is_told_a_gap_is_not_an_empty_street(tmp_path: Path) -> None:
+    cfg = model_config(tmp_path)
+    db = Database(cfg.storage.database)
+    await db.connect()
+    clip_at(tmp_path / "b", "street", 100)
+    seen: list[dict[str, Any]] = []
+    call = {"id": "c1", "type": "function",
+            "function": {"name": "send_clips",
+                         "arguments": json.dumps({"time": "12:02:30", "after": 60})}}  # fmt: skip
+    http = fake_model(
+        [{"role": "assistant", "content": "", "tool_calls": [call]},
+         {"role": "assistant", "content": "Записи за это время нет."}],
+        seen,
+    )  # fmt: skip
+    assistant = Assistant(cfg, Tools(cfg, db, clock=lambda: NOW), ledger=MemoryLedger(),
+                          http=http, clock=lambda: NOW)  # fmt: skip
+    await assistant.answer("Пришли видео с 12:02 до 12:03")
+    system = seen[0]["messages"][0]["content"]
+    assert "a person standing still starts no recording" in system
+    assert "never say a camera saw or registered nothing" in system
+    tool_turn = seen[1]["messages"][-1]
+    assert "неподвижно стоящий человек" in tool_turn["content"]
+    await db.close()

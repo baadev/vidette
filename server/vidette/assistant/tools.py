@@ -41,6 +41,7 @@ from vidette.linked import (
     has_person,
     moment_of,
     mosaic,
+    nearest_clips,
     originals,
     whole,
 )
@@ -514,7 +515,46 @@ class Tools:
         )  # fmt: skip
 
     async def clips_at(self, args: Mapping[str, Any]) -> Result:
-        return Result(self._linked_data(await self._linked(args)))
+        linked = await self._linked(args)
+        data = self._linked_data(linked)
+        await self._say_gap(data, linked, args)
+        return Result(data)
+
+    async def _say_gap(self, data: dict[str, Any], linked: Linked, args: Mapping[str, Any]) -> None:
+        """A time asked for that a camera asked about has no clip for: `no_clip`, in the
+        bot's language, says so, why a person may still have been there (a camera records
+        on motion; someone standing still starts nothing) and that camera's nearest clips
+        on either side. Only for a time asked for, not around an event."""
+        if args.get("event_id") or args.get("time") in (None, "", CURRENT):
+            return
+        wanted = self._camera_ids(args.get("cameras"))
+        folders = [f for f in self.config.clip_folders if wanted is None or f.camera in wanted]
+        silent = set(linked.silent_cameras([f.camera for f in folders]))
+        gaps = [f for f in folders if f.camera in silent]
+        if not gaps:
+            return
+        start, end = linked.window.start, linked.window.end
+        found = await asyncio.gather(
+            *(asyncio.to_thread(nearest_clips, folder, start, end) for folder in gaps)
+        )
+        now = self._clock()
+
+        def span(clip: tuple[float, float] | None) -> str:
+            if clip is None:
+                return t("tool.nearest_none")
+            return f"{hms(clip[0], now=now)}–{hms(clip[1], now=now)}"
+
+        nearest = "; ".join(
+            t("tool.nearest", camera=self.camera_name(n.camera), before=span(n.before),
+              after=span(n.after))
+            for n in found
+        )  # fmt: skip
+        data["no_clip"] = t(
+            "tool.no_clip",
+            cameras=", ".join(self.camera_name(f.camera) for f in gaps),
+            span=f"{hms(start, now=now)}–{hms(end, now=now)}",
+            nearest=nearest,
+        )
 
     async def identity_sightings(self, args: Mapping[str, Any]) -> Result:
         if self.identities is None:
@@ -561,6 +601,7 @@ class Tools:
             return await self._send_whole(args)
         linked = await self._linked(args, restore=True)
         data = self._linked_data(linked)
+        await self._say_gap(data, linked, args)
         if linked.archive_error:
             data["archive"] = f"clips only in the archive, unreadable now: {linked.archive_error}"
         if args.get("quality") == "high" or self._camera_ids(args.get("cameras")):
@@ -571,7 +612,15 @@ class Tools:
             data["video"] = f"not stitched: {exc}"[:200]
             return Result(data)
         if made is None:
-            data["video"] = "nothing to stitch: the other cameras recorded nothing then"
+            if not linked.clips:
+                data["video"] = "nothing to send: no clip at this time (no_clip says why)"
+            elif "no_clip" in data or not linked.event_id:  # a time asked for, one camera
+                data["video"] = (
+                    "nothing stitched: only one camera has clips then; send_clips with that "
+                    "camera in cameras sends its own"
+                )
+            else:
+                data["video"] = "nothing to stitch: the other cameras recorded nothing then"
             return Result(data)
         names = [self.camera_name(c) for c in made.cameras]
         data["video"] = f"sent: {', '.join(names)}"
@@ -598,7 +647,7 @@ class Tools:
             data["video"] = f"not cut: {exc}"[:200]
             return Result(data)
         if not made:
-            data["video"] = "nothing: no camera asked for recorded anything then"
+            data["video"] = "nothing to send: no clip of the cameras asked for at this time"
             return Result(data)
         media, sent = [], []
         for video in made:

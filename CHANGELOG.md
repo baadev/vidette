@@ -826,6 +826,15 @@ released; no images published from it; the last release is v0.1.3.
   `~/development/vidette`; the docs `cd` into "your checkout"; the README names Node.js 20;
   the camera's address and the bot token are typed into an editor rather than on a command
   line the shell's history keeps.
+- **A time with no clip is no longer "nothing there".** Asked for the video of a time no
+  clip of a camera covers (15.12: a man stood still by a fence for a minute and a half
+  between two street clips), the bot said the camera had registered nothing. `clips_at`
+  and `send_clips` now say, in the bot's language, that the camera has no clip for that
+  span, that it records on motion and someone standing still starts no recording, and
+  name its nearest clips before and after (within two hours); the assistant is told never
+  to say a camera saw or registered nothing. The whole stay's «пропущено …» line says the
+  same instead of «камера ничего не записала». The assistant's prompt: about 20 tokens
+  more.
 - **Continuous mode records in heavy rain (storm mode).** Motion in most frames (rain in
   77 % of them) gave one capped clip and then nothing until 2 s of quiet: an hour without
   a clip. While the gate waits for that quiet it now keeps the median changed area of the

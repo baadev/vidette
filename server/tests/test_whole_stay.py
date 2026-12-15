@@ -302,7 +302,9 @@ async def test_send_clips_whole_answers_in_one_message_with_parts(
     summary = result.data["summary"]
     assert summary.startswith("📹 Входная дверь, ") and "всё время" in summary
     assert "без звука" in summary, "the fake video has no sound and says so"
-    assert summary.count("пропущено ") == 1 and "камера ничего не записала" in summary
+    assert summary.count("пропущено ") == 1 and "записи нет" in summary
+    assert "неподвижно стоящий человек запись не запускает" in summary, "a gap is not nobody"
+    assert "ничего не записала" not in summary
     assert summary.count("–") == 2, "the 1.5 s cut is not listed, the 10 s one is"
     assert seen["window"].start == t0 - STAY_BEFORE_S
     assert seen["window"].end == t0 + 38 + STAY_AFTER_S

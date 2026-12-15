@@ -351,6 +351,42 @@ def clock_text(ts: float) -> str:
     return datetime.fromtimestamp(ts).strftime("%H:%M:%S")
 
 
+# A time no clip covers is not a time nobody was there: a camera records on motion, and a
+# person standing still makes none (15.12: a man stood by the fence for a minute and a
+# half between two clips; asked for that minute, the bot said the camera registered
+# nothing). The answer names the camera's nearest clips on either side instead.
+NEAREST_SEARCH_S = 7200.0  # the nearest clip before or after a gap is looked for this far
+
+
+@dataclass(frozen=True)
+class Nearest:
+    """One camera's clips on either side of a stretch it has no clip for."""
+
+    camera: str
+    before: tuple[float, float] | None  # (start, end) of the last clip that ended before
+    after: tuple[float, float] | None  # of the first clip that started after
+
+
+def nearest_clips(
+    folder: ClipFolderConfig,
+    start: float,
+    end: float,
+    *,
+    search_s: float = NEAREST_SEARCH_S,
+) -> Nearest:
+    """The last clip of `folder` that ended by `start` and the first that began at or
+    after `end`, each within `search_s` (by the clips' sidecars)."""
+    earlier = [c for c in clips_between(folder, start - search_s, start) if c[2] <= start]
+    later = [c for c in clips_between(folder, end, end + search_s) if c[1] >= end]
+    before = max(earlier, key=lambda c: c[2], default=None)
+    after = min(later, key=lambda c: c[1], default=None)
+    return Nearest(
+        folder.camera,
+        None if before is None else (before[1], before[2]),
+        None if after is None else (after[1], after[2]),
+    )
+
+
 @dataclass
 class FromArchive:
     """Clips of one camera read back from the archive for a window (ADR-0040): their

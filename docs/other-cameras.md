@@ -111,7 +111,7 @@ there is no sound:
 
 ```
 📹 Front door, 09:12–09:19: the whole time a person was in view, with no break longer than a minute
-skipped 09:12:01–09:12:06, 09:12:21–09:12:24, 09:12:58–09:13:17: the camera recorded nothing
+skipped 09:12:01–09:12:06, 09:12:21–09:12:24, 09:12:58–09:13:17: no clip (the camera records on motion; someone standing still does not start it)
 ```
 
 Nothing here says the chain is one person; with the same face on two cameras the message

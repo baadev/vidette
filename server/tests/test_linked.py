@@ -111,7 +111,7 @@ async def test_the_clips_around_the_moment_on_every_camera(tmp_path: Path) -> No
     alone = await find_linked(row, quiet, db, cameras=["street", "door"])
     assert {c.camera for c in alone.clips} == {"street"}
     silent = describe(alone, camera_name=str, configured=["door", "street"])
-    assert silent[-1].startswith("door: в это время ничего не записано")
+    assert silent[-1].startswith("door: в это время записи нет")
     await db.close()
 
 
@@ -204,7 +204,7 @@ async def test_the_bot_sends_the_other_cameras_or_says_they_slept(tmp_path: Path
     await asyncio.gather(*b.service._work)
     said = b.fake.last("sendMessage").params
     assert "другие камеры ничего не записали" in said["text"]
-    assert "street: в это время ничего не записано" in said["text"]
+    assert "street: в это время записи нет" in said["text"]
     assert said["reply_parameters"]["message_id"] == row.message_id
     await b.db.close()
 

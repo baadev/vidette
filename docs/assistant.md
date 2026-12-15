@@ -29,6 +29,15 @@ Anthropic's SDK only; its first real calls log their tokens, cost and seconds.
 Anything else gets a short list of what it can do. It never describes how people look,
 and two clips are «the same person» only when a face says so.
 
+**A time with no clip is not a time nobody was there.** A camera records on motion (a
+battery camera only when it wakes), and a person standing still makes none. Asked for a
+time no clip of a camera covers, `clips_at` and `send_clips` say so in the bot's language
+(`no_clip`): that camera has no clip for that span, why someone may still have been there
+unrecorded, and its nearest clips before and after (within two hours). The model is told
+to pass that on and never to say a camera "saw" or "registered" nothing. (15.12, a test
+deployment: a man stood still by a fence for a minute and a half between two street
+clips; asked for that minute, the bot said the camera had registered nothing.)
+
 **Four questions skip the model** and answer in seconds: the whole stay of the person in
 the alert you replied to («полное видео», «от начала до конца», [other-cameras.md](other-cameras.md#the-whole-stay)),
 the other cameras at the moment of that alert (from its [incident links](incidents.md) when

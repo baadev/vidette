@@ -215,8 +215,10 @@ EN: dict[str, str] = {
     "whole.caption": "📹 {cameras}, {span}: the whole time a person was in view, with no "
     "break longer than a minute",
     "whole.cut": "only {minutes} min of it, around the alert",
-    "whole.skipped": "skipped {spans}: the camera recorded nothing",
-    "whole.skipped_all": "skipped {spans}: no camera recorded anything",
+    "whole.skipped": "skipped {spans}: no clip (the camera records on motion; someone "
+    "standing still does not start it)",
+    "whole.skipped_all": "skipped {spans}: no camera has a clip (they record on motion; "
+    "someone standing still does not start it)",
     "whole.silent": "no sound: these clips were recorded without it",
     "whole.part": "Part {n}/{total}, {span}",
     "whole.one": "{cameras}, {span}",
@@ -224,7 +226,8 @@ EN: dict[str, str] = {
     "linked.this_event": "this event",
     "linked.same_person": "the same person by face",
     "linked.person_no_face": "a person in view, no face to compare",
-    "linked.nothing": "{names}: nothing recorded at that time (the camera slept or nothing moved)",
+    "linked.nothing": "{names}: no clip at that time (the camera slept, nothing moved or "
+    "someone stood still)",
     "linked.from_archive": "from the archive",
     "linked.archive_failed": "the archive could not be read ({what}): clips no longer here are "
     "missing",
@@ -524,6 +527,11 @@ EN: dict[str, str] = {
     "tool.identity_missing": "there is no identity #{n}",
     "tool.unknown_camera": "there is no camera “{name}”; the cameras: {cameras}",
     "tool.whole_nobody": "around {time} no camera saw a person",
+    "tool.no_clip": "{cameras}: no clip for {span}. A camera records on motion, and a "
+    "person standing still does not start a recording: someone may have been there "
+    "unrecorded. Nearest clips: {nearest}.",
+    "tool.nearest": "{camera} before {before}, after {after}",
+    "tool.nearest_none": "none within two hours",
     "original.caption": "{camera}, {span}, as the camera recorded it",
     "original.fitted": "{camera}, {span}, {height}p: made smaller to fit Telegram's 50 MB",
     "tool.mark_chat_only": "marking works only from the chat with the bot",
@@ -812,8 +820,10 @@ RU: dict[str, str] = {
     "whole.caption": "📹 {cameras}, {span}: всё время, пока человек был в кадре, без "
     "перерывов дольше минуты",
     "whole.cut": "только {minutes} мин, вокруг тревоги",
-    "whole.skipped": "пропущено {spans}, камера ничего не записала",
-    "whole.skipped_all": "пропущено {spans}, ни одна камера ничего не записала",
+    "whole.skipped": "пропущено {spans}: записи нет (камера пишет по движению, а "
+    "неподвижно стоящий человек запись не запускает)",
+    "whole.skipped_all": "пропущено {spans}: записи нет ни у одной камеры (они пишут по "
+    "движению, а неподвижно стоящий человек запись не запускает)",
     "whole.silent": "без звука: эти записи сделаны без него",
     "whole.part": "Часть {n}/{total}, {span}",
     "whole.one": "{cameras}, {span}",
@@ -821,7 +831,8 @@ RU: dict[str, str] = {
     "linked.this_event": "это событие",
     "linked.same_person": "тот же человек по лицу",
     "linked.person_no_face": "человек в кадре, но лицо не сравнить",
-    "linked.nothing": "{names}: в это время ничего не записано (камера спала или движения не было)",
+    "linked.nothing": "{names}: в это время записи нет (камера спала, движения не было или "
+    "человек стоял неподвижно)",
     "linked.from_archive": "из архива",
     "linked.archive_failed": "архив не прочитать ({what}): роликов, которых здесь уже нет, "
     "не будет",
@@ -1109,6 +1120,11 @@ RU: dict[str, str] = {
     "tool.identity_missing": "нет личности №{n}",
     "tool.unknown_camera": "нет камеры «{name}»; камеры: {cameras}",
     "tool.whole_nobody": "около {time} ни одна камера не видела человека",
+    "tool.no_clip": "{cameras}: записи за {span} нет. Камера пишет по движению, а "
+    "неподвижно стоящий человек запись не запускает: кто-то мог там быть и не попасть в "
+    "запись. Ближайшие записи: {nearest}.",
+    "tool.nearest": "{camera} — до: {before}, после: {after}",
+    "tool.nearest_none": "нет в пределах двух часов",
     "original.caption": "{camera}, {span}, как записала камера",
     "original.fitted": "{camera}, {span}, {height}p: уменьшено под лимит Telegram 50 МБ",
     "tool.mark_chat_only": "отмечать можно только из чата с ботом",

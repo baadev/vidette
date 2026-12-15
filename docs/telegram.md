@@ -397,8 +397,9 @@ With `understanding.preferences.enabled` ([configuration.md](configuration.md#pr
 
 Under an alert, when there are other clip-folder cameras, **📹 Other cameras** sends every
 camera at the moment of the alert as one video, a reply to the alert, with which tile is
-which camera and what each recorded; a camera that recorded nothing is named as such
-(battery cameras record only while awake). Details: [other-cameras.md](other-cameras.md).
+which camera and what each recorded; a camera with no clip then is named as such (a
+camera records on motion, battery cameras only while awake, and someone standing still
+starts no recording). Details: [other-cameras.md](other-cameras.md).
 
 Any other text from an allowed chat is a question, answered by a small assistant with the
 local model by default, or Claude when `/chat` says so: "where else was this person?" or
