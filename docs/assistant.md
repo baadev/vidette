@@ -36,7 +36,8 @@ time no clip of a camera covers, `clips_at` and `send_clips` say so in the bot's
 unrecorded, and its nearest clips before and after (within two hours). The model is told
 to pass that on and never to say a camera "saw" or "registered" nothing. (15.12, a test
 deployment: a man stood still by a fence for a minute and a half between two street
-clips; asked for that minute, the bot said the camera had registered nothing.)
+clips; asked for that minute, the bot said the camera had registered nothing.) Where a
+camera keeps a ring, the [presence watch](presence.md) keeps such a stay on video.
 
 **Four questions skip the model** and answer in seconds: the whole stay of the person in
 the alert you replied to («полное видео», «от начала до конца», [other-cameras.md](other-cameras.md#the-whole-stay)),

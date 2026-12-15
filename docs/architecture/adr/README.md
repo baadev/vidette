@@ -59,3 +59,4 @@ the old one (both stay). New ADRs land as PRs with a comment window. Template:
 | [0048](0048-incident-mode-keeps-the-minute-before.md) | Incident mode keeps the minute before the alert, out of the rings | accepted, amends 0022 |
 | [0049](0049-sound-before-the-picture.md) | A recording whose sound came before its picture keeps the picture alone | accepted, amends 0046; amended by 0050 |
 | [0050](0050-a-base-stations-ring-keeps-the-picture-alone.md) | A base station's camera records its picture alone in continuous mode | accepted, amends 0046 and 0049 |
+| [0051](0051-a-person-standing-still-is-watched-from-the-ring.md) | A person who stands still is watched from the ring, kept on video and judged as a stay | accepted, amends 0011; supplements 0022, 0046 and 0048 |

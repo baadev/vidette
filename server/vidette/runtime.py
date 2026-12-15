@@ -75,6 +75,7 @@ from vidette.people.recurrence import with_recurrence
 from vidette.people.setup import engine_for, identities_for, merge_settings_for, store_for
 from vidette.people.store import PeopleStore, StoreError
 from vidette.preferences.memory import PreferenceMemory
+from vidette.presence.service import PresenceService
 from vidette.telegram import i18n
 from vidette.telegram.i18n import t
 from vidette.telegram.service import TelegramService
@@ -204,6 +205,19 @@ class AppRuntime:
                 detector=self.triage.detector if self.triage is not None else None,
                 work_dir=config.storage.media_dir, model=self._incident_model,
             )  # fmt: skip
+        # a person who stands still near the house (ADR-0051): the pre-filter's detector
+        # on the camera's ring after a clip with a person
+        self.presence: PresenceService | None = None
+        if config.presence.cameras:
+            detector = self.triage.detector if self.triage is not None else None
+            if detector is None:
+                self.config_warnings.append(
+                    "presence: the pre-filter's detector is not loaded, so nobody standing "
+                    "still is watched (`vidette triage models`)"
+                )
+            else:
+                self.presence = PresenceService(config, detector)
+                self.config_warnings += self.presence.problems()
         # the cameras' own detectors as evidence (ADR-0024): asked only when configured
         self.camera_ai: CameraAiWatcher | None = None
         if config.understanding.camera_ai.cameras:
@@ -228,6 +242,7 @@ class AppRuntime:
             preferences=self.preferences,
             test_mode=self.test_mode,
             second_look=self._make_second_look(),
+            presence=self.presence,
         )
         self.telegram: TelegramService | None = None
         # the cameras' sirens and spotlights, switched from the bot (ADR-0047)
@@ -602,6 +617,8 @@ class AppRuntime:
             self.camera_ai.start()  # the cameras' own detectors, asked every second
         if self.incidents is not None:
             self.incidents.start()  # alerts → incident mode and links (ADR-0022)
+        if self.presence is not None:
+            self.presence.start()  # clips with a person → a watch of the ring (ADR-0051)
         self.verdicts.start()  # closed incidents → confirmed / dismissed (VLM judge)
         if self.telegram is not None:
             self.telegram.start()  # alerts, digests, commands and buttons (ADR-0013)
@@ -642,6 +659,8 @@ class AppRuntime:
             stops.append(("alarm", self.alarm.aclose))
         if self.incidents is not None:
             stops.append(("incidents", self.incidents.stop))
+        if self.presence is not None:
+            stops.append(("presence watch", self.presence.stop))
         stops += [
             ("verdicts", self.verdicts.stop),
             ("intake", self.intake.stop),

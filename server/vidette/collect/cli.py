@@ -41,6 +41,7 @@ from vidette.collect.ring import RING_DIR
 from vidette.collect.target import RtspTarget, TargetError, load_target
 from vidette.ffmpeg import ROTATIONS, MediaToolError, binary
 from vidette.incident.mode import incident_path
+from vidette.presence.keep import PRESENCE_FILE, presence_path
 from vidette.units import format_duration, format_size, parse_duration, parse_size
 
 logger = logging.getLogger("vidette.collect")
@@ -328,6 +329,7 @@ def settings_from_args(args: argparse.Namespace) -> CollectSettings:
         wake_min_seconds=parse_duration(args.wake_min),
         base_reconnect_s=parse_duration(args.base_reconnect),
         incident_file=incident_file_from_args(args),
+        presence_file=presence_file_from_args(args),
     )
 
 
@@ -346,6 +348,23 @@ def incident_file_from_args(args: argparse.Namespace) -> Path | None:
         logger.warning("no incident mode: %s", exc)
         return None
     return None if stores.database is None else incident_path(stores.database)
+
+
+def presence_file_from_args(args: argparse.Namespace) -> Path | None:
+    """serve's presence file (ADR-0051): next to --incident-file when that is given, else
+    next to the database of --serve-config; None without a serve."""
+    if args.incident_file is not None:
+        return Path(args.incident_file).expanduser().parent / PRESENCE_FILE
+    config = args.serve_config
+    path = config.expanduser().resolve() if config is not None else default_serve_config()
+    if path is None:
+        return None
+    try:
+        stores = serve_stores(path)
+    except ProtectionError as exc:
+        logger.warning("no presence watch: %s", exc)
+        return None
+    return None if stores.database is None else presence_path(stores.database)
 
 
 def prune_from_args(args: argparse.Namespace) -> PruneSettings | None:

@@ -52,6 +52,7 @@ from vidette.collect.prune import Pruner, PruneSettings
 from vidette.collect.session import CLUSTER_MS, Outcome, SessionResult, record_session
 from vidette.collect.target import RtspTarget
 from vidette.incident.mode import IncidentMode, IncidentWatch
+from vidette.presence.keep import KeepWatch, PresenceKeep
 from vidette.units import format_duration, format_size
 
 logger = logging.getLogger(__name__)
@@ -195,6 +196,9 @@ class CollectSettings:
     # serve's incident-mode file (vidette.incident.mode): while an alert's incident lasts,
     # everything a camera sees is kept. None: no incident mode.
     incident_file: Path | None = None
+    # serve's presence file (vidette.presence.keep, ADR-0051): while a person stands still
+    # in this camera's view, a continuous camera keeps its ring. None: never.
+    presence_file: Path | None = None
 
 
 def backoff(streak: int, schedule: tuple[float, float]) -> float:
@@ -265,6 +269,8 @@ class Collector:
         )
         self._incident = IncidentWatch(settings.incident_file, clock=clock)
         self._incident_said: str | None = None  # the incident the log announced last
+        self._presence = KeepWatch(settings.presence_file, settings.camera, clock=clock)
+        self._presence_said: str | None = None  # the stay the log announced last
 
     def incident(self) -> IncidentMode | None:
         """serve's incident mode in force now (said once in the log per incident)."""
@@ -278,6 +284,20 @@ class Collector:
                 mode.camera,
             )
         return mode
+
+    def presence_keep(self) -> PresenceKeep | None:
+        """What serve's presence watch asks this camera to keep now (ADR-0051), said once
+        in the log per stay."""
+        keep = self._presence.current()
+        if keep is not None and keep.stay != self._presence_said:
+            self._presence_said = keep.stay
+            logger.info(
+                "presence watch (stay %s): a person stands still in view; the ring is kept "
+                "from %s while they stay",
+                keep.stay,
+                datetime.fromtimestamp(keep.since).strftime("%H:%M:%S"),
+            )
+        return keep
 
     def min_keep_s(self) -> float:
         """The shortest recording kept: anything during an incident; a base station's

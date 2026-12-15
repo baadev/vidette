@@ -132,6 +132,18 @@ whole whatever its length, and in continuous mode the stretches the motion gate 
 cut are kept in 30 s pieces (trigger `wake`, the reason in `stop_reason`). The log says
 `incident mode until …` once per incident.
 
+### A person standing still
+
+The [presence watch](presence.md) of `vidette serve` writes `presence.json` next to its
+database while a person stands still in a camera's view (found the same way as incident
+mode's file, next to `--incident-file` when that is given). In continuous mode, that
+camera's collector keeps the stretches its motion gate did not cut, from the end of the
+clip that started the watch, in pieces of the file's `chunk_s` (60 s; stop reason
+`presence watch: a person standing still`, trigger `wake`); when the stay is over, the
+rest up to its `until`. A stretch incident mode already kept is not kept again. The log
+says `presence watch (stay …)` once per stay, and the hourly status counts them. Nothing
+to configure here: the file names the camera.
+
 ### Early windows: `--early 8s`
 
 A wake period lasts until the camera sleeps again, often a minute or two after the person

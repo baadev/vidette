@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import os
 import sys
 import time
@@ -97,6 +98,7 @@ from vidette.collect.session import (
 )
 from vidette.collect.target import RtspTarget
 from vidette.ffmpeg import MediaToolError, binary
+from vidette.presence.keep import PRESENCE_STRETCH
 from vidette.units import format_duration, format_size
 
 logger = logging.getLogger(__name__)
@@ -107,6 +109,7 @@ MIN_RING_SEGMENTS = 3
 # frame may be before the clip says the ring no longer held all of it
 BEFORE_ALERT = "incident mode: before the alert, from the ring"
 INCIDENT_KEPT = "incident mode: everything is kept"
+PRESENCE_MIN_S = 1.0  # a stretch kept for a person standing still is at least this long
 PARTIAL_SAY_S = 2.0
 _TICK_S = 1.0
 _STDERR_LINES = 12
@@ -348,6 +351,7 @@ class _Counters:
     dropped: int = 0
     woken: int = 0  # woken streams the motion gate saw nothing in, kept whole
     incident: int = 0  # stretches kept because of incident mode
+    presence: int = 0  # stretches kept while a person stood still (the presence watch)
     frames: int = 0  # analysis frames (sessions that ended)
     active: int = 0
     light: int = 0
@@ -393,6 +397,8 @@ class ContinuousCollector(Collector):
         self._session_peak = 0.0
         self._session_windows: list[tuple[float, float]] = []
         self._incident_cursor: float | None = None  # kept up to here in incident mode
+        # the presence watch's stay and how far it is kept (across stream sessions)
+        self._presence_cursor: tuple[str, float] | None = None
         max_event = settings.max_seconds - continuous.preroll_s - continuous.postroll_s
         self._max_event_s = max(1.0, max_event)
 
@@ -663,6 +669,7 @@ class ContinuousCollector(Collector):
                     break
                 self._maybe_early()
                 self._keep_incident(final=False)
+                self._keep_presence(final=False)
                 await self._housekeeping(writing=True)
                 self._status()
                 if now - self._last_save > 60:
@@ -688,6 +695,7 @@ class ContinuousCollector(Collector):
             self._detector = None
             self._keep_woken(frames)
             self._keep_incident(final=True)
+            self._keep_presence(final=True)
 
         stderr = self.target.scrub("\n".join(stderr_tail))
         if self.detect is not None:
@@ -723,15 +731,18 @@ class ContinuousCollector(Collector):
         self._session_windows.append((start, end))
         self.counters.events += 1
 
-    def _queue_span(self, start: float, end: float, reason: str) -> None:
-        """A stretch kept without a motion event: a woken stream, or incident mode."""
+    def _queue_span(
+        self, start: float, end: float, reason: str, *, min_s: float | None = None
+    ) -> None:
+        """A stretch kept without a motion event: a woken stream, incident mode, or a
+        person standing still (the presence watch)."""
         span = MotionEvent(
             start=start, end=end, active_s=0.0, peak_area=round(self._session_peak, 4),
             capped=False,
         )  # fmt: skip
         self._pending.append(
             PendingClip(start, end, span, reason, time.monotonic(), None, trigger="wake",
-                        min_s=self.min_keep_s())
+                        min_s=self.min_keep_s() if min_s is None else min_s)
         )  # fmt: skip
         self._session_windows.append((start, end))
 
@@ -778,6 +789,36 @@ class ContinuousCollector(Collector):
             self._queue_span(start, stop, reason)
             self.counters.incident += 1
         self._incident_cursor = end
+
+    def _keep_presence(self, *, final: bool) -> None:
+        """The presence watch (ADR-0051): while serve finds a person standing still in
+        this camera's view, the stretches of this session from the stay's `since` that no
+        clip covers are kept out of the ring, in clips of its `chunk_s`; once the stay is
+        over (its `until` passed), the rest up to `until`. Each stretch is kept once, a
+        stretch incident mode kept already is not kept again."""
+        keep = self.presence_keep()
+        first, last = self._session_first, self._session_last
+        if keep is None or first is None or last is None:
+            return
+        detector = self._detector
+        if not final and detector is not None and detector.busy:
+            return  # the motion clip in progress covers this
+        kept = self._presence_cursor
+        cursor = max(
+            kept[1] if kept is not None and kept[0] == keep.stay else keep.since,
+            first - self.cont.preroll_s,
+        )
+        end = min(last + 0.5, keep.until)
+        if not (final or not keep.active(self._clock())):
+            end = cursor + math.floor(max(0.0, end - cursor) / keep.chunk_s) * keep.chunk_s
+        if end - cursor < PRESENCE_MIN_S:
+            self._presence_cursor = (keep.stay, cursor)
+            return
+        for low, high in uncovered(cursor, end, self._session_windows, min_s=PRESENCE_MIN_S):
+            for start, stop in chunks(low, high, keep.chunk_s):
+                self._queue_span(start, stop, PRESENCE_STRETCH, min_s=PRESENCE_MIN_S)
+                self.counters.presence += 1
+        self._presence_cursor = (keep.stay, end)
 
     def _maybe_early(self) -> None:
         """`--early`: once a motion event has run `early_s`, its first seconds (with the
@@ -1040,7 +1081,8 @@ class ContinuousCollector(Collector):
         frames = now.frames - last.frames
         logger.info(
             "status · last %s: %d motion event(s), %d clip(s) kept, %d dropped, %d woken "
-            "stream(s) kept whole, %d incident stretch(es) · motion in "
+            "stream(s) kept whole, %d incident stretch(es), %d kept for a person standing "
+            "still · motion in "
             "%.1f%% of analysed frames, light changes in %.1f%% · ring %s in %d segment(s)%s · "
             "%s free",
             format_duration(self.cont.status_every_s),
@@ -1049,6 +1091,7 @@ class ContinuousCollector(Collector):
             now.dropped - last.dropped,
             now.woken - last.woken,
             now.incident - last.incident,
+            now.presence - last.presence,
             100 * (now.active - last.active) / max(1, frames),
             100 * (now.light - last.light) / max(1, frames),
             format_size(ring_bytes),

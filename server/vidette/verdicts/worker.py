@@ -106,7 +106,7 @@ import itertools
 import logging
 import math
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -129,7 +129,8 @@ from vidette.people.quiet import household_quiet
 from vidette.people.report import PeopleReport
 from vidette.preferences.guard import lowering
 from vidette.preferences.memory import PreferenceMemory
-from vidette.triage.rules import RANK_LATER, RANK_SKIP, TriageClass, rank, weak_boxes
+from vidette.presence.service import PresenceJudging, presence_frames
+from vidette.triage.rules import RANK_LATER, RANK_SKIP, Facts, TriageClass, rank, weak_boxes
 from vidette.triage.service import Triager
 from vidette.triage.track import Sighting, pack, person_track, stored_sightings
 from vidette.verdicts.base import Case, FrameSet, Judge, PolicyText, Verdict, policy_text
@@ -209,6 +210,19 @@ class CameraAiHint(Protocol):
     async def evidence(
         self, camera: str, started_at: float, ended_at: float | None
     ) -> dict[str, Any] | None: ...
+
+
+class PresenceHint(Protocol):
+    """The presence watch (vidette.presence.service, ADR-0051): which clips start a
+    watch, and which kept clip of a stay is judged."""
+
+    def watches(self, camera: str) -> bool: ...
+
+    def seen(self, incident: Incident, sightings: Sequence[Sighting]) -> bool: ...
+
+    def judging(self, incident: Incident) -> PresenceJudging | None: ...
+
+    def evidence(self, incident: Incident) -> dict[str, Any] | None: ...
 
 
 class FrameSource(Protocol):
@@ -429,8 +443,11 @@ class VerdictWorker:
         preferences: PreferenceMemory | None = None,
         test_mode: testmode.TestMode | None = None,
         second_look: Judge | None = None,
+        presence: PresenceHint | None = None,
     ) -> None:
         self._test_mode = test_mode  # `/test`: the household counts as strangers
+        self._presence = presence  # a person standing still (ADR-0051)
+        self._presence_jobs: dict[str, PresenceJudging] = {}  # kept clips to judge as a stay
         self._second_look = second_look  # a stronger model's look at an alert (ADR-0042)
         self._camera_ai = camera_ai
         self._preferences = preferences
@@ -802,6 +819,8 @@ class VerdictWorker:
             )
             self._decided[incident.key] = RANK_SKIP
             return TriageClass.skip
+        if incident.presence and not incident.partial:
+            return await self._presence_triage(incident, row)
         case = Case(incident=incident, media=tuple(Path(m) for m in incident.media))
         looked = self._clock()
         decision, observation = await self._triage.decide(
@@ -870,7 +889,75 @@ class VerdictWorker:
             row.id, incident.camera, " early" if incident.partial else "",
             klass.value, record["why"], observation.seconds,
         )  # fmt: skip
+        sightings = observation.sightings(settings.possible_person)
+        self._watch_presence(incident, decision.facts, sightings)
         return klass
+
+    def _watch_presence(
+        self, incident: Incident, facts: Facts, sightings: Sequence[Sighting]
+    ) -> None:
+        """A finished clip with a person (not only a shape that is always there) on a
+        camera the presence watch looks at starts a watch there (ADR-0051)."""
+        presence = self._presence
+        settings = self._config.understanding.triage
+        if presence is None or incident.partial or incident.stretch or facts.fixture:
+            return
+        if facts.person < settings.possible_person or not sightings:
+            return
+        try:
+            if presence.watches(incident.camera) and presence.seen(incident, sightings):
+                logger.info("presence watch on %s after %s", incident.camera, incident.source_id)
+        except Exception:  # a watch never stands in the way of a verdict
+            logger.exception("presence watch on %s not started", incident.camera)
+
+    async def _presence_triage(self, incident: Incident, row: EventRow) -> TriageClass:
+        """A stretch kept while a person stood still (ADR-0051): the one clip of the stay
+        the presence watch says to judge goes first, as a clip with a person; any other is
+        evidence, never judged on its own. Either way it is a person event of the camera,
+        so the whole stay (vidette.linked) runs through it."""
+        judging: PresenceJudging | None = None
+        evidence: dict[str, Any] | None = None
+        if self._presence is not None:
+            try:
+                judging = self._presence.judging(incident)
+                evidence = None if judging is not None else self._presence.evidence(incident)
+            except Exception:  # never in the way: kept as evidence
+                logger.exception("presence judging of %s failed", row.id)
+        intent = dict(row.intent or {})
+        timeline = dict(intent.get("timeline") or {})
+        timeline.setdefault("person_seen", round(incident.started_at, 3))
+        intent["timeline"] = timeline
+        if judging is None:
+            if evidence is not None:
+                intent["presence"] = evidence
+            intent["triage"] = {
+                "v": 1, "class": TriageClass.skip.value, "reason": "presence_stretch",
+                "why": "kept while a person stood still; judged as part of the stay",
+                "phase": "final",
+            }  # fmt: skip
+            await self._db.update_event(
+                row.id, intent=intent,
+                summary="not judged on its own: kept while a person stood still",
+            )  # fmt: skip
+            self._decided[incident.key] = RANK_SKIP
+            return TriageClass.skip
+        intent["presence"] = judging.record
+        record: dict[str, Any] = {
+            "v": 1, "class": TriageClass.now.value, "reason": "person",
+            "why": f"a person stood still about {judging.record.get('minutes')} min "
+            "(presence watch)",
+            "phase": "final", "presence": judging.stay,
+        }  # fmt: skip
+        intent["triage"] = record
+        self._presence_jobs[incident.key] = judging
+        self._decided[incident.key] = rank(TriageClass.now, "person")
+        if len(self.lanes) > 1:
+            self._lane[incident.key] = (
+                "cloud" if is_candidate(record, self._candidates) else "local"
+            )
+        await self._db.update_event(row.id, intent=intent)
+        logger.info("pre-filter %s %s: now (%s)", row.id, incident.camera, record["why"])
+        return TriageClass.now
 
     async def _camera_evidence(self, incident: Incident) -> dict[str, Any] | None:
         """What the camera's own detector said during the clip; None without one. Never
@@ -1090,6 +1177,24 @@ class VerdictWorker:
             logger.info("frames for %s not chosen from the clip: %s", event_id, exc)
             return None
 
+    async def _presence_frames(
+        self, case: Case, event_id: str, judging: PresenceJudging, count: int
+    ) -> FrameSet | None:
+        """A stay's kept clip (ADR-0051): frames spread over it, enlarged on where the
+        person stood; None when the clip cannot be read (the usual frames then)."""
+        video = first_video(case)
+        if video is None:
+            return None
+        out_dir = self._media_dir / "judge-frames" / event_id
+        try:
+            return await presence_frames(
+                video, judging, out_dir, count=count,
+                duration_s=case.incident.duration_s or 0.0,
+            )  # fmt: skip
+        except (MediaToolError, OSError) as exc:
+            logger.info("presence frames for %s not extracted: %s", event_id, exc)
+            return None
+
     async def handle(self, incident: Incident) -> EventRow | None:
         """Judge one incident; returns the updated row, or None when skipped.
 
@@ -1134,6 +1239,13 @@ class VerdictWorker:
                 case = replace(
                     case, context=self._incidents.context(incident.camera, incident.started_at)
                 )
+        presence = (
+            self._presence_jobs.pop(incident.key, None)
+            if incident.presence and not incident.partial
+            else None
+        )
+        if presence is not None:  # a person standing still (ADR-0051): how long, said first
+            case = replace(case, context=" ".join(c for c in (presence.context, case.context) if c))
         if self._preferences is not None and self._preferences.enabled:
             try:  # the household's examples (ADR-0033): a hint, never in the way
                 case = replace(
@@ -1141,14 +1253,22 @@ class VerdictWorker:
                 )
             except Exception as exc:
                 logger.warning("preferences unavailable for %s: %s", row.id, exc)
-        chosen = await self._choose_frames(
-            case, f"{row.id}/early" if incident.partial else row.id, frames
-        )
+        chosen = None
+        if presence is not None:
+            chosen = await self._presence_frames(case, row.id, presence, frames)
+        if chosen is None:
+            chosen = await self._choose_frames(
+                case, f"{row.id}/early" if incident.partial else row.id, frames
+            )
         if chosen is not None:
             case = replace(case, frames=chosen)
         # the person's track first: the windows are judged around it, and the face check
-        # puts each face on its person with it (ADR-0034)
-        planned = None if incident.partial else await self._windows(case, chosen, row)
+        # puts each face on its person with it (ADR-0034); a stay's clip is one call
+        planned = (
+            None
+            if incident.partial or presence is not None
+            else await self._windows(case, chosen, row)
+        )
         people: dict[str, Any] | None = None
         report: PeopleReport | None = None
         if self._people is not None:
@@ -1206,6 +1326,8 @@ class VerdictWorker:
             intent["people"] = previous["people"]
         if windowed is not None:
             intent["windows"] = windowed
+        if presence is not None:
+            intent["presence"] = presence.record
         if staged is not None:
             intent[testmode.KEY] = staged
         if self._triage is None:  # with the pre-filter, it kept the evidence already
@@ -1917,7 +2039,7 @@ class VerdictWorker:
             intent["triage"] = triage
         # written meanwhile by the incident and the bot; the camera's detector by the
         # pre-filter
-        for key in ("incident", "review", "camera_ai"):
+        for key in ("incident", "review", "camera_ai", "presence"):
             if key in stored and key not in intent:
                 intent[key] = stored[key]
         return intent

@@ -195,6 +195,7 @@ class AlertFacts:
     incident: tuple[str, ...] = ()  # the other cameras' events linked to it (ADR-0022)
     opinions: str | None = None  # two judges' opinions in one line (ADR-0027)
     vehicle: str | None = None  # "Our vehicle: …", someone at it (ADR-0032; vehicle_line())
+    presence: str | None = None  # "Stood still at one place …" (ADR-0051; presence_line())
 
 
 def alert_text(facts: AlertFacts, *, now: float) -> str:
@@ -216,6 +217,8 @@ def alert_text(facts: AlertFacts, *, now: float) -> str:
         lines.append(f"💬 {escape(facts.description)}")
     if facts.vehicle:
         lines.append(f"🚗 {escape(facts.vehicle)}")
+    if facts.presence:
+        lines.append(f"🧍 {escape(facts.presence)}")
     if facts.opinions:
         lines.append(f"⚖️ {escape(facts.opinions)}")
     lines += [escape(line) for line in facts.incident]
@@ -231,6 +234,18 @@ def alert_text(facts: AlertFacts, *, now: float) -> str:
     if facts.mark:
         lines.append(facts.mark)
     return truncate("\n".join(lines))
+
+
+def presence_line(record: object, *, now: float) -> str | None:
+    """How long a person had stood still when this clip of their stay was judged
+    (`intent.presence`, ADR-0051); None for any other event."""
+    if not isinstance(record, Mapping):
+        return None
+    minutes, since = record.get("minutes"), record.get("since")
+    if not isinstance(minutes, int | float) or not isinstance(since, int | float):
+        return None
+    when = clock(since, now=now, seconds=True)
+    return t("alert.presence", minutes=max(1, round(minutes)), since=when)
 
 
 def vehicle_line(name: str | None, rule: str | None) -> str | None:

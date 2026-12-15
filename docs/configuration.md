@@ -616,6 +616,27 @@ incident:
   mode_file: null                 # default: incident-mode.json next to storage.database
 ```
 
+### `presence`
+
+A person who stands still near the house ([presence.md](presence.md), ADR-0051): after a
+clip of a camera listed here with a person in it, serve looks at that camera's ring where
+the person stopped; while they stay, the camera's collector keeps the ring as clips
+(`presence.json` next to `storage.database`), and a stay of `judge_after` is judged. Off
+with no cameras. Needs `understanding.triage` (its detector) and, per camera, a
+continuous collector with a ring and `--serve-config`.
+
+```yaml
+presence:
+  cameras: {}                     # camera → {ring: <--ring-dir>/<camera>/ring}; none: off
+  every: 15s                      # a look at the place this often (5s to 60s)
+  empty_looks: 3                  # this many looks in a row without them end the stay
+  max_watch: 20m                  # a watch never runs longer (1m to 1h)
+  judge_after: 60s                # a stay this long is judged
+  rejudge_every: 5m               # at most one judged clip of a stay this often
+  chunk: 60s                      # the collector keeps the stay in clips this long
+  min_score: 0.35                 # the detector's person score that counts at the place
+```
+
 ## `archive`
 
 Encrypted copies of the collected clips on another machine or disk, at night, and

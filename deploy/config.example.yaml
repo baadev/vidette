@@ -200,6 +200,22 @@ cross_camera:
 #   look_min_person: 0.65    # ...only between two sure people, and only when the judge's
 #   look_confirm_timeout: 90s  # model, shown both, answers "yes" within this long
 
+# A person who stands still near the house (docs/presence.md, ADR-0051): after a clip of
+# one of these cameras with a person in it, the ring is looked at every `every` where
+# they were; while they stay, the collector keeps the ring as clips, and a stay of
+# `judge_after` is judged. Needs understanding.triage and a continuous collector with a
+# ring and --serve-config. Off without cameras.
+# presence:
+#   cameras:
+#     porch: {ring: /Volumes/VidetteRAM/porch/ring}   # default: the clip folder's ring/
+#   every: 15s               # a look at the place this often
+#   empty_looks: 3           # gone this many looks in a row: the stay is over
+#   max_watch: 20m
+#   judge_after: 60s
+#   rejudge_every: 5m        # at most one judged clip of a stay this often
+#   chunk: 60s               # the collector keeps the stay in clips this long
+#   min_score: 0.35
+
 # The alarm (docs/telegram.md#the-alarm, ADR-0047): «🚨 Включить тревогу» under every
 # alert and in /status switches the siren and the spotlight of these cameras on, after a
 # confirmation, until someone taps ⏹. Each one must be under understanding.camera_ai.

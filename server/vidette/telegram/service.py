@@ -982,6 +982,7 @@ class TelegramService:
                 self.vehicle_name(verdict.get("household_vehicle")),
                 str(verdict.get("vehicle_rule") or "") or None,
             ),
+            presence=say.presence_line((row.intent or {}).get("presence"), now=self._clock()),
         )
 
     @staticmethod

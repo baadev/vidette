@@ -34,6 +34,23 @@ released; no images published from it; the last release is v0.1.3.
   model and prompt in site/README.md; the README's top image is now a screenshot of the
   page's first screen (`docs/assets/hero.webp`). The privacy check allows images under
   `site/img/`.
+- **The presence watch: a person who stands still near the house**
+  ([ADR-0051](docs/architecture/adr/0051-a-person-standing-still-is-watched-from-the-ring.md),
+  [docs/presence.md](docs/presence.md)). A camera records on motion, so a person who
+  stops is in one short clip, then in nothing (15.12: a man stood by a fence across from
+  the front door for at least a minute and a half between two street clips, each judged a
+  passer-by). With `presence.cameras`, after a clip with a person serve looks at that
+  camera's ring every 15 s at the place they stopped: the newest frame (1.4 to 2.9 s old,
+  0.2 to 0.4 s to decode a 4K H.265 frame), a square around the place and the
+  pre-filter's detector, which gave the standing man 0.65 to 0.86 there and 0.11 to 0.22
+  on the whole picture. Only a person box at about the same place counts (never anything
+  about how anyone looks), shapes already there before the clip never do; three looks
+  without them end the stay, 20 minutes end a watch. While they stay, the camera's
+  collector keeps the ring as 60 s clips (`presence.json`, like incident mode's file); a
+  stay of a minute is judged once, again at most every 5 minutes, with frames enlarged on
+  the person and a line saying how long they stood, through every rule of an ordinary
+  alert, and the alert says it (🧍). Off by default. Costs: a look is one decode and one
+  detection; one model call per judged clip; about 65 MB a minute of stay on a 4K camera.
 - **Incident mode keeps the minute before the alert**
   ([ADR-0048](docs/architecture/adr/0048-incident-mode-keeps-the-minute-before.md),
   [docs/incidents.md](docs/incidents.md#incident-mode)). An alert writes `record_from`

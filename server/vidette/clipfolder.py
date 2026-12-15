@@ -49,6 +49,7 @@ from vidette.collect.clips import (
 from vidette.core.config import ClipFolderConfig
 from vidette.core.events import InProcessEventBus
 from vidette.core.incidents import Incident, Phase, as_payload, incident_topic
+from vidette.presence.keep import PRESENCE_STRETCH
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +131,7 @@ def clip_incident(folder: ClipFolderConfig, clip: Path) -> Incident:
         media=[str(clip), *(str(frame) for frame in frames if frame.is_file())],
         timeline=clip_timeline(meta, clip),
         stretch=meta is not None and meta.stop_reason.startswith(INCIDENT_STRETCH),
+        presence=meta is not None and meta.stop_reason.startswith(PRESENCE_STRETCH),
     )
 
 

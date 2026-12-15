@@ -22,6 +22,7 @@ the top; absence of a banner means it describes reality.
 | Keep a local model, have a cloud one (Claude) judge only the clips with people | [cloud-judge.md](cloud-judge.md) |
 | Use a camera's own person / animal detector as evidence | [camera-ai.md](camera-ai.md) |
 | Link an alert to the other cameras, keep everything after it, judge long clips around the person | [incidents.md](incidents.md) |
+| Watch someone who stands still near the house, keep it on video, judge the stay | [presence.md](presence.md) |
 | Keep a week of clips encrypted on another machine; keep everything while you are away | [archive.md](archive.md) |
 | Keep the collectors' rings in RAM, off the SSD | [collect.md](collect.md#the-ring-in-ram---ring-dir) |
 | Understand the system | [architecture/overview.md](architecture/overview.md) |

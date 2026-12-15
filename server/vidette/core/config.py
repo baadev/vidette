@@ -1640,6 +1640,64 @@ class IncidentConfig(StrictModel):
         return b in self.neighbours.get(a, []) or a in self.neighbours.get(b, [])
 
 
+class PresenceCameraConfig(StrictModel):
+    """One camera the presence watch looks at (ADR-0051)."""
+
+    # The camera's ring folder: `<--ring-dir>/<camera>/ring` for a collector with
+    # --ring-dir; the clip folder's `ring/` is read too (a collector without it)
+    ring: Path | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> PresenceCameraConfig:
+        if self.ring is not None:
+            self.ring = self.ring.expanduser()
+        return self
+
+
+class PresenceConfig(StrictModel):
+    """A person who stands still near the house (ADR-0051, docs/presence.md).
+
+    A camera records on motion, so a person who stops is in one short clip, then in
+    nothing. After a clip of a camera in `cameras` in which the pre-filter saw a person,
+    serve looks at that camera's ring every `every` at the place the person was last
+    seen (the pre-filter's detector on a square around it). While someone is still at
+    about that place, the camera's collector keeps the ring as clips of `chunk`; the
+    stay ends after `empty_looks` looks in a row without them, or after `max_watch`. A
+    stay of `judge_after` is judged: one kept clip, at most one per `rejudge_every`,
+    with a line saying how long they stood. Off with no cameras (the default); needs the
+    pre-filter's detector and a continuous collector with a ring and --serve-config."""
+
+    cameras: dict[str, PresenceCameraConfig] = Field(default_factory=dict)
+    every: str = "15s"
+    empty_looks: int = Field(default=3, ge=2, le=10)
+    max_watch: str = "20m"
+    judge_after: str = "60s"
+    rejudge_every: str = "5m"
+    chunk: str = "60s"
+    min_score: float = Field(default=0.35, ge=0.1, le=0.95)
+
+    @model_validator(mode="after")
+    def _check(self) -> PresenceConfig:
+        _check_camera_names(list(self.cameras), "presence.cameras")
+        every = _duration(self.every, "presence.every")
+        if not 5 <= every <= 60:
+            raise ValueError("presence.every must be from 5s to 60s")
+        if not 60 <= _duration(self.max_watch, "presence.max_watch") <= 3600:
+            raise ValueError("presence.max_watch must be from 1m to 1h")
+        if _duration(self.judge_after, "presence.judge_after") < every:
+            raise ValueError("presence.judge_after must be at least presence.every")
+        if _duration(self.rejudge_every, "presence.rejudge_every") < 60:
+            raise ValueError("presence.rejudge_every must be at least 1m")
+        if not 20 <= _duration(self.chunk, "presence.chunk") <= 300:
+            raise ValueError("presence.chunk must be from 20s to 5m")
+        return self
+
+    def seconds(
+        self, key: Literal["every", "max_watch", "judge_after", "rejudge_every", "chunk"]
+    ) -> float:
+        return _duration(getattr(self, key), f"presence.{key}")
+
+
 class AssistantConfig(StrictModel):
     """Questions to the bot in plain words, and the same tools over MCP (ADR-0017).
 
@@ -1824,6 +1882,7 @@ class VidetteConfig(StrictModel):
     notifications: NotificationsConfig = NotificationsConfig()
     cross_camera: CrossCameraConfig = Field(default_factory=CrossCameraConfig)
     incident: IncidentConfig = Field(default_factory=IncidentConfig)
+    presence: PresenceConfig = Field(default_factory=PresenceConfig)
     alarm: AlarmConfig = Field(default_factory=AlarmConfig)
     archive: ArchiveConfig = Field(default_factory=ArchiveConfig)
     assistant: AssistantConfig = Field(default_factory=AssistantConfig)
@@ -1880,6 +1939,18 @@ class VidetteConfig(StrictModel):
                     raise ValueError(
                         f"notification rule '{rule.when}' references unknown channel '{channel}'"
                     )
+        folders = {folder.camera for folder in self.clip_folders}
+        stray = sorted(set(self.presence.cameras) - folders)
+        if stray:
+            raise ValueError(
+                f"presence.cameras names {stray}, which no clip folder has as its camera; the "
+                "presence watch starts from a clip folder's clips and reads that camera's ring"
+            )
+        if self.presence.cameras and not self.understanding.triage.enabled:
+            raise ValueError(
+                "presence.cameras needs the pre-filter's detector: set "
+                "understanding.triage.enabled: true (docs/prefilter.md)"
+            )
         unreachable = [
             c for c in self.alarm.cameras if c not in self.understanding.camera_ai.cameras
         ]
