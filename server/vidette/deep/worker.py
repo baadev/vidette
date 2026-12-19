@@ -19,6 +19,12 @@ judge. Before every request it asks the server's `/slots` and sends only when
 `min_idle_slots` are idle; otherwise it backs off, 15 s doubling to 5 min, so it never
 takes another tenant's slot. `max_clips_per_day`, when set, is a safety valve.
 
+When a request cannot reach the server at all (the model's machine is off, its tunnel is
+down), the worker stops preparing clips: no frames are extracted until a cheap `GET
+/models` gets an answer, asked after 1 min, doubling to 15 min. An attempt that fails, for
+any reason, leaves no frames behind: no record points at them, and a retry extracts them
+again (08.12: a night with the server off left 815 MB of frames for clips never judged).
+
 Why inside serve and not a separate agent: the one slot is shared with the live judge
 and the assistant, and only one process can see all three and let live calls go first;
 the event database has one writer (ADR-0008); and the digest that quotes the deep
@@ -31,6 +37,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import shutil
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -55,7 +62,7 @@ from vidette.telegram.routing import said
 from vidette.verdicts.base import Case, policy_text
 from vidette.verdicts.worker import policies_for, verdict_record
 from vidette.vlm.endpoint import VlmEndpoint
-from vidette.vlm.gate import SlotGate, slot_state, was_preempted
+from vidette.vlm.gate import SlotGate, reachable, slot_state, was_preempted
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +72,7 @@ SETTLE_S = 1200.0  # an event this fresh may still get its live verdict
 REFILL_EVERY_S = 600.0
 IDLE_SLEEP_S = 300.0
 BACKOFF_S = (15.0, 300.0)  # first wait, longest wait for a free slot
+DOWN_BACKOFF_S = (60.0, 900.0)  # first wait, longest wait while the server cannot be reached
 _FAILURE_EMIT_EVERY = 10
 
 # priority (lower first) and reason
@@ -79,6 +87,7 @@ class DeepStatus:
     failed: int = 0
     preempted: int = 0
     backoffs: int = 0
+    unreachable: int = 0  # times the server could not be reached (a request or a probe)
     slot_checks: int = 0
     labelled: int = 0
     last_at: float | None = None
@@ -164,6 +173,8 @@ class DeepWorker:
         self._last_progress = clock()  # the last clip finished (a turn is due after a while)
         self._partial: dict[str, list[Look]] = {}  # looks of a preempted job, for its retry
         self._preemptible = True  # free moments yield to live calls; a turn does not
+        self._down_until: float | None = None  # the server could not be reached: wait
+        self._down_wait = DOWN_BACKOFF_S[0]
         self.status = DeepStatus()
 
     # --- lifecycle -------------------------------------------------------------------------
@@ -271,6 +282,9 @@ class DeepWorker:
         wait = await self.allowed_in()
         if wait > 0:
             return min(wait, IDLE_SLEEP_S)
+        wait = await self.server_down()
+        if wait > 0:
+            return min(wait, IDLE_SLEEP_S)
         turn = self.turn_due()
         if not turn and (self._live_busy() or self.gate.busy or self.gate.live_waiting):
             self.status.waiting_for = "the live judge"
@@ -285,6 +299,44 @@ class DeepWorker:
         self.status.waiting_for = None
         await self.run_job(job, preemptible=not turn)
         return 0.0
+
+    async def server_down(self) -> float:
+        """Seconds to wait while the model server cannot be reached (0: go on). Nothing is
+        prepared meanwhile; once the wait is over, a `GET /models` decides."""
+        if self._down_until is None:
+            return 0.0
+        now = self._clock()
+        if now < self._down_until:
+            self.status.waiting_for = f"the model server ({self.endpoint.host} unreachable)"
+            return self._down_until - now
+        if await reachable(self.endpoint, self._http):
+            logger.info("deep: %s answers again", self.endpoint.host)
+            self._down_until = None
+            self._down_wait = DOWN_BACKOFF_S[0]
+            return 0.0
+        self._unreachable()
+        return max(1.0, self._down_until - self._clock())
+
+    def _unreachable(self) -> None:
+        """The server could not be reached: wait before trying again, longer each time."""
+        if self._down_until is None:
+            logger.warning(
+                "deep: cannot reach %s; no clip is prepared until it answers",
+                self.endpoint.host,
+            )
+        wait = self._down_wait
+        self._down_until = self._clock() + wait
+        self._down_wait = min(wait * 2, DOWN_BACKOFF_S[1])
+        self.status.unreachable += 1
+        self.status.waiting_for = f"the model server ({self.endpoint.host} unreachable)"
+
+    async def _drop_frames(self, work: Path) -> None:
+        """The frames of an attempt that failed: no record points at them, and a retry
+        extracts them again."""
+        root = self.media_dir / "deep-frames"
+        if work.parent != root or work.name in ("", ".", ".."):
+            return
+        await asyncio.to_thread(shutil.rmtree, work, ignore_errors=True)
 
     # --- one job ---------------------------------------------------------------------------
 
@@ -391,6 +443,9 @@ class DeepWorker:
                 day=_day(self._clock()) if state == "failed" else None, stats=stats,
             )  # fmt: skip
             logger.info("deep %s: %s (%s)", row.id, message[:200], state)
+            await self._drop_frames(work)
+            if isinstance(error, DeepError) and error.kind == "network":
+                self._unreachable()
             self._last_progress = self._clock()
             if state == "failed" or not isinstance(error, DeepError):
                 await self._failed(message)

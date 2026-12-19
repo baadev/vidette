@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -25,7 +26,7 @@ from vidette.eval.dataset import load_dataset
 from vidette.vlm.budget import MemoryLedger
 from vidette.vlm.client import VlmClient
 from vidette.vlm.endpoint import endpoint_for
-from vidette.vlm.gate import PREEMPTED, SlotGate, slot_state, was_preempted
+from vidette.vlm.gate import PREEMPTED, SlotGate, reachable, slot_state, was_preempted
 
 LEVELS: dict[str, Any] = {
     "critical": {"wake": "always", "scenarios": {"door_or_gate_attempt": "tries the gate"}},
@@ -103,6 +104,40 @@ async def test_slot_state_reads_llama_cpp_slots_with_the_key() -> None:
         assert state is not None and (state.total, state.busy, state.idle) == (3, 2, 1)
         fake.slots = None
         assert await slot_state(endpoint, http) is None  # Ollama, a cloud API: unknown
+
+
+class Unplugged(httpx.AsyncBaseTransport):
+    """The model's machine switched off (or its tunnel down): while `down`, every
+    connection fails the way httpx says "All connection attempts failed"."""
+
+    def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
+        self.inner = inner
+        self.down = True
+        self.paths: list[str] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.paths.append(request.url.path)
+        if self.down:
+            raise httpx.ConnectError("All connection attempts failed", request=request)
+        return await self.inner.handle_async_request(request)
+
+
+async def test_reachable_means_any_answer_and_no_answer_means_down() -> None:
+    fake = FakeVlmApi(api_key="k3y")
+    config = VidetteConfig.model_validate(
+        {
+            "understanding": {
+                "vlm": {"local": {"base_url": "http://llama.test/v1", "api_key": "k3y"}}
+            }
+        }
+    )
+    endpoint = endpoint_for(config, VlmBackend.local)
+    plug = Unplugged(fake.transport())
+    async with httpx.AsyncClient(transport=plug) as http:
+        assert not await reachable(endpoint, http)
+        plug.down = False
+        assert await reachable(endpoint, http)  # a 404 without the key is still an answer
+    assert plug.paths == ["/v1/models", "/v1/models"] and fake.requests == []
 
 
 # --- deciding what to look at and how to compare --------------------------------------
@@ -230,12 +265,17 @@ def deep_config(tmp_path: Path, **deep: Any) -> VidetteConfig:
 
 
 async def make_worker(
-    tmp_path: Path, fake: FakeVlmApi, clock: list[float], **deep: Any
+    tmp_path: Path,
+    fake: FakeVlmApi,
+    clock: list[float],
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    **deep: Any,
 ) -> tuple[DeepWorker, Database, SlotGate, list[float]]:
     config = deep_config(tmp_path, **deep)
     db = Database(config.storage.database)
     await db.connect()
-    http = httpx.AsyncClient(transport=fake.transport())
+    http = httpx.AsyncClient(transport=transport or fake.transport())
     endpoint = endpoint_for(config, VlmBackend.local)
     client = VlmClient(endpoint, ledger=MemoryLedger(), http=http)
     gate = SlotGate()
@@ -486,4 +526,84 @@ async def test_by_day_every_free_moment_of_the_slot_is_used(tmp_path: Path) -> N
     jobs = await db.deep_jobs(state="done")
     assert [j.stats["mode"] for j in jobs] == ["free", "free"]
     await db.close()
+    await db.close()
+
+
+async def real_video(path: Path) -> None:
+    """A real 6 s clip in place of the fixture's stub, so frames are extracted into
+    `media_dir/deep-frames/<event>/` as on a real server."""
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi",
+        "-i", "testsrc2=size=320x180:rate=15", "-t", "6", "-g", "15", "-pix_fmt", "yuv420p",
+        str(path),
+    )  # fmt: skip
+    assert await proc.wait() == 0
+
+
+def frame_dirs(tmp_path: Path) -> list[str]:
+    root = tmp_path / "media" / "deep-frames"
+    return sorted(p.name for p in root.iterdir()) if root.is_dir() else []
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+async def test_while_the_server_cannot_be_reached_no_frames_pile_up(tmp_path: Path) -> None:
+    fake = FakeVlmApi(answer=answer, slots=[False])
+    plug = Unplugged(fake.transport())
+    now = time.time()
+    clock = [now]
+    worker, db, _gate, _slept = await make_worker(tmp_path, fake, clock, transport=plug)
+    for n, clip_id in enumerate(("20261114-210304", "20261114-210400", "20261114-210500")):
+        await insert(db, tmp_path / "street", clip_id, started=now - 7200 + 60 * n,
+                     verdict=PASSER, state="dismissed")  # fmt: skip
+        await real_video(tmp_path / "street" / "clips" / f"{clip_id}.mp4")
+
+    assert await worker.step() == 0.0  # one attempt: frames extracted, the request fails
+    [tried] = [job for job in await db.deep_jobs() if job.attempts]
+    assert tried.state == "queued" and tried.error is not None and "network" in tried.error
+    assert frame_dirs(tmp_path) == [], "the failed attempt's frames are gone"
+    assert worker.status.unreachable == 1
+    assert worker.status.waiting_for == "the model server (llama.test unreachable)"
+
+    plug.paths.clear()
+    assert await worker.step() == 60.0  # waits: asks nothing, prepares nothing
+    assert plug.paths == [] and frame_dirs(tmp_path) == []
+    clock[0] += 61
+    assert await worker.step() == 120.0  # one cheap probe, still off: wait longer
+    assert plug.paths == ["/v1/models"] and frame_dirs(tmp_path) == []
+    assert sum(job.attempts for job in await db.deep_jobs()) == 1, "no attempt spent waiting"
+    assert fake.requests == []
+
+    plug.down = False  # the machine is back
+    clock[0] += 121
+    assert await worker.step() == 0.0  # the probe gets an answer: one clip, as before
+    [done] = await db.deep_jobs(state="done")
+    assert frame_dirs(tmp_path) == [done.event_id], "frames kept with their verdict"
+    assert worker.status.waiting_for is None and worker.status.unreachable == 2
+    assert await worker.step() == 0.0 and await worker.step() == 0.0  # no probe any more
+    assert len(await db.deep_jobs(state="done")) == 3
+    assert plug.paths.count("/v1/models") == 2, "the probe that failed, the one answered"
+    await db.close()
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+async def test_any_failed_attempt_leaves_no_frames_and_only_the_network_pauses(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVlmApi(answer=answer, slots=[False], force_status=500, force_count=1)
+    now = time.time()
+    worker, db, _gate, _slept = await make_worker(tmp_path, fake, [now])
+    event_id = await insert(db, tmp_path / "street", "20261114-210304", started=now - 7200,
+                            verdict=PASSER, state="dismissed")  # fmt: skip
+    await real_video(tmp_path / "street" / "clips" / "20261114-210304.mp4")
+
+    assert await worker.step() == 0.0
+    [job] = await db.deep_jobs(state="queued")
+    assert job.attempts == 1 and job.error is not None and "server" in job.error
+    assert frame_dirs(tmp_path) == []
+    assert await worker.server_down() == 0.0 and worker.status.unreachable == 0
+    assert await worker.step() == 0.0  # the retry extracts the frames again
+    assert frame_dirs(tmp_path) == [event_id]
+    stored = await db.get_event(event_id)
+    assert stored is not None and stored.deep is not None
+    assert all(Path(f["path"]).is_file() for f in stored.deep["frames"])
     await db.close()

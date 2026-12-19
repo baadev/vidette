@@ -66,16 +66,24 @@ too much. There is no daily cap unless you set `max_clips_per_day`. Before every
 show an idle slot; otherwise it waits 15 s, doubling up to 5 min. `slots: ignore` for
 servers without that endpoint (Ollama, hosted APIs).
 
+When a request cannot reach the server at all (its machine is off, the tunnel to it is
+down), deep analysis stops preparing clips: no frames are extracted until a `GET
+<base_url>/models` gets any answer (no model, no key), asked after 1 min, doubling up to
+15 min; the clip that found the server gone spends that one attempt, the others none.
+The server's log says when (`deep: cannot reach …`, then `… answers again`).
+
 ## The queue
 
 One row per event (`deep_jobs` in the server's database): queued, running, done, failed or
 skipped, with the attempt count, the local day it finished and per-request
 timings. It survives restarts (a running job is queued again) and never analyses an event
-twice. Priority: alerts, then alert-level verdicts below the bar, unsure verdicts with a
-person, faces, people, vehicles, and last the clips the live judge never reached; newest
-first within each. With the [pre-filter](prefilter.md) on, a clip the live judge never
-reached is ranked by what the pre-filter saw (a person as a person, a moving vehicle as a
-vehicle), and a clip it skipped (nobody there) is not queued at all. Deep analysis waits
+twice. A failed attempt (up to `max_attempts`, 3, per event) leaves no frames behind: no
+verdict points at them, and a retry extracts them again. Priority: alerts, then
+alert-level verdicts below the bar, unsure verdicts with a person, faces, people,
+vehicles, and last the clips the live judge never reached; newest first within each.
+With the [pre-filter](prefilter.md) on, a clip the live judge never reached is ranked by
+what the pre-filter saw (a person as a person, a moving vehicle as a vehicle), and a clip
+it skipped (nobody there) is not queued at all. Deep analysis waits
 for the live judge's *now* clips, not for its *later* ones: those, like deep analysis,
 take the slot only when it is free.
 
@@ -96,6 +104,6 @@ labelling. It is still sent once a day, and only when something needs a look.
 | | |
 |---|---|
 | Compute | two requests per clip on the judge's server: one with up to eight frames, one text-only. Timings from the first runs are in the queue's stats (`vidette deep status`) |
-| Storage | a few kB of JSON per event, the chosen frames under `media_dir/deep-frames/` |
+| Storage | a few kB of JSON per event, the chosen frames under `media_dir/deep-frames/` (about 1.4 MB per clip on the test deployment), kept with a deep verdict; a failed attempt leaves none |
 | Latency | none added to live verdicts (they take the slot back), except a turn: one deep request a live verdict waits for, only after `trickle_every` without a finished clip |
 | Money | none on a local server; on a cloud backend three calls per clip: set `max_clips_per_day` there |

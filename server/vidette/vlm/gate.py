@@ -17,7 +17,8 @@ want it. `SlotGate` hands it out:
 `slot_state` asks a llama.cpp server how many of its slots are busy right now (`GET
 /slots`, with the API key when there is one), so a background call is sent only when one
 of them is idle: never into another tenant's share. Servers without the endpoint
-(Ollama, hosted APIs) answer None, and the caller decides.
+(Ollama, hosted APIs) answer None, and the caller decides. `reachable` only asks whether
+the server answers at all, for a caller that stopped while it could not be reached.
 """
 
 from __future__ import annotations
@@ -154,3 +155,17 @@ async def slot_state(
         return None
     busy = sum(1 for slot in slots if isinstance(slot, dict) and slot.get("is_processing"))
     return SlotState(total=len(slots), busy=busy)
+
+
+async def reachable(
+    endpoint: VlmEndpoint, http: httpx.AsyncClient, *, timeout_s: float = 10.0
+) -> bool:
+    """Whether the server answers at all: any HTTP answer to `GET <base_url>/models`, even
+    an error status, means it is up; a connection refused, dropped or timed out means it
+    is not. Asks no model and sends no key; only the error's type is logged."""
+    try:
+        await http.get(f"{endpoint.base_url.rstrip('/')}/models", timeout=timeout_s)
+    except httpx.HTTPError as exc:
+        logger.info("%s cannot be reached: %s", endpoint.host, type(exc).__name__)
+        return False
+    return True

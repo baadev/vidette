@@ -843,6 +843,16 @@ released; no images published from it; the last release is v0.1.3.
   `~/development/vidette`; the docs `cd` into "your checkout"; the README names Node.js 20;
   the camera's address and the bot token are typed into an editor rather than on a command
   line the shell's history keeps.
+- **Deep analysis no longer piles up frames while the model server is off.** With the
+  model's machine switched off (08.12), every queued clip still had its frames extracted,
+  failed with `network: cannot reach …`, and left them in `media_dir/deep-frames/`: 815 MB
+  in one night, about 1,200 clips spent all three attempts, and the worker went straight
+  on to the next. Now a request that cannot reach the server stops it preparing clips:
+  nothing is extracted until a `GET <base_url>/models` gets any answer (no model, no key),
+  asked after 1 min, doubling up to 15 min, so the rest of the queue keeps its attempts.
+  And a failed attempt, for any reason, removes its frames: no verdict points at them and
+  a retry extracts them again ([docs/deep.md](docs/deep.md)). Costs: one small GET per
+  wait while the server is unreachable; less disk and CPU than before.
 - **A time with no clip is no longer "nothing there".** Asked for the video of a time no
   clip of a camera covers (15.12: a man stood still by a fence for a minute and a half
   between two street clips), the bot said the camera had registered nothing. `clips_at`

@@ -129,11 +129,14 @@ class DeepResult:
 
 
 class DeepError(Exception):
-    """The analysis could not finish; `retry` when a later attempt may succeed."""
+    """The analysis could not finish; `retry` when a later attempt may succeed. `kind`:
+    the request's error kind (`VlmError.kind`) when a request failed, e.g. "network" when
+    the server could not be reached."""
 
-    def __init__(self, message: str, *, retry: bool) -> None:
+    def __init__(self, message: str, *, retry: bool, kind: str | None = None) -> None:
         super().__init__(message)
         self.retry = retry
+        self.kind = kind
 
 
 def _count(value: object) -> int | None:
@@ -293,7 +296,9 @@ class DeepAnalyst:
             message = str(exc).lower()
             if "context size" in message or "exceed_context" in message:
                 return None
-            raise DeepError(f"{exc.kind}: {exc}", retry=exc.kind != "bad_answer") from exc
+            raise DeepError(
+                f"{exc.kind}: {exc}", retry=exc.kind != "bad_answer", kind=exc.kind
+            ) from exc
         subject = [
             int(n)
             for n in data.get("subject_frames") or []
@@ -361,7 +366,9 @@ class DeepAnalyst:
                 system=DECIDE_SYSTEM, text=text, images=[], schema=schema, schema_name=name,
             )  # fmt: skip
         except VlmError as exc:
-            raise DeepError(f"{exc.kind}: {exc}", retry=exc.kind != "bad_answer") from exc
+            raise DeepError(
+                f"{exc.kind}: {exc}", retry=exc.kind != "bad_answer", kind=exc.kind
+            ) from exc
         decide = result.calls[-1]
         measured: dict[str, Any] = {
             "vlm_calls": len(result.calls),
